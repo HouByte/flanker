@@ -38,7 +38,8 @@ func TestOutboxStoreGetScopesWorkspaceAndGlobalEvents(t *testing.T) {
 		t.Fatalf("global NewEvent() error = %v", err)
 	}
 	if err := env.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		return insertOutboxTx(ctx, tx, globalEvent)
+		_, err := insertOutboxTx(ctx, tx, globalEvent)
+		return err
 	}); err != nil {
 		t.Fatalf("insert global outbox event: %v", err)
 	}

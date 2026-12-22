@@ -76,6 +76,9 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	if renamePayload.TagID != renamed.ID.String() || renamePayload.NormalizedKey != "project 漢字" {
 		t.Fatalf("tag.renamed payload = %+v", renamePayload)
 	}
+	if len(renamePayload.AffectedTodoIDs) != 1 || renamePayload.AffectedTodoIDs[0] != item.ID.String() {
+		t.Fatalf("tag.renamed affected Todos = %v, want %s", renamePayload.AffectedTodoIDs, item.ID)
+	}
 
 	other, err := env.tagService.Ensure(ctx, env.principal, []string{"Other"})
 	if err != nil || len(other) != 1 {
@@ -382,5 +385,8 @@ func TestTagDeleteReplaceAndDirectTagStoreReplacement(t *testing.T) {
 	}
 	if deletedPayload.TagID != three[0].ID.String() || deletedPayload.Name != "Three" {
 		t.Fatalf("tag.deleted payload = %+v", deletedPayload)
+	}
+	if len(deletedPayload.AffectedTodoIDs) != 1 || deletedPayload.AffectedTodoIDs[0] != item.ID.String() {
+		t.Fatalf("tag.deleted affected Todos = %v, want %s", deletedPayload.AffectedTodoIDs, item.ID)
 	}
 }

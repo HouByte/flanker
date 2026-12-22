@@ -10,6 +10,10 @@ import (
 )
 
 const (
+	// DefaultTagSearchLimit is used when tag search omits a limit.
+	DefaultTagSearchLimit = 50
+	// MaxTagSearchLimit is the largest accepted tag search limit.
+	MaxTagSearchLimit = 200
 	maxTagRunes       = 100
 	maxTitleRunes     = 255
 	maxShortTextRunes = 500

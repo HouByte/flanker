@@ -123,6 +123,8 @@ const (
 	ActivityReopened      ActivityKind = "reopened"
 	ActivityDeleted       ActivityKind = "deleted"
 	ActivityComment       ActivityKind = "comment"
+	ActivityLinkAdded     ActivityKind = "link_added"
+	ActivityLinkRemoved   ActivityKind = "link_removed"
 )
 
 // Due stores the mutually exclusive all-day or timestamped due value.

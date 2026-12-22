@@ -20,6 +20,8 @@ type TodoStore struct {
 	ids platform.Generator
 	// beforeAttachTags is an optional test seam for read-snapshot verification.
 	beforeAttachTags func()
+	// beforeDetailLinks is an optional test seam for detail read-snapshot verification.
+	beforeDetailLinks func()
 }
 
 // NewTodoStore creates a Todo repository over db.
@@ -57,7 +59,7 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 		if err := validateOwnerTx(ctx, tx, params.WorkspaceID, params.Todo.OwnerUserID); err != nil {
 			return err
 		}
-		resolvedTags, err := resolveTagSpecsTx(ctx, tx, params.WorkspaceID, params.TagSpecs, params.Now)
+		resolvedTags, err := resolveTagSpecsTx(ctx, tx, params.WorkspaceID, params.TagSpecs, params.Now, params.AllowTagCreation)
 		if err != nil {
 			return err
 		}
@@ -79,7 +81,7 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 		if err := insertActivityTx(ctx, tx, params.Activity); err != nil {
 			return err
 		}
-		if err := insertOutboxTx(ctx, tx, params.Event); err != nil {
+		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
 		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.Todo.ID); err != nil {
@@ -190,11 +192,11 @@ func (s *TodoStore) Save(ctx context.Context, params todo.SaveParams) (todo.Todo
 		if err := insertActivityTx(ctx, tx, params.Activity); err != nil {
 			return err
 		}
-		if err := insertOutboxTx(ctx, tx, params.Event); err != nil {
+		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
 		for _, event := range params.ExtraEvents {
-			if err := insertOutboxTx(ctx, tx, event); err != nil {
+			if _, err := insertOutboxTx(ctx, tx, event); err != nil {
 				return err
 			}
 		}
@@ -273,7 +275,7 @@ func (s *TodoStore) Delete(ctx context.Context, params todo.DeleteParams) (todo.
 		if err := insertActivityTx(ctx, tx, params.Activity); err != nil {
 			return err
 		}
-		if err := insertOutboxTx(ctx, tx, params.Event); err != nil {
+		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
 		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.TodoID); err != nil {
@@ -582,7 +584,7 @@ func updateTodoTx(ctx context.Context, tx *sql.Tx, params todo.SaveParams) error
 	return nil
 }
 
-func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, specs []todo.TagSpec, now time.Time) ([]todo.Tag, error) {
+func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, specs []todo.TagSpec, now time.Time, allowCreate bool) ([]todo.Tag, error) {
 	if len(specs) == 0 {
 		return []todo.Tag{}, nil
 	}
@@ -604,6 +606,9 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		}
 		if !errors.Is(err, platform.ErrNotFound) {
 			return nil, err
+		}
+		if !allowCreate {
+			return nil, platform.NewForbidden("only user or system actors can create tags")
 		}
 		if spec.CreatedEvent == nil {
 			return nil, platform.NewValidation("tag", "event_required", "new tag creation requires an outbox event")
@@ -629,7 +634,7 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		); err != nil {
 			return nil, fault.Wrap(err, "insert tag")
 		}
-		if err := insertOutboxTx(ctx, tx, *spec.CreatedEvent); err != nil {
+		if _, err := insertOutboxTx(ctx, tx, *spec.CreatedEvent); err != nil {
 			return nil, err
 		}
 		tags = append(tags, tag)

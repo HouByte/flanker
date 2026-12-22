@@ -2,23 +2,42 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
+	"sync"
+	"time"
 
 	"github.com/HouByte/flanker/internal/buildinfo"
 	"github.com/HouByte/flanker/internal/config"
+	"github.com/HouByte/flanker/internal/core"
+	"github.com/HouByte/flanker/internal/eventstream"
 	"github.com/HouByte/flanker/internal/fault"
+	"github.com/HouByte/flanker/internal/gateway"
+	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/logging"
+	"github.com/HouByte/flanker/internal/platform"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const (
 	appName    = "FLANKER"
 	appVersion = "0.1.0"
 )
+
+type desktopCore interface {
+	Principal() identity.Principal
+	InvokeJSON(ctx context.Context, raw []byte, fallbackRequestID string) gateway.Envelope
+	Start(ctx context.Context, sink eventstream.Sink) error
+	Shutdown(ctx context.Context) error
+}
 
 // AppInfo describes the running desktop application shell.
 type AppInfo struct {
@@ -28,8 +47,26 @@ type AppInfo struct {
 
 // App is the Wails binding surface for desktop infrastructure.
 type App struct {
-	ctx    context.Context
 	logger *slog.Logger
+	core   desktopCore
+
+	mu       sync.Mutex
+	ctx      context.Context
+	ids      platform.Generator
+	active   map[string]map[uint64]context.CancelFunc
+	nextCanc uint64
+}
+
+func newApp(localCore desktopCore, logger *slog.Logger) *App {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return &App{
+		logger: logger,
+		core:   localCore,
+		ids:    platform.NewULIDGenerator(),
+		active: make(map[string]map[uint64]context.CancelFunc),
+	}
 }
 
 // Info returns static application metadata without exposing host details.
@@ -37,22 +74,205 @@ func (a *App) Info() AppInfo {
 	return AppInfo{Name: appName, Version: appVersion}
 }
 
+// Invoke executes one JSON capability request and always returns a structured JSON envelope.
+func (a *App) Invoke(requestJSON string) string {
+	if a == nil {
+		return `{"request_id":"","error":{"code":"internal_error","message":"local core is unavailable"}}`
+	}
+	requestID := a.requestIDHint(requestJSON)
+	if requestID == "" {
+		requestID = a.nextRequestID()
+	}
+
+	if a.core == nil {
+		encoded, _ := json.Marshal(gateway.Envelope{
+			RequestID: requestID,
+			Error:     &gateway.Error{Code: gateway.CodeInternal, Message: "local core is unavailable"},
+		})
+		return string(encoded)
+	}
+
+	baseCtx := a.baseContext()
+	requestCtx, cancel := context.WithCancel(baseCtx)
+	token := a.registerCancel(requestID, cancel)
+	defer func() {
+		a.unregisterCancel(requestID, token)
+		cancel()
+	}()
+
+	response := a.core.InvokeJSON(requestCtx, []byte(requestJSON), requestID)
+	if response.RequestID == "" {
+		response.RequestID = requestID
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		if a.logger != nil {
+			a.logger.Error("encode capability response failed", "request_id", requestID, "error", err)
+		}
+		fallback, _ := json.Marshal(gateway.Envelope{
+			RequestID: requestID,
+			Error:     &gateway.Error{Code: gateway.CodeInternal, Message: "local core returned an invalid response"},
+		})
+		return string(fallback)
+	}
+	return string(encoded)
+}
+
+// Cancel requests cancellation of all in-flight invocations sharing requestID.
+func (a *App) Cancel(requestID string) {
+	if a == nil || requestID == "" {
+		return
+	}
+	a.mu.Lock()
+	cancels := a.active[requestID]
+	delete(a.active, requestID)
+	a.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
 func (a *App) startup(ctx context.Context) {
+	a.mu.Lock()
 	a.ctx = ctx
+	a.mu.Unlock()
+
 	if a.logger != nil {
 		a.logger.Info("desktop shell ready")
+	}
+	if a.core == nil {
+		return
+	}
+	if err := a.core.Start(ctx, wailsEventSink{ctx: ctx}); err != nil && a.logger != nil {
+		a.logger.Error("start local core pipelines failed", "error", err)
 	}
 }
 
 func (a *App) shutdown(_ context.Context) {
+	a.cancelAll()
+	if a.core != nil {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := a.core.Shutdown(closeCtx); err != nil && a.logger != nil {
+			a.logger.Error("shutdown local core failed", "error", err)
+		}
+		cancel()
+	}
 	if a.logger != nil {
 		a.logger.Info("desktop shell stopped")
 	}
 }
 
+func (a *App) baseContext() context.Context {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
+func (a *App) requestIDHint(raw string) string {
+	var envelope struct {
+		RequestID json.RawMessage `json:"request_id"`
+	}
+	if json.Unmarshal([]byte(raw), &envelope) != nil || len(envelope.RequestID) == 0 {
+		return ""
+	}
+	var value string
+	if json.Unmarshal(envelope.RequestID, &value) != nil || !validRequestIDHint(value) {
+		return ""
+	}
+	return value
+}
+
+func (a *App) nextRequestID() string {
+	a.mu.Lock()
+	if a.ids == nil {
+		a.ids = platform.NewULIDGenerator()
+	}
+	ids := a.ids
+	a.mu.Unlock()
+	if id, err := ids.NewID(); err == nil {
+		return "req_" + id.String()
+	}
+	return fmt.Sprintf("req_%d", time.Now().UTC().UnixNano())
+}
+
+func (a *App) registerCancel(requestID string, cancel context.CancelFunc) uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.active == nil {
+		a.active = make(map[string]map[uint64]context.CancelFunc)
+	}
+	if a.active[requestID] == nil {
+		a.active[requestID] = make(map[uint64]context.CancelFunc)
+	}
+	a.nextCanc++
+	token := a.nextCanc
+	a.active[requestID][token] = cancel
+	return token
+}
+
+func (a *App) unregisterCancel(requestID string, token uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entries := a.active[requestID]
+	if entries == nil {
+		return
+	}
+	delete(entries, token)
+	if len(entries) == 0 {
+		delete(a.active, requestID)
+	}
+}
+
+func (a *App) cancelAll() {
+	a.mu.Lock()
+	all := a.active
+	a.active = make(map[string]map[uint64]context.CancelFunc)
+	a.mu.Unlock()
+	for _, entries := range all {
+		for _, cancel := range entries {
+			cancel()
+		}
+	}
+}
+
+func validRequestIDHint(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x21 || value[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+type wailsEventSink struct {
+	ctx context.Context
+}
+
+func (s wailsEventSink) Publish(ctx context.Context, batches []eventstream.Batch) error {
+	if s.ctx == nil {
+		return errors.New("wails runtime context is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	runtime.EventsEmit(s.ctx, eventstream.EventName, eventstream.Envelope{Batches: batches, Cursor: eventstream.MaxBatchCursor(batches)})
+	return nil
+}
+
+func openDesktopCore(cfg config.Config, logger *slog.Logger) (*core.Core, error) {
+	return core.Open(context.Background(), cfg, core.Options{Logger: logger})
+}
+
 // Run starts the Wails desktop shell with the supplied frontend assets.
 func Run(assets fs.FS) error {
-	app := &App{}
+	app := newApp(nil, nil)
+	var localCore *core.Core
 
 	if !buildinfo.BindingsBuild {
 		cfg, err := config.Load()
@@ -66,9 +286,15 @@ func Run(assets fs.FS) error {
 		logger := logging.New(os.Stderr, cfg.LogLevel)
 		app.logger = logger
 		logger.Info("starting desktop application", "version", appVersion, "data_dir", cfg.DataDir)
+
+		localCore, err = openDesktopCore(cfg, logger)
+		if err != nil {
+			return fault.Wrap(err, "open local core")
+		}
+		app.core = localCore
 	}
 
-	err := wails.Run(&options.App{
+	runErr := wails.Run(&options.App{
 		Title:            appName,
 		Width:            1120,
 		Height:           720,
@@ -84,8 +310,13 @@ func Run(assets fs.FS) error {
 			app,
 		},
 	})
-	if err != nil {
-		return fault.Wrap(err, "run desktop application")
+	if localCore != nil {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = localCore.Shutdown(closeCtx)
+		cancel()
+	}
+	if runErr != nil {
+		return fault.Wrap(runErr, "run desktop application")
 	}
 	return nil
 }

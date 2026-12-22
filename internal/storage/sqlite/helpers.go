@@ -179,10 +179,10 @@ func scanActivity(row rowScanner) (todo.Activity, error) {
 
 func scanOutboxEvent(row rowScanner) (outbox.Event, error) {
 	var id, workspaceID, topic, aggregateType, aggregateID, payload, status sql.NullString
-	var eventVersion, attempts sql.NullInt64
+	var sequence, eventVersion, attempts sql.NullInt64
 	var occurredAt, availableAt, publishedAt, createdAt, updatedAt sql.NullInt64
 	if err := row.Scan(
-		&id, &workspaceID, &topic, &aggregateType, &aggregateID, &payload,
+		&sequence, &id, &workspaceID, &topic, &aggregateType, &aggregateID, &payload,
 		&eventVersion, &status, &attempts, &occurredAt, &availableAt,
 		&publishedAt, &createdAt, &updatedAt,
 	); err != nil {
@@ -192,8 +192,12 @@ func scanOutboxEvent(row rowScanner) (outbox.Event, error) {
 	if err != nil {
 		return outbox.Event{}, err
 	}
+	if !sequence.Valid || sequence.Int64 <= 0 {
+		return outbox.Event{}, platform.NewValidation("sequence", "invalid", "outbox event rowid is missing")
+	}
 	event := outbox.Event{
 		ID:            parsedID,
+		Sequence:      sequence.Int64,
 		Topic:         topic.String,
 		AggregateType: aggregateType.String,
 		AggregateID:   aggregateID.String,
@@ -451,15 +455,15 @@ func insertActivityTx(ctx context.Context, tx *sql.Tx, activity todo.Activity) e
 	return nil
 }
 
-func insertOutboxTx(ctx context.Context, tx *sql.Tx, event outbox.Event) error {
+func insertOutboxTx(ctx context.Context, tx *sql.Tx, event outbox.Event) (outbox.Event, error) {
 	if err := event.Validate(); err != nil {
-		return fault.Wrap(err, "validate outbox event")
+		return outbox.Event{}, fault.Wrap(err, "validate outbox event")
 	}
 	var workspaceID any
 	if event.WorkspaceID != nil {
 		workspaceID = event.WorkspaceID.String()
 	}
-	_, err := tx.ExecContext(
+	result, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO outbox_events
 		 (id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
@@ -481,9 +485,17 @@ func insertOutboxTx(ctx context.Context, tx *sql.Tx, event outbox.Event) error {
 		platform.UnixMillis(event.UpdatedAt),
 	)
 	if err != nil {
-		return fault.Wrap(err, "insert outbox event")
+		return outbox.Event{}, fault.Wrap(err, "insert outbox event")
 	}
-	return nil
+	sequence, err := result.LastInsertId()
+	if err != nil {
+		return outbox.Event{}, fault.Wrap(err, "read outbox event sequence")
+	}
+	if sequence <= 0 {
+		return outbox.Event{}, platform.NewValidation("sequence", "invalid", "outbox event sequence must be positive")
+	}
+	event.Sequence = sequence
+	return event, nil
 }
 
 func refreshTodoFTSTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID platform.ID) error {

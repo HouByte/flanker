@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import type { AppInfo, WorkbenchClient } from "./workbench/client";
+import type { Session, WorkbenchClient } from "./workbench/client";
 import { wailsClient } from "./workbench/wailsClient";
 
-type ConnectionState =
+type ShellConnection =
   | { kind: "connecting" }
-  | { kind: "ready"; info: AppInfo }
+  | { kind: "ready"; session: Session }
   | { kind: "error" };
 
 interface AppProps {
@@ -12,15 +12,15 @@ interface AppProps {
 }
 
 export function App({ client = wailsClient }: AppProps) {
-  const [connection, setConnection] = useState<ConnectionState>({ kind: "connecting" });
+  const [connection, setConnection] = useState<ShellConnection>({ kind: "connecting" });
 
   useEffect(() => {
     let active = true;
 
-    client.info().then(
-      (info) => {
+    client.session().then(
+      (session) => {
         if (active) {
-          setConnection({ kind: "ready", info });
+          setConnection({ kind: "ready", session });
         }
       },
       () => {
@@ -37,7 +37,7 @@ export function App({ client = wailsClient }: AppProps) {
 
   const status =
     connection.kind === "ready"
-      ? `本地核心已连接 · v${connection.info.version}`
+      ? `本地核心已连接 · ${connection.session.workspace.name}`
       : connection.kind === "error"
         ? "无法连接本地核心"
         : "正在连接本地核心…";

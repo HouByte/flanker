@@ -243,7 +243,7 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 			if err != nil {
 				return fault.Wrap(err, "create reminder-due event")
 			}
-			if err := insertOutboxTx(ctx, tx, event); err != nil {
+			if _, err := insertOutboxTx(ctx, tx, event); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(

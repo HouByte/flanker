@@ -42,7 +42,7 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 	required := []string{
 		"workspaces", "users", "workspace_members", "todos", "tags", "todo_tags",
 		"todo_links", "todo_activities", "schema_migrations", "outbox_events",
-		"todo_reminders", "todo_fts",
+		"todo_reminders", "todo_fts", "capability_idempotency", "capability_audit_logs", "ui_event_consumers",
 	}
 	for _, name := range required {
 		var count int
@@ -103,7 +103,7 @@ func TestMigrateRefusesNewerDatabase(t *testing.T) {
 	if err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(
 			context.Background(),
-			`INSERT INTO schema_migrations (version, name, checksum, applied_at_ms) VALUES (2, 'future', 'abc', 1)`,
+			`INSERT INTO schema_migrations (version, name, checksum, applied_at_ms) VALUES (4, 'future', 'abc', 1)`,
 		)
 		return err
 	}); err != nil {

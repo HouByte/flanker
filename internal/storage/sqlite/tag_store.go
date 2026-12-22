@@ -40,7 +40,7 @@ func (s *TagStore) Ensure(ctx context.Context, params todo.EnsureTagsParams) ([]
 
 	var result []todo.Tag
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		tags, err := resolveTagSpecsTx(ctx, tx, params.WorkspaceID, params.Specs, params.Now)
+		tags, err := resolveTagSpecsTx(ctx, tx, params.WorkspaceID, params.Specs, params.Now, true)
 		if err != nil {
 			return err
 		}
@@ -61,28 +61,36 @@ func (s *TagStore) List(ctx context.Context, workspaceID platform.ID) ([]todo.Ta
 	if !workspaceID.Valid() {
 		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
-	rows, err := s.db.Reader().QueryContext(
-		ctx,
-		`SELECT id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms
-		 FROM tags WHERE workspace_id = ?
-		 ORDER BY normalized_key, id`,
-		workspaceID.String(),
-	)
-	if err != nil {
-		return nil, fault.Wrap(err, "query tags")
-	}
-	defer rows.Close()
-
-	tags := []todo.Tag{}
-	for rows.Next() {
-		tag, err := scanTag(rows)
+	var tags []todo.Tag
+	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(
+			ctx,
+			`SELECT id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms
+			 FROM tags WHERE workspace_id = ?
+			 ORDER BY normalized_key, id`,
+			workspaceID.String(),
+		)
 		if err != nil {
-			return nil, fault.Wrap(err, "scan tag")
+			return fault.Wrap(err, "query tags")
 		}
-		tags = append(tags, tag)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fault.Wrap(err, "iterate tags")
+		defer rows.Close()
+
+		loaded := []todo.Tag{}
+		for rows.Next() {
+			tag, err := scanTag(rows)
+			if err != nil {
+				return fault.Wrap(err, "scan tag")
+			}
+			loaded = append(loaded, tag)
+		}
+		if err := rows.Err(); err != nil {
+			return fault.Wrap(err, "iterate tags")
+		}
+		tags = loaded
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return tags, nil
 }
@@ -125,6 +133,9 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 	if params.Now.IsZero() {
 		return todo.Tag{}, platform.NewValidation("now", "required", "write timestamp is required")
 	}
+	if params.EventFactory == nil {
+		return todo.Tag{}, platform.NewValidation("event", "required", "tag rename requires an outbox event factory")
+	}
 
 	var result todo.Tag
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -136,10 +147,6 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 			result = existing
 			return nil
 		}
-		if params.Event == nil {
-			return platform.NewValidation("event", "required", "tag rename requires an outbox event")
-		}
-
 		var conflictCount int
 		if err := tx.QueryRowContext(
 			ctx,
@@ -177,14 +184,16 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 				return err
 			}
 		}
-		if params.Event != nil {
-			if err := insertOutboxTx(ctx, tx, *params.Event); err != nil {
-				return err
-			}
-		}
 		existing.Name = params.Name
 		existing.NormalizedKey = params.NormalizedKey
 		existing.UpdatedAt = params.Now
+		event, err := params.EventFactory(existing, affected)
+		if err != nil {
+			return err
+		}
+		if _, err := insertOutboxTx(ctx, tx, event); err != nil {
+			return err
+		}
 		result = existing
 		return nil
 	})
@@ -296,7 +305,7 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			if err != nil {
 				return err
 			}
-			if err := insertOutboxTx(ctx, tx, event); err != nil {
+			if _, err := insertOutboxTx(ctx, tx, event); err != nil {
 				return err
 			}
 		}
@@ -356,11 +365,11 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 			}
 		}
 		if params.EventFactory != nil {
-			event, err := params.EventFactory(tag)
+			event, err := params.EventFactory(tag, affected)
 			if err != nil {
 				return err
 			}
-			if err := insertOutboxTx(ctx, tx, event); err != nil {
+			if _, err := insertOutboxTx(ctx, tx, event); err != nil {
 				return err
 			}
 		}
@@ -423,7 +432,7 @@ func (s *TagStore) ReplaceTodoTags(ctx context.Context, params todo.ReplaceTodoT
 		if err := insertActivityTx(ctx, tx, params.Activity); err != nil {
 			return err
 		}
-		if err := insertOutboxTx(ctx, tx, params.Event); err != nil {
+		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
 		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.TodoID); err != nil {
@@ -505,7 +514,7 @@ func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagP
 	); err != nil {
 		return todo.Tag{}, fault.Wrap(err, "create merge target tag")
 	}
-	if err := insertOutboxTx(ctx, tx, *params.TargetCreatedEvent); err != nil {
+	if _, err := insertOutboxTx(ctx, tx, *params.TargetCreatedEvent); err != nil {
 		return todo.Tag{}, err
 	}
 	return target, nil

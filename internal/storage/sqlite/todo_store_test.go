@@ -720,8 +720,9 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 			Actor:       env.principal.Actor,
 			CreatedAt:   now,
 		},
-		Event: todoEvent,
-		Now:   now,
+		Event:            todoEvent,
+		Now:              now,
+		AllowTagCreation: true,
 	})
 	if err == nil {
 		t.Fatal("Create() with duplicate Todo ID unexpectedly succeeded")

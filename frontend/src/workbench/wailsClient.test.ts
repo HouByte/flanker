@@ -1,0 +1,819 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Session, Todo } from "./client";
+import { WorkbenchError, toastMessageForError } from "./errors";
+import {
+  WORKBENCH_EVENT_NAME,
+  type EventBatch,
+  type EventsSyncResponse,
+} from "./events";
+import { WailsWorkbenchClient, type WailsBridge } from "./wailsClient";
+
+interface SentRequest {
+  request_id: string;
+  workspace_id?: string;
+  capability: string;
+  input: Record<string, unknown>;
+  idempotency_key?: string;
+}
+
+const session: Session = {
+  workspace: {
+    id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    name: "FLANKER",
+    slug: "default",
+    status: "active",
+    default_timezone: "UTC",
+  },
+  user: {
+    id: "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+    display_name: "Local User",
+    locale: "zh-CN",
+    timezone: null,
+  },
+  role: "owner",
+  scopes: [
+    "workspace.read",
+    "workspace.todo.read",
+    "workspace.todo.write",
+  ],
+};
+
+const alternateSession: Session = {
+  ...session,
+  workspace: {
+    ...session.workspace,
+    id: "01ARZ3NDEKTSV4RRFFQ69G5FB1",
+    name: "Alternate",
+  },
+};
+
+const todo: Todo = {
+  id: "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+  workspace_id: session.workspace.id,
+  owner_user_id: null,
+  title: "Ship M2",
+  note: null,
+  next_action: null,
+  acceptance_criteria: null,
+  status: "open",
+  status_reason: null,
+  priority: "P1",
+  due_kind: "none",
+  due_day: null,
+  due_at_ms: null,
+  remind_at_ms: null,
+  source_type: "manual",
+  source_id: null,
+  created_by_type: "user",
+  created_by_id: session.user.id,
+  revision: 1,
+  created_at_ms: 1000,
+  updated_at_ms: 1000,
+  closed_at_ms: null,
+  deleted_at_ms: null,
+  tags: [],
+};
+
+function envelope(requestID: string, data: unknown): string {
+  return JSON.stringify({ request_id: requestID, data });
+}
+
+function emptySyncPage(): EventsSyncResponse {
+  return { events: [], batches: [], next_cursor: "", has_more: false };
+}
+
+function syncPage(
+  batches: EventBatch[],
+  nextCursor: string,
+  hasMore = false,
+): EventsSyncResponse {
+  const events = batches.flatMap((batch) =>
+    (batch.event_ids ?? []).map((id) => ({
+      id,
+      workspace_id: batch.workspace_id,
+      topic: batch.topics[0] ?? "event",
+      aggregate_type: batch.aggregate_type,
+      aggregate_id: batch.aggregate_id,
+      payload: {},
+      occurred_at_ms: batch.occurred_at_ms,
+      cursor: batch.cursor,
+    })),
+  );
+  return { events, batches, next_cursor: nextCursor, has_more: hasMore };
+}
+
+function makeBatch(overrides: Partial<EventBatch> = {}): EventBatch {
+  return {
+    workspace_id: session.workspace.id,
+    aggregate_type: "todo",
+    aggregate_id: todo.id,
+    todo_id: todo.id,
+    revision: 2,
+    topics: ["todo.updated"],
+    occurred_at_ms: 1100,
+    emitted_at_ms: 1140,
+    event_ids: ["01ARZ3NDEKTSV4RRFFQ69G5FA1"],
+    cursor: "cursor-1",
+    ...overrides,
+  };
+}
+
+function reminderBatch(eventID: string, cursor: string): EventBatch {
+  return makeBatch({
+    topics: ["reminder-due"],
+    event_ids: [eventID],
+    cursor,
+    reminder_due: [
+      {
+        reminder_id: "01ARZ3NDEKTSV4RRFFQ69G5FAY",
+        todo_id: todo.id,
+        remind_at_ms: 2000,
+        fired_at_ms: 2001,
+        todo_revision: 2,
+      },
+    ],
+  });
+}
+
+function ackSuccess(request: SentRequest): string {
+  return envelope(request.request_id, {
+    consumer_id: "server-derived-user",
+    cursor: request.input.cursor,
+    advanced: true,
+  });
+}
+
+interface BridgeHarness {
+  bridge: WailsBridge;
+  requests: SentRequest[];
+  invoke: ReturnType<typeof vi.fn>;
+  cancel: ReturnType<typeof vi.fn>;
+  subscribe: ReturnType<typeof vi.fn>;
+  emit: (eventName: string, payload: unknown) => void;
+}
+
+interface HarnessOptions {
+  sync?: (request: SentRequest) => Promise<string> | string;
+  ack?: (request: SentRequest) => Promise<string> | string;
+}
+
+function createHarness(
+  handler: (request: SentRequest) => Promise<string> | string,
+  options: HarnessOptions = {},
+): BridgeHarness {
+  const requests: SentRequest[] = [];
+  const listeners = new Map<number, { eventName: string; callback: (payload: unknown) => void }>();
+  let token = 0;
+
+  const invoke = vi.fn(async (raw: string) => {
+    const request = JSON.parse(raw) as SentRequest;
+    requests.push(request);
+    if (request.capability === "system.events.sync") {
+      return options.sync
+        ? options.sync(request)
+        : envelope(request.request_id, emptySyncPage());
+    }
+    if (request.capability === "system.events.ack") {
+      return options.ack ? options.ack(request) : ackSuccess(request);
+    }
+    return handler(request);
+  });
+  const cancel = vi.fn(async () => undefined);
+  const subscribe = vi.fn((eventName: string, callback: (payload: unknown) => void) => {
+    token += 1;
+    const id = token;
+    listeners.set(id, { eventName, callback });
+    return () => {
+      listeners.delete(id);
+    };
+  });
+  const emit = (eventName: string, payload: unknown) => {
+    for (const listener of listeners.values()) {
+      if (listener.eventName === eventName) {
+        listener.callback(payload);
+      }
+    }
+  };
+
+  return {
+    bridge: {
+      info: vi.fn(async () => ({ name: "FLANKER", version: "0.1.0" })),
+      invoke,
+      cancel,
+      subscribe,
+    },
+    requests,
+    invoke,
+    cancel,
+    subscribe,
+    emit,
+  };
+}
+
+describe("WailsWorkbenchClient", () => {
+  it("loads the session, invokes Todo methods, and sends server-derived workspace plus idempotency key", async () => {
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.create") {
+        return envelope(request.request_id, todo);
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+
+    const loaded = await client.session();
+    expect(loaded.workspace.id).toBe(session.workspace.id);
+    expect(client.connectionState).toEqual({ status: "ready", session });
+
+    const created = await client.createTodo(
+      { title: "Ship M2" },
+      { idempotencyKey: "idem-client-1" },
+    );
+    expect(created.id).toBe(todo.id);
+
+    const request = harness.requests.find((item) => item.capability === "todo.create");
+    expect(request).toBeDefined();
+    expect(request?.request_id).toMatch(/^req_/);
+    expect(request?.workspace_id).toBe(session.workspace.id);
+    expect(request?.idempotency_key).toBe("idem-client-1");
+    expect(request?.input).toEqual({ title: "Ship M2" });
+    const syncRequest = harness.requests.find((item) => item.capability === "system.events.sync");
+    expect(syncRequest?.input).not.toHaveProperty("consumer_id");
+  });
+
+  it("maps gateway error envelopes to typed errors and safe toast messages", async () => {
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      return JSON.stringify({
+        request_id: request.request_id,
+        error: {
+          code: "revision_conflict",
+          message: "SELECT * FROM todos /tmp/flanker.db password=secret",
+          field: "expected_revision",
+          current_revision: 7,
+          errors: [
+            {
+              field: "expected_revision",
+              code: "stale_revision",
+              message: "current revision is 7",
+            },
+          ],
+        },
+      });
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+    await client.session();
+
+    let caught: unknown;
+    try {
+      await client.updateTodo({ todo_id: todo.id, expected_revision: 3, title: "Updated" });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(WorkbenchError);
+    const typed = caught as WorkbenchError;
+    expect(typed.code).toBe("revision_conflict");
+    expect(typed.field).toBe("expected_revision");
+    expect(typed.currentRevision).toBe(7);
+    expect(typed.details[0]?.code).toBe("stale_revision");
+    expect(toastMessageForError(typed)).toBe("内容已被其他修改更新，请刷新后重试");
+    expect(toastMessageForError(typed)).not.toContain("SELECT");
+  });
+
+  it("sends Cancel with the request ID and rejects promptly when AbortSignal aborts", async () => {
+    let listStarted: (() => void) | null = null;
+    const listStartedPromise = new Promise<void>((resolve) => {
+      listStarted = resolve;
+    });
+    const harness = createHarness(async (request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.list") {
+        listStarted?.();
+        return await new Promise<string>(() => undefined);
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+    await client.session();
+
+    const controller = new AbortController();
+    const pending = client.listTodos({}, { signal: controller.signal });
+    await listStartedPromise;
+    const request = harness.requests.find((item) => item.capability === "todo.list");
+    expect(request).toBeDefined();
+
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+    expect(harness.cancel).toHaveBeenCalledWith(request?.request_id);
+  });
+
+  it("delivers realtime batches to subscribers and does not ack them directly", async () => {
+    const ackCalls: SentRequest[] = [];
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        ack: (request) => {
+          ackCalls.push(request);
+          return ackSuccess(request);
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    await client.session();
+    const received: EventBatch[] = [];
+    const unsubscribe = client.subscribe((batch) => received.push(batch));
+
+    expect(harness.subscribe).toHaveBeenCalledWith(WORKBENCH_EVENT_NAME, expect.any(Function));
+    const batch = reminderBatch("01ARZ3NDEKTSV4RRFFQ69G5FA2", "cursor-4");
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [batch], cursor: batch.cursor });
+    expect(received).toEqual([batch]);
+    expect(ackCalls).toHaveLength(0);
+
+    unsubscribe();
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [batch], cursor: batch.cursor });
+    expect(received).toHaveLength(1);
+  });
+
+  it("retries bridge failures, resubscribes events, and restores a ready connection", async () => {
+    let failures = 1;
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get" && failures > 0) {
+        failures -= 1;
+        throw new Error("bridge temporarily unavailable");
+      }
+      return envelope(request.request_id, session);
+    });
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 3,
+      retryDelayMs: 0,
+    });
+    const received: EventBatch[] = [];
+    client.subscribe((batch) => received.push(batch));
+
+    const loaded = await client.session();
+    expect(loaded.workspace.id).toBe(session.workspace.id);
+    expect(client.connectionState.status).toBe("ready");
+
+    const sessionRequests = harness.requests.filter((item) => item.capability === "session.get");
+    expect(sessionRequests).toHaveLength(2);
+    expect(sessionRequests[0]?.request_id).toBe(sessionRequests[1]?.request_id);
+    expect(harness.subscribe.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    const batch = makeBatch({ event_ids: ["01ARZ3NDEKTSV4RRFFQ69G5FA3"], cursor: "cursor-2" });
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [batch], cursor: batch.cursor });
+    expect(received).toEqual([batch]);
+
+    await client.reconnect();
+    expect(client.connectionState.status).toBe("ready");
+    expect(harness.requests.filter((item) => item.capability === "session.get")).toHaveLength(3);
+  });
+
+  it("restores ready state when a retry returns a typed gateway error", async () => {
+    let listCalls = 0;
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      listCalls += 1;
+      if (listCalls === 1) {
+        throw new Error("bridge connection dropped");
+      }
+      return JSON.stringify({
+        request_id: request.request_id,
+        error: { code: "permission_denied", message: "denied" },
+      });
+    });
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 2,
+      retryDelayMs: 0,
+    });
+    await client.session();
+
+    await expect(client.listTodos()).rejects.toMatchObject({ code: "permission_denied" });
+    expect(client.connectionState.status).toBe("ready");
+  });
+
+  it("reports invalid responses and enforces client-side idempotency requirements", async () => {
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return JSON.stringify({ request_id: request.request_id });
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 1,
+      retryDelayMs: 0,
+    });
+
+    await expect(client.session()).rejects.toMatchObject({ code: "invalid_response" });
+    expect(client.connectionState.status).toBe("offline");
+
+    const validHarness = createHarness((request) => envelope(request.request_id, session));
+    const validClient = new WailsWorkbenchClient({ bridge: validHarness.bridge, retryDelayMs: 0 });
+    await validClient.session();
+    await expect(
+      validClient.createTodo({ title: "Missing key" }, {} as never),
+    ).rejects.toMatchObject({ code: "idempotency_key_required" });
+    expect(validHarness.requests.filter((item) => item.capability === "todo.create")).toHaveLength(0);
+  });
+
+  it("unwraps list responses for links and tags", async () => {
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.list_links") {
+        return envelope(request.request_id, {
+          items: [
+            {
+              id: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+              workspace_id: session.workspace.id,
+              todo_id: todo.id,
+              relation: "related",
+              target_type: "conversation",
+              target_id: "conv-1",
+              target_revision: null,
+              label_snapshot: "Conversation",
+              created_by_type: "user",
+              created_by_id: session.user.id,
+              created_at_ms: 1200,
+            },
+          ],
+        });
+      }
+      if (request.capability === "todo.search_tags") {
+        return envelope(request.request_id, {
+          items: [
+            {
+              id: "01ARZ3NDEKTSV4RRFFQ69G5FB0",
+              workspace_id: session.workspace.id,
+              name: "desktop",
+              normalized_key: "desktop",
+              created_at_ms: 1000,
+              updated_at_ms: 1000,
+            },
+          ],
+        });
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    await client.session();
+
+    const links = await client.listTodoLinks({ todo_id: todo.id });
+    expect(links).toHaveLength(1);
+    expect(links[0]?.target_id).toBe("conv-1");
+
+    const tags = await client.searchTags({ q: "desk" });
+    expect(tags.map((tag) => tag.name)).toEqual(["desktop"]);
+  });
+
+  it("does not become ready when event sync fails and retries on the next session", async () => {
+    let syncAttempts = 0;
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => {
+          syncAttempts += 1;
+          if (syncAttempts === 1) {
+            throw new Error("event sync transport failure");
+          }
+          return envelope(request.request_id, emptySyncPage());
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 1,
+      retryDelayMs: 0,
+    });
+
+    await expect(client.session()).rejects.toMatchObject({ code: "bridge_unavailable" });
+    expect(client.connectionState.status).toBe("offline");
+
+    const loaded = await client.session();
+    expect(loaded.workspace.id).toBe(session.workspace.id);
+    expect(client.connectionState).toEqual({ status: "ready", session });
+    expect(syncAttempts).toBe(2);
+  });
+
+  it("buffers sync events without subscribers and flushes before the authoritative sync ack", async () => {
+    const reminder = reminderBatch("event-buffered-reminder", "cursor-buffered-reminder");
+    const pages = [
+      syncPage([reminder], "cursor-buffered-reminder"),
+      syncPage([reminder], "cursor-buffered-reminder"),
+    ];
+    let syncIndex = 0;
+    const ackCalls: SentRequest[] = [];
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => envelope(request.request_id, pages[syncIndex++] ?? emptySyncPage()),
+        ack: (request) => {
+          ackCalls.push(request);
+          return ackSuccess(request);
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+    await client.session();
+    expect(client.connectionState.status).toBe("ready");
+    expect(syncIndex).toBe(1);
+    expect(ackCalls).toHaveLength(0);
+
+    const received: EventBatch[] = [];
+    client.subscribe((batch) => received.push(batch));
+    expect(received).toEqual([reminder]);
+
+    await vi.waitFor(() => expect(ackCalls).toHaveLength(1));
+    expect(syncIndex).toBe(2);
+    expect(ackCalls[0]?.input).toEqual({ cursor: "cursor-buffered-reminder" });
+    expect(received).toHaveLength(1);
+    expect(harness.requests.find((item) => item.capability === "system.events.sync")?.input)
+      .not.toHaveProperty("consumer_id");
+  });
+
+  it("acks realtime overlap only through a continuous sync interval", async () => {
+    const batch = makeBatch({ event_ids: ["event-live"], cursor: "cursor-live" });
+    let syncCalls = 0;
+    const ackCalls: SentRequest[] = [];
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => {
+          syncCalls += 1;
+          return envelope(
+            request.request_id,
+            syncCalls === 1 ? emptySyncPage() : syncPage([batch], "cursor-live"),
+          );
+        },
+        ack: (request) => {
+          ackCalls.push(request);
+          return ackSuccess(request);
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+    const received: EventBatch[] = [];
+    client.subscribe((event) => received.push(event));
+    await client.session();
+
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [batch], cursor: batch.cursor });
+    expect(received).toEqual([batch]);
+    expect(ackCalls).toHaveLength(0);
+
+    await vi.waitFor(() => expect(ackCalls).toHaveLength(1));
+    expect(ackCalls[0]?.input).toEqual({ cursor: "cursor-live" });
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [batch], cursor: batch.cursor });
+    await Promise.resolve();
+    expect(received).toHaveLength(1);
+  });
+
+  it("replays missed events after reconnect and reload", async () => {
+    const batch1 = makeBatch({ event_ids: ["event-1"], cursor: "cursor-1" });
+    const batch2 = makeBatch({
+      event_ids: ["event-2"],
+      cursor: "cursor-2",
+      revision: 3,
+      topics: ["todo.completed"],
+    });
+    const batch3 = makeBatch({
+      event_ids: ["event-3"],
+      cursor: "cursor-3",
+      revision: 4,
+      topics: ["todo.reopened"],
+    });
+    const pages = [syncPage([batch1], "cursor-1"), syncPage([batch2], "cursor-2"), syncPage([batch3], "cursor-3")];
+    let syncIndex = 0;
+    const ackCursors: unknown[] = [];
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => envelope(request.request_id, pages[syncIndex++] ?? emptySyncPage()),
+        ack: (request) => {
+          ackCursors.push(request.input.cursor);
+          return ackSuccess(request);
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    const received: EventBatch[] = [];
+    client.subscribe((batch) => received.push(batch));
+
+    await client.session();
+    expect(received).toEqual([batch1]);
+    expect(ackCursors).toContain("cursor-1");
+
+    await client.reconnect();
+    expect(received).toEqual([batch1, batch2]);
+    expect(ackCursors).toContain("cursor-2");
+
+    const reloaded = new WailsWorkbenchClient({ bridge: harness.bridge });
+    const reloadedReceived: EventBatch[] = [];
+    reloaded.subscribe((batch) => reloadedReceived.push(batch));
+    await reloaded.session();
+    expect(reloadedReceived).toEqual([batch3]);
+    expect(ackCursors).toContain("cursor-3");
+  });
+
+  it("retries a failed ack via sync replay after reconnect without losing reminder-due", async () => {
+    let replayEnabled = false;
+    let ackAttempts = 0;
+    const reminder = reminderBatch("event-reminder-replay", "cursor-reminder-replay");
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => envelope(
+          request.request_id,
+          replayEnabled ? syncPage([reminder], reminder.cursor) : emptySyncPage(),
+        ),
+        ack: (request) => {
+          ackAttempts += 1;
+          if (ackAttempts === 1) {
+            return JSON.stringify({
+              request_id: request.request_id,
+              error: { code: "internal_error", message: "temporary ack failure" },
+            });
+          }
+          return ackSuccess(request);
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+    const received: EventBatch[] = [];
+    client.subscribe((batch) => received.push(batch));
+    await client.session();
+
+    replayEnabled = true;
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [reminder], cursor: reminder.cursor });
+    await vi.waitFor(() => expect(ackAttempts).toBe(1));
+    await vi.waitFor(() => expect(client.connectionState.status).toBe("offline"));
+    expect(received[0]?.topics).toContain("reminder-due");
+
+    await client.reconnect();
+    await vi.waitFor(() => expect(ackAttempts).toBe(2));
+    expect(received).toHaveLength(2);
+    expect(received[1]?.reminder_due).toHaveLength(1);
+    expect(client.connectionState.status).toBe("ready");
+  });
+
+  it("ignores updates from superseded session attempts after reconnect", async () => {
+    const runCase = async (settleOld: "resolve" | "reject") => {
+      const pending: Array<{
+        request: SentRequest;
+        resolve: (value: string) => void;
+        reject: (error: Error) => void;
+      }> = [];
+      const harness = createHarness((request) => {
+        if (request.capability === "session.get") {
+          return new Promise<string>((resolve, reject) => {
+            pending.push({ request, resolve, reject });
+          });
+        }
+        return envelope(request.request_id, {});
+      });
+      const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+
+      const first = client.session().then(() => null, (error: unknown) => error);
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      const reconnect = client.reconnect();
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+      pending[1]?.resolve(envelope(pending[1].request.request_id, alternateSession));
+      const loaded = await reconnect;
+      expect(loaded.workspace.id).toBe(alternateSession.workspace.id);
+
+      if (settleOld === "resolve") {
+        pending[0]?.resolve(envelope(pending[0].request.request_id, session));
+      } else {
+        pending[0]?.reject(new Error("old session request failed"));
+      }
+      const firstError = await first;
+      expect(firstError).toBeInstanceOf(WorkbenchError);
+      expect((firstError as WorkbenchError).code).toBe("cancelled");
+      expect(client.connectionState).toEqual({ status: "ready", session: alternateSession });
+      expect((await client.session()).workspace.id).toBe(alternateSession.workspace.id);
+    };
+
+    await runCase("resolve");
+    await runCase("reject");
+  });
+
+  it("reconnect cancels an in-flight ack and ignores its late completion", async () => {
+    const reminder = reminderBatch("event-late-ack", "cursor-late-ack");
+    const deferredAcks: Array<{
+      request: SentRequest;
+      resolve: (value: string) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    let syncCalls = 0;
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => {
+          syncCalls += 1;
+          if (syncCalls === 2) {
+            return envelope(request.request_id, syncPage([reminder], reminder.cursor));
+          }
+          return envelope(request.request_id, emptySyncPage());
+        },
+        ack: (request) => new Promise<string>((resolve, reject) => {
+          deferredAcks.push({ request, resolve, reject });
+        }),
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
+    client.subscribe(() => undefined);
+    await client.session();
+
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [reminder], cursor: reminder.cursor });
+    await vi.waitFor(() => expect(deferredAcks).toHaveLength(1));
+    const oldAckRequest = deferredAcks[0]?.request;
+
+    const reconnectPromise = client.reconnect();
+    await reconnectPromise;
+    expect(harness.cancel).toHaveBeenCalledWith(oldAckRequest?.request_id);
+
+    deferredAcks[0]?.resolve(ackSuccess(oldAckRequest as SentRequest));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(deferredAcks).toHaveLength(1);
+    expect(client.connectionState.status).toBe("ready");
+  });
+
+  it("reconnect clears queued events from the old workspace", async () => {
+    let sessionCalls = 0;
+    const oldBatch = makeBatch({
+      workspace_id: session.workspace.id,
+      event_ids: ["old-workspace-event"],
+      cursor: "old-cursor",
+    });
+    let syncCalls = 0;
+    const harness = createHarness(
+      (request) => {
+        sessionCalls += 1;
+        return envelope(request.request_id, sessionCalls === 1 ? session : alternateSession);
+      },
+      {
+        sync: (request) => {
+          syncCalls += 1;
+          return envelope(request.request_id, syncCalls === 1 ? syncPage([oldBatch], oldBatch.cursor) : emptySyncPage());
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    await client.session();
+    await client.reconnect();
+
+    const received: EventBatch[] = [];
+    client.subscribe((batch) => received.push(batch));
+    await Promise.resolve();
+    expect(received).toEqual([]);
+  });
+
+  it("restores ready state when an AbortSignal cancels during retry backoff", async () => {
+    let listRequests = 0;
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.list") {
+        listRequests += 1;
+        if (listRequests === 1) {
+          throw new Error("bridge connection dropped");
+        }
+        return envelope(request.request_id, {
+          items: [],
+          next_cursor: null,
+          has_more: false,
+        });
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 3,
+      retryDelayMs: 1000,
+    });
+    await client.session();
+
+    const controller = new AbortController();
+    const pending = client.listTodos({}, { signal: controller.signal });
+    await vi.waitFor(() => expect(client.connectionState.status).toBe("reconnecting"));
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+    expect(client.connectionState.status).toBe("ready");
+    expect(listRequests).toBe(1);
+  });
+});

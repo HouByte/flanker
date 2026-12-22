@@ -93,6 +93,20 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 	if err != nil {
 		return Todo{}, err
 	}
+	allowTagCreation := canManageTags(principal.Actor)
+	if len(parsedTags) > 0 && !allowTagCreation {
+		keys := make([]string, 0, len(parsedTags))
+		for _, tag := range parsedTags {
+			keys = append(keys, tag.NormalizedKey)
+		}
+		missing, err := s.repo.MissingTagKeys(ctx, principal.WorkspaceID(), keys)
+		if err != nil {
+			return Todo{}, err
+		}
+		if len(missing) > 0 {
+			return Todo{}, platform.NewForbidden("only user or system actors can create tags; attach existing tags instead")
+		}
+	}
 	tagSpecs, err := s.prepareTagSpecs(principal, parsedTags, now)
 	if err != nil {
 		return Todo{}, err
@@ -161,12 +175,13 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 	}
 
 	created, err := s.repo.Create(ctx, CreateParams{
-		WorkspaceID: principal.WorkspaceID(),
-		Todo:        todo,
-		TagSpecs:    tagSpecs,
-		Activity:    activity,
-		Event:       event,
-		Now:         now,
+		WorkspaceID:      principal.WorkspaceID(),
+		Todo:             todo,
+		TagSpecs:         tagSpecs,
+		Activity:         activity,
+		Event:            event,
+		Now:              now,
+		AllowTagCreation: allowTagCreation,
 	})
 	if err != nil {
 		return Todo{}, err

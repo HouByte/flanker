@@ -55,6 +55,7 @@ func (s Status) Valid() bool {
 // Event is the generic transactionally written outbox contract.
 type Event struct {
 	ID            platform.ID
+	Sequence      int64
 	WorkspaceID   *platform.ID
 	Topic         string
 	AggregateType string
@@ -107,12 +108,13 @@ type TodoTagsPayload struct {
 
 // TagEventPayload is the stable payload for tag lifecycle events.
 type TagEventPayload struct {
-	WorkspaceID   string `json:"workspace_id"`
-	TagID         string `json:"tag_id"`
-	Name          string `json:"name"`
-	NormalizedKey string `json:"normalized_key"`
-	ActorType     string `json:"actor_type"`
-	ActorID       string `json:"actor_id"`
+	WorkspaceID     string   `json:"workspace_id"`
+	TagID           string   `json:"tag_id"`
+	Name            string   `json:"name"`
+	NormalizedKey   string   `json:"normalized_key"`
+	ActorType       string   `json:"actor_type"`
+	ActorID         string   `json:"actor_id"`
+	AffectedTodoIDs []string `json:"affected_todo_ids,omitempty"`
 }
 
 // TagMergePayload is the stable payload for tag merge events.
@@ -191,6 +193,9 @@ func NewEvent(
 func (e Event) Validate() error {
 	if !e.ID.Valid() {
 		return errors.New("outbox event ID must be a canonical ULID")
+	}
+	if e.Sequence < 0 {
+		return errors.New("outbox event sequence cannot be negative")
 	}
 	if e.WorkspaceID != nil && !e.WorkspaceID.Valid() {
 		return errors.New("outbox workspace ID must be a canonical ULID")

@@ -25,6 +25,8 @@ const (
 var memoryDBCounter atomic.Uint64
 
 // DB owns the SQLite connection pool and the in-process single-writer coordinator.
+type txContextKey struct{}
+
 type DB struct {
 	sql     *sql.DB
 	path    string
@@ -111,12 +113,16 @@ func (d *DB) Reader() Queryer {
 }
 
 // ReadTx runs fn in a read-only snapshot transaction for consistent multi-query reads.
+// When fn runs under an outer WriteTx, it reuses that transaction.
 func (d *DB) ReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if d == nil || d.sql == nil {
 		return platformError("database is not open")
 	}
 	if fn == nil {
 		return platformError("read transaction callback is required")
+	}
+	if tx, ok := txFromContext(ctx); ok {
+		return fn(tx)
 	}
 
 	tx, err := d.sql.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -130,12 +136,31 @@ func (d *DB) ReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 // WriteTx serializes in-process writers and runs fn in one immediate transaction.
+// Nested writes reuse the transaction already carried by ctx.
 func (d *DB) WriteTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if fn == nil {
+		return platformError("write transaction callback is required")
+	}
+	return d.WithinTx(ctx, func(txCtx context.Context) error {
+		tx, ok := txFromContext(txCtx)
+		if !ok {
+			return platformError("write transaction context is missing")
+		}
+		return fn(tx)
+	})
+}
+
+// WithinTx runs fn with a transaction carried in context so repositories can
+// compose domain writes, idempotency results, and audit records atomically.
+func (d *DB) WithinTx(ctx context.Context, fn func(context.Context) error) error {
 	if d == nil || d.sql == nil {
 		return platformError("database is not open")
 	}
 	if fn == nil {
 		return platformError("write transaction callback is required")
+	}
+	if _, ok := txFromContext(ctx); ok {
+		return fn(ctx)
 	}
 
 	d.writeMu.Lock()
@@ -149,13 +174,22 @@ func (d *DB) WriteTx(ctx context.Context, fn func(*sql.Tx) error) error {
 		_ = tx.Rollback()
 	}()
 
-	if err := fn(tx); err != nil {
+	txCtx := context.WithValue(ctx, txContextKey{}, tx)
+	if err := fn(txCtx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fault.Wrap(err, "commit SQLite write transaction")
 	}
 	return nil
+}
+
+func txFromContext(ctx context.Context) (*sql.Tx, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	tx, ok := ctx.Value(txContextKey{}).(*sql.Tx)
+	return tx, ok && tx != nil
 }
 
 func buildDSN(path string, memory bool) (string, error) {

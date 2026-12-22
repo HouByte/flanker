@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/HouByte/flanker/internal/fault"
 	"github.com/HouByte/flanker/internal/outbox"
@@ -12,7 +13,7 @@ import (
 )
 
 const outboxColumns = `
-	id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
+	rowid, id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
 	status, attempts, occurred_at_ms, available_at_ms, published_at_ms, created_at_ms, updated_at_ms`
 
 // OutboxStore provides read access to the transactional outbox for workers and tests.
@@ -108,4 +109,89 @@ func (s *OutboxStore) GetGlobal(ctx context.Context, eventID platform.ID) (outbo
 		return outbox.Event{}, fault.Wrap(err, "load global outbox event")
 	}
 	return event, nil
+}
+
+// Pending returns workspace outbox events ready for dispatch in stable order.
+func (s *OutboxStore) Pending(ctx context.Context, workspaceID platform.ID, now time.Time, limit int) ([]outbox.Event, error) {
+	if s == nil || s.db == nil {
+		return nil, platform.NewValidation("outbox_store", "unconfigured", "database is required")
+	}
+	if !workspaceID.Valid() {
+		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
+	}
+	if limit <= 0 {
+		return []outbox.Event{}, nil
+	}
+	if now.IsZero() {
+		return nil, platform.NewValidation("now", "required", "dispatch time is required")
+	}
+	rows, err := s.db.Reader().QueryContext(
+		ctx,
+		`SELECT `+outboxColumns+`
+		 FROM outbox_events
+		 WHERE workspace_id = ? AND status = ? AND available_at_ms <= ?
+		 ORDER BY rowid
+		 LIMIT ?`,
+		workspaceID.String(),
+		string(outbox.StatusPending),
+		platform.UnixMillis(platform.NormalizeTime(now)),
+		limit,
+	)
+	if err != nil {
+		return nil, fault.Wrap(err, "query pending outbox events")
+	}
+	defer rows.Close()
+
+	events := []outbox.Event{}
+	for rows.Next() {
+		event, err := scanOutboxEvent(rows)
+		if err != nil {
+			return nil, fault.Wrap(err, "scan pending outbox event")
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fault.Wrap(err, "iterate pending outbox events")
+	}
+	return events, nil
+}
+
+// MarkPublished marks events as delivered to the event sink.
+func (s *OutboxStore) MarkPublished(ctx context.Context, workspaceID platform.ID, eventIDs []platform.ID, now time.Time) error {
+	if s == nil || s.db == nil {
+		return platform.NewValidation("outbox_store", "unconfigured", "database is required")
+	}
+	if !workspaceID.Valid() {
+		return platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
+	}
+	if len(eventIDs) == 0 {
+		return nil
+	}
+	if now.IsZero() {
+		return platform.NewValidation("now", "required", "publish time is required")
+	}
+	nowMs := platform.UnixMillis(platform.NormalizeTime(now))
+	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		for _, eventID := range eventIDs {
+			if !eventID.Valid() {
+				return platform.NewValidation("event_id", "invalid", "event ID must be a canonical ULID")
+			}
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE outbox_events
+				 SET status = ?, published_at_ms = ?, updated_at_ms = ?, attempts = attempts + 1
+				 WHERE workspace_id = ? AND id = ? AND status IN (?, ?)`,
+				string(outbox.StatusPublished),
+				nowMs,
+				nowMs,
+				workspaceID.String(),
+				eventID.String(),
+				string(outbox.StatusPending),
+				string(outbox.StatusLeased),
+			); err != nil {
+				return fault.Wrap(err, "mark outbox event published")
+			}
+		}
+		return nil
+	})
 }

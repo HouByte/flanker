@@ -1,12 +1,1045 @@
-import { Info } from "../../wailsjs/go/desktop/App";
-import type { WorkbenchClient } from "./client";
+import { Cancel, Info, Invoke } from "../../wailsjs/go/desktop/App";
+import { EventsOn } from "../../wailsjs/runtime/runtime";
+import type {
+  AddActivityInput,
+  AppInfo,
+  CapabilityDescriptor,
+  ConnectionState,
+  CreateTagInput,
+  CreateTodoInput,
+  DeleteTagInput,
+  DeleteTagResult,
+  DeleteTodoResult,
+  GetTodoInput,
+  IdempotentRequestOptions,
+  LinkResult,
+  LinkTodoInput,
+  ListTodosInput,
+  MergeTagsInput,
+  MergeTagsResult,
+  RenameTagInput,
+  ReplaceTodoTagsInput,
+  RequestOptions,
+  RevisionActionInput,
+  SearchTagsInput,
+  Session,
+  Tag,
+  Todo,
+  TodoDetail,
+  TodoIDInput,
+  TodoLink,
+  TodoPage,
+  UnlinkResult,
+  UnlinkTodoInput,
+  UpdateTodoInput,
+  WorkbenchClient,
+} from "./client";
+import {
+  WorkbenchError,
+  type WorkbenchErrorCode,
+  type WorkbenchFieldError,
+} from "./errors";
+import {
+  WORKBENCH_EVENT_NAME,
+  isEventEnvelope,
+  isEventsSyncResponse,
+  type EventBatch,
+  type EventsAckResponse,
+  type EventsSyncResponse,
+} from "./events";
+import { createRequestId } from "./ids";
 
-export const wailsClient: WorkbenchClient = {
+export interface WailsBridge {
+  info(): Promise<AppInfo> | AppInfo;
+  invoke(requestJSON: string): Promise<string> | string;
+  cancel(requestID: string): Promise<void> | void;
+  subscribe(eventName: string, listener: (payload: unknown) => void): () => void;
+}
+
+export interface WailsClientOptions {
+  bridge?: WailsBridge;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+}
+
+export const defaultWailsBridge: WailsBridge = {
   async info() {
     const info = await Info();
-    return {
-      name: info.name,
-      version: info.version,
-    };
+    return { name: info.name, version: info.version };
+  },
+  async invoke(requestJSON: string) {
+    return Invoke(requestJSON);
+  },
+  async cancel(requestID: string) {
+    await Cancel(requestID);
+  },
+  subscribe(eventName: string, listener: (payload: unknown) => void) {
+    return EventsOn(eventName, listener);
   },
 };
+
+interface CapabilityOptions extends RequestOptions {
+  workspaceScoped: boolean;
+  retryable: boolean;
+  requiredIdempotencyKey?: boolean;
+  generation?: number;
+}
+
+interface CapabilityRequest {
+  request_id: string;
+  workspace_id?: string;
+  capability: string;
+  input: unknown;
+  idempotency_key?: string;
+}
+
+interface SyncTask {
+  generation: number;
+  promise: Promise<void>;
+}
+
+type SeenEventState = "buffered" | "delivered" | "acked";
+
+type BridgeFailureCode = "bridge_unavailable" | "invalid_response";
+
+class BridgeTransportError extends Error {
+  readonly code: BridgeFailureCode;
+
+  constructor(code: BridgeFailureCode, message = "bridge transport failed") {
+    super(message);
+    this.name = "BridgeTransportError";
+    this.code = code;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function parseFieldErrors(value: unknown): WorkbenchFieldError[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const errors: WorkbenchFieldError[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    errors.push({
+      field: typeof entry.field === "string" ? entry.field : "",
+      code: typeof entry.code === "string" ? entry.code : "invalid",
+      message: typeof entry.message === "string" ? entry.message : "",
+    });
+  }
+  return errors;
+}
+
+function parseEnvelope<T>(raw: string): T {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    throw new BridgeTransportError("invalid_response", "response was not valid JSON");
+  }
+  if (!isRecord(parsed) || typeof parsed.request_id !== "string") {
+    throw new BridgeTransportError("invalid_response", "response envelope was invalid");
+  }
+  if (isRecord(parsed.error)) {
+    const error = parsed.error;
+    const code = typeof error.code === "string" ? (error.code as WorkbenchErrorCode) : "internal_error";
+    const message = typeof error.message === "string" ? error.message : "";
+    const init: {
+      field?: string;
+      currentRevision?: number;
+      details?: WorkbenchFieldError[];
+      retryable?: boolean;
+    } = {};
+    if (typeof error.field === "string") {
+      init.field = error.field;
+    }
+    if (typeof error.current_revision === "number") {
+      init.currentRevision = error.current_revision;
+    }
+    const details = parseFieldErrors(error.errors);
+    if (details.length > 0) {
+      init.details = details;
+    }
+    if (typeof error.retryable === "boolean") {
+      init.retryable = error.retryable;
+    }
+    throw new WorkbenchError(code, message, init);
+  }
+  if (!Object.prototype.hasOwnProperty.call(parsed, "data")) {
+    throw new BridgeTransportError("invalid_response", "response envelope did not contain data");
+  }
+  return parsed.data as T;
+}
+
+function cancelledError(): WorkbenchError {
+  return new WorkbenchError("cancelled", "operation was cancelled");
+}
+
+function bridgeFailureError(code: BridgeFailureCode): WorkbenchError {
+  return new WorkbenchError(code, "bridge transport failed", { retryable: code === "bridge_unavailable" });
+}
+
+function invalidResponseError(message = "bridge returned an invalid response"): WorkbenchError {
+  return new WorkbenchError("invalid_response", message);
+}
+
+function toWorkbenchError(error: unknown): WorkbenchError {
+  if (error instanceof WorkbenchError) {
+    return error;
+  }
+  return bridgeFailureError("bridge_unavailable");
+}
+
+function delay(ms: number): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    globalThis.setTimeout(resolve, ms);
+  });
+}
+
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    return delay(ms);
+  }
+  if (signal.aborted) {
+    return Promise.reject(cancelledError());
+  }
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      reject(cancelledError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isCursorRegression(error: unknown): boolean {
+  return (
+    error instanceof WorkbenchError &&
+    error.code === "conflict" &&
+    error.details.some((detail) => detail.code === "cursor_regression")
+  );
+}
+
+export class WailsWorkbenchClient implements WorkbenchClient {
+  private readonly bridge: WailsBridge;
+  private readonly maxAttempts: number;
+  private readonly retryDelayMs: number;
+
+  private state: ConnectionState = { status: "connecting" };
+  private currentSession: Session | null = null;
+  private workspaceID: string | null = null;
+  private connectionGeneration = 0;
+  private connectPromise: { generation: number; promise: Promise<Session> } | null = null;
+  private connectionAbort: AbortController | null = null;
+  private eventUnsubscribe: (() => void) | null = null;
+  private readonly eventListeners = new Set<(batch: EventBatch) => void>();
+  private readonly connectionListeners = new Set<(state: ConnectionState) => void>();
+
+  private preSessionEnvelopes: EventBatch[][] = [];
+  private eventBuffer: EventBatch[] = [];
+  private seenEventIDs = new Map<string, SeenEventState>();
+  private syncTask: SyncTask | null = null;
+  private syncQueued = false;
+  private needsSyncAfterConnect = false;
+
+  constructor(options: WailsClientOptions = {}) {
+    this.bridge = options.bridge ?? defaultWailsBridge;
+    this.maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? 75);
+  }
+
+  get connectionState(): ConnectionState {
+    return this.state;
+  }
+
+  async info(): Promise<AppInfo> {
+    try {
+      const info = await this.bridge.info();
+      return { name: info.name, version: info.version };
+    } catch {
+      throw bridgeFailureError("bridge_unavailable");
+    }
+  }
+
+  async session(): Promise<Session> {
+    if (this.currentSession && this.state.status === "ready") {
+      return this.currentSession;
+    }
+    if (this.connectPromise) {
+      return this.connectPromise.promise;
+    }
+
+    const generation = this.connectionGeneration + 1;
+    this.connectionGeneration = generation;
+    const controller = new AbortController();
+    this.connectionAbort = controller;
+    const promise = this.connect(generation, controller).finally(() => {
+      if (this.connectPromise?.generation === generation) {
+        this.connectPromise = null;
+      }
+    });
+    this.connectPromise = { generation, promise };
+    return promise;
+  }
+
+  async reconnect(): Promise<Session> {
+    this.connectionGeneration += 1;
+    const oldAbort = this.connectionAbort;
+    this.connectionAbort = null;
+    oldAbort?.abort();
+    this.connectPromise = null;
+    this.syncTask = null;
+    this.syncQueued = false;
+    this.needsSyncAfterConnect = false;
+    this.disposeEventSubscription();
+    this.currentSession = null;
+    this.workspaceID = null;
+    this.preSessionEnvelopes = [];
+    this.eventBuffer = [];
+    this.seenEventIDs.clear();
+    this.setState({ status: "connecting" });
+    return this.session();
+  }
+
+  async capabilities(): Promise<CapabilityDescriptor[]> {
+    const result = await this.invokeCapability<{ capabilities?: unknown }>(
+      "system.capabilities",
+      {},
+      { workspaceScoped: false, retryable: true },
+    );
+    if (!Array.isArray(result.capabilities)) {
+      throw invalidResponseError("capability list was malformed");
+    }
+    return result.capabilities as CapabilityDescriptor[];
+  }
+
+  subscribe(listener: (batch: EventBatch) => void): () => void {
+    this.eventListeners.add(listener);
+    this.ensureEventSubscription();
+    if (this.eventListeners.size === 1) {
+      this.deliverBufferedEvents();
+      if (this.currentSession && this.state.status === "ready") {
+        this.requestEventSync();
+      } else if (this.currentSession) {
+        this.needsSyncAfterConnect = true;
+      }
+    }
+    return () => {
+      this.eventListeners.delete(listener);
+    };
+  }
+
+  subscribeConnection(listener: (state: ConnectionState) => void): () => void {
+    this.connectionListeners.add(listener);
+    try {
+      listener(this.state);
+    } catch {
+      // Listener failures must not break bridge state propagation.
+    }
+    return () => {
+      this.connectionListeners.delete(listener);
+    };
+  }
+
+  listTodos(input: ListTodosInput = {}, options?: RequestOptions): Promise<TodoPage> {
+    return this.invokeCapability<TodoPage>("todo.list", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+  }
+
+  getTodo(input: GetTodoInput, options?: RequestOptions): Promise<TodoDetail> {
+    return this.invokeCapability<TodoDetail>("todo.get", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+  }
+
+  createTodo(input: CreateTodoInput, options: IdempotentRequestOptions): Promise<Todo> {
+    return this.invokeCapability<Todo>("todo.create", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+      requiredIdempotencyKey: true,
+    });
+  }
+
+  updateTodo(input: UpdateTodoInput, options?: RequestOptions): Promise<Todo> {
+    return this.mutation("todo.update", input, options);
+  }
+
+  completeTodo(input: RevisionActionInput, options?: RequestOptions): Promise<Todo> {
+    return this.mutation("todo.complete", input, options);
+  }
+
+  reopenTodo(input: RevisionActionInput, options?: RequestOptions): Promise<Todo> {
+    return this.mutation("todo.reopen", input, options);
+  }
+
+  deleteTodo(input: RevisionActionInput, options?: RequestOptions): Promise<DeleteTodoResult> {
+    return this.mutation("todo.delete", input, options);
+  }
+
+  linkTodo(input: LinkTodoInput, options: IdempotentRequestOptions): Promise<LinkResult> {
+    return this.invokeCapability<LinkResult>("todo.link", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+      requiredIdempotencyKey: true,
+    });
+  }
+
+  unlinkTodo(input: UnlinkTodoInput, options?: RequestOptions): Promise<UnlinkResult> {
+    return this.mutation("todo.unlink", input, options);
+  }
+
+  async listTodoLinks(input: TodoIDInput, options?: RequestOptions): Promise<TodoLink[]> {
+    const result = await this.invokeCapability<{ items?: unknown }>("todo.list_links", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+    if (!Array.isArray(result.items)) {
+      throw invalidResponseError("Todo link list was malformed");
+    }
+    return result.items as TodoLink[];
+  }
+
+  addTodoActivity(input: AddActivityInput, options: IdempotentRequestOptions): Promise<Todo> {
+    return this.invokeCapability<Todo>("todo.add_activity", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+      requiredIdempotencyKey: true,
+    });
+  }
+
+  async searchTags(input: SearchTagsInput = {}, options?: RequestOptions): Promise<Tag[]> {
+    const result = await this.invokeCapability<{ items?: unknown }>("todo.search_tags", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+    if (!Array.isArray(result.items)) {
+      throw invalidResponseError("tag list was malformed");
+    }
+    return result.items as Tag[];
+  }
+
+  replaceTodoTags(input: ReplaceTodoTagsInput, options?: RequestOptions): Promise<Todo> {
+    return this.mutation("todo.replace_tags", input, options);
+  }
+
+  createTag(input: CreateTagInput, options?: RequestOptions): Promise<Tag> {
+    return this.mutation("todo.create_tag", input, options);
+  }
+
+  renameTag(input: RenameTagInput, options?: RequestOptions): Promise<Tag> {
+    return this.mutation("todo.rename_tag", input, options);
+  }
+
+  mergeTags(input: MergeTagsInput, options?: RequestOptions): Promise<MergeTagsResult> {
+    return this.mutation("todo.merge_tags", input, options);
+  }
+
+  deleteTag(input: DeleteTagInput, options?: RequestOptions): Promise<DeleteTagResult> {
+    return this.mutation("todo.delete_tag", input, options);
+  }
+
+  private mutation<T>(
+    capability: string,
+    input: unknown,
+    options?: RequestOptions,
+  ): Promise<T> {
+    return this.invokeCapability<T>(capability, input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: Boolean(options?.idempotencyKey),
+    });
+  }
+
+  private async connect(generation: number, controller: AbortController): Promise<Session> {
+    this.assertGeneration(generation, controller.signal);
+    this.setState({ status: "connecting" });
+    this.resubscribeEvents();
+    try {
+      const session = await this.invokeCapability<Session>("session.get", {}, {
+        workspaceScoped: false,
+        retryable: true,
+        signal: controller.signal,
+        generation,
+      });
+      this.assertGeneration(generation, controller.signal);
+      if (!isRecord(session) || !isRecord(session.workspace) || typeof session.workspace.id !== "string") {
+        throw invalidResponseError("session response was malformed");
+      }
+      this.currentSession = session;
+      this.workspaceID = session.workspace.id;
+      this.flushPreSessionEnvelopes();
+      this.deliverBufferedEvents();
+
+      await this.syncEventsUntilCaughtUp(generation, controller.signal);
+      this.assertGeneration(generation, controller.signal);
+      this.setState({ status: "ready", session });
+      if (this.needsSyncAfterConnect && this.eventListeners.size > 0) {
+        this.needsSyncAfterConnect = false;
+        this.requestEventSync();
+      }
+      return session;
+    } catch (error) {
+      if (generation !== this.connectionGeneration || controller.signal.aborted) {
+        throw cancelledError();
+      }
+      const typed = toWorkbenchError(error);
+      this.failCurrentConnection(generation, controller, typed);
+      throw typed;
+    }
+  }
+
+  private async syncEventsUntilCaughtUp(generation: number, signal: AbortSignal): Promise<void> {
+    if (!this.workspaceID) {
+      throw invalidResponseError("event sync requires an active workspace");
+    }
+    let cursor: string | undefined;
+    for (let page = 0; page < 1000; page += 1) {
+      this.assertGeneration(generation, signal);
+      const input: { limit: number; cursor?: string } = { limit: 100 };
+      if (cursor) {
+        input.cursor = cursor;
+      }
+      const response = await this.invokeCapability<EventsSyncResponse>("system.events.sync", input, {
+        workspaceScoped: true,
+        retryable: true,
+        signal,
+        generation,
+      });
+      this.assertGeneration(generation, signal);
+      if (!isEventsSyncResponse(response)) {
+        throw invalidResponseError("event sync response was malformed");
+      }
+      await this.processSyncPage(generation, signal, response);
+      if (!response.has_more) {
+        return;
+      }
+      if (!response.next_cursor || response.next_cursor === cursor) {
+        return;
+      }
+      cursor = response.next_cursor;
+    }
+  }
+
+  private async processSyncPage(
+    generation: number,
+    signal: AbortSignal,
+    response: EventsSyncResponse,
+  ): Promise<void> {
+    this.assertGeneration(generation, signal);
+    if (!this.workspaceID) {
+      throw cancelledError();
+    }
+    const workspaceID = this.workspaceID;
+    const pageMatch =
+      response.batches.every((batch) => batch.workspace_id === workspaceID) &&
+      response.events.every((event) => event.workspace_id === workspaceID);
+    const pageEventIDs = new Set<string>();
+    let batchesValid = response.events.length === 0 || response.batches.length > 0;
+    for (const batch of response.batches) {
+      if (batch.workspace_id !== workspaceID) {
+        continue;
+      }
+      const ids = batch.event_ids ?? [];
+      if (ids.length === 0) {
+        batchesValid = false;
+      }
+      for (const id of ids) {
+        pageEventIDs.add(id);
+      }
+    }
+    for (const event of response.events) {
+      if (event.workspace_id === workspaceID) {
+        pageEventIDs.add(event.id);
+      }
+    }
+
+    this.bufferBatches(response.batches);
+    if (this.eventListeners.size === 0) {
+      return;
+    }
+    this.deliverBufferedEvents();
+    this.assertGeneration(generation, signal);
+    if (!pageMatch || !batchesValid || !response.next_cursor || pageEventIDs.size === 0) {
+      return;
+    }
+    if (!this.areEventIDsDelivered(Array.from(pageEventIDs))) {
+      return;
+    }
+
+    await this.ackCursor(response.next_cursor, generation, signal);
+    this.assertGeneration(generation, signal);
+    for (const id of pageEventIDs) {
+      if (this.seenEventIDs.has(id)) {
+        this.seenEventIDs.set(id, "acked");
+      }
+    }
+    this.pruneAckedEventIDs();
+  }
+
+  private async ackCursor(cursor: string, generation: number, signal: AbortSignal): Promise<void> {
+    this.assertGeneration(generation, signal);
+    if (!cursor) {
+      return;
+    }
+    try {
+      await this.invokeCapability<EventsAckResponse>("system.events.ack", { cursor }, {
+        workspaceScoped: true,
+        retryable: true,
+        signal,
+        generation,
+      });
+    } catch (error) {
+      if (isCursorRegression(error)) {
+        return;
+      }
+      throw error;
+    }
+    this.assertGeneration(generation, signal);
+  }
+
+  private requestEventSync(): void {
+    if (!this.currentSession || this.state.status !== "ready") {
+      return;
+    }
+    if (this.syncTask) {
+      this.syncQueued = true;
+      return;
+    }
+    const controller = this.connectionAbort;
+    if (!controller) {
+      return;
+    }
+    const generation = this.connectionGeneration;
+    const promise = this.syncEventsUntilCaughtUp(generation, controller.signal);
+    this.syncTask = { generation, promise };
+    void promise.then(
+      () => {
+        this.finishSyncTask(generation, promise, true);
+      },
+      (error: unknown) => {
+        this.finishSyncTask(generation, promise, false);
+        if (generation === this.connectionGeneration && !(error instanceof WorkbenchError && error.code === "cancelled")) {
+          this.failCurrentConnection(generation, controller, toWorkbenchError(error));
+        }
+      },
+    );
+  }
+
+  private finishSyncTask(generation: number, promise: Promise<void>, succeeded: boolean): void {
+    if (this.syncTask?.promise !== promise) {
+      return;
+    }
+    this.syncTask = null;
+    if (!succeeded) {
+      this.syncQueued = false;
+      return;
+    }
+    if (
+      this.syncQueued &&
+      generation === this.connectionGeneration &&
+      this.currentSession &&
+      this.state.status === "ready"
+    ) {
+      this.syncQueued = false;
+      this.requestEventSync();
+    }
+  }
+
+  private failCurrentConnection(
+    generation: number,
+    controller: AbortController,
+    error: WorkbenchError,
+  ): void {
+    if (generation !== this.connectionGeneration) {
+      return;
+    }
+    if (this.connectionAbort === controller) {
+      this.connectionAbort = null;
+    }
+    controller.abort();
+    this.currentSession = null;
+    this.workspaceID = null;
+    this.syncTask = null;
+    this.syncQueued = false;
+    this.setState({ status: "offline", error });
+  }
+
+  private assertGeneration(generation: number, signal: AbortSignal): void {
+    if (generation !== this.connectionGeneration || signal.aborted) {
+      throw cancelledError();
+    }
+  }
+
+  private async invokeCapability<T>(
+    capability: string,
+    input: unknown,
+    options: CapabilityOptions,
+  ): Promise<T> {
+    if (options.requiredIdempotencyKey && !options.idempotencyKey) {
+      throw new WorkbenchError("idempotency_key_required", "idempotency key is required", {
+        field: "idempotency_key",
+      });
+    }
+    if (options.idempotencyKey !== undefined && options.idempotencyKey.length === 0) {
+      throw new WorkbenchError("invalid_idempotency_key", "idempotency key cannot be empty", {
+        field: "idempotency_key",
+      });
+    }
+    if (options.signal?.aborted) {
+      this.restoreAfterBridgeResponse(options.generation);
+      throw cancelledError();
+    }
+    if (!this.isCurrentGeneration(options.generation)) {
+      throw cancelledError();
+    }
+
+    const workspaceID = options.workspaceScoped ? await this.requireWorkspace() : this.workspaceID;
+    if (!this.isCurrentGeneration(options.generation)) {
+      throw cancelledError();
+    }
+    const requestID = createRequestId();
+    const request: CapabilityRequest = {
+      request_id: requestID,
+      capability,
+      input,
+    };
+    if (workspaceID) {
+      request.workspace_id = workspaceID;
+    }
+    if (options.idempotencyKey) {
+      request.idempotency_key = options.idempotencyKey;
+    }
+    const rawRequest = JSON.stringify(request);
+    const attempts = options.retryable || options.idempotencyKey ? this.maxAttempts : 1;
+    let lastError: BridgeTransportError | null = null;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      if (options.signal?.aborted) {
+        this.restoreAfterBridgeResponse(options.generation);
+        throw cancelledError();
+      }
+      if (!this.isCurrentGeneration(options.generation)) {
+        throw cancelledError();
+      }
+      try {
+        const rawResponse = await this.sendRequest(rawRequest, requestID, options.signal);
+        if (!this.isCurrentGeneration(options.generation)) {
+          throw cancelledError();
+        }
+        const result = parseEnvelope<T>(rawResponse);
+        this.restoreAfterBridgeResponse(options.generation);
+        return result;
+      } catch (error) {
+        if (error instanceof WorkbenchError) {
+          if (options.signal?.aborted || !this.isCurrentGeneration(options.generation)) {
+            throw cancelledError();
+          }
+          this.restoreAfterBridgeResponse(options.generation);
+          throw error;
+        }
+        const transport = error instanceof BridgeTransportError
+          ? error
+          : new BridgeTransportError("bridge_unavailable", error instanceof Error ? error.message : undefined);
+        lastError = transport;
+        if (options.signal?.aborted) {
+          this.restoreAfterBridgeResponse(options.generation);
+          throw cancelledError();
+        }
+        if (!this.isCurrentGeneration(options.generation)) {
+          throw cancelledError();
+        }
+        if (attempt < attempts) {
+          this.setState({ status: "reconnecting", attempt });
+          this.resubscribeEvents();
+          try {
+            await delayWithSignal(this.retryDelayMs * attempt, options.signal);
+          } catch (abortError) {
+            this.restoreAfterBridgeResponse(options.generation);
+            throw abortError;
+          }
+          continue;
+        }
+      }
+    }
+
+    if (!this.isCurrentGeneration(options.generation)) {
+      throw cancelledError();
+    }
+    if (lastError) {
+      const failure = bridgeFailureError(lastError.code);
+      this.setState({ status: "offline", error: failure });
+      throw failure;
+    }
+    const failure = bridgeFailureError("bridge_unavailable");
+    this.setState({ status: "offline", error: failure });
+    throw failure;
+  }
+
+  private async requireWorkspace(): Promise<string> {
+    if (this.workspaceID) {
+      return this.workspaceID;
+    }
+    const session = await this.session();
+    return session.workspace.id;
+  }
+
+  private isCurrentGeneration(generation?: number): boolean {
+    return generation === undefined || generation === this.connectionGeneration;
+  }
+
+  private sendRequest(rawRequest: string, requestID: string, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) {
+      return Promise.reject(cancelledError());
+    }
+    const invokePromise = Promise.resolve()
+      .then(() => this.bridge.invoke(rawRequest))
+      .then((response) => {
+        if (typeof response !== "string") {
+          throw new BridgeTransportError("invalid_response", "bridge did not return a string response");
+        }
+        return response;
+      }, (error: unknown) => {
+        if (error instanceof BridgeTransportError) {
+          throw error;
+        }
+        throw new BridgeTransportError("bridge_unavailable", error instanceof Error ? error.message : undefined);
+      });
+
+    if (!signal) {
+      return invokePromise;
+    }
+
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        try {
+          void Promise.resolve(this.bridge.cancel(requestID)).catch(() => undefined);
+        } catch {
+          // Cancellation is best-effort after the caller aborts.
+        }
+        reject(cancelledError());
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      invokePromise.then(
+        (response) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          cleanup();
+          resolve(response);
+        },
+        (error: unknown) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          cleanup();
+          reject(error);
+        },
+      );
+      if (signal.aborted) {
+        onAbort();
+      }
+    });
+  }
+
+  private restoreAfterBridgeResponse(generation?: number): void {
+    if (!this.isCurrentGeneration(generation)) {
+      return;
+    }
+    if (this.state.status !== "reconnecting") {
+      return;
+    }
+    if (this.currentSession) {
+      this.setState({ status: "ready", session: this.currentSession });
+    } else {
+      this.setState({ status: "connecting" });
+    }
+  }
+
+  private setState(state: ConnectionState): void {
+    this.state = state;
+    for (const listener of this.connectionListeners) {
+      try {
+        listener(state);
+      } catch {
+        // Connection subscribers are isolated from state updates.
+      }
+    }
+  }
+
+  private ensureEventSubscription(): void {
+    if (this.eventUnsubscribe) {
+      return;
+    }
+    try {
+      const unsubscribe = this.bridge.subscribe(WORKBENCH_EVENT_NAME, (payload) => {
+        if (!isEventEnvelope(payload)) {
+          return;
+        }
+        this.handleRealtimeEnvelope(payload.batches);
+      });
+      this.eventUnsubscribe = typeof unsubscribe === "function" ? unsubscribe : null;
+    } catch {
+      this.eventUnsubscribe = null;
+    }
+  }
+
+  private disposeEventSubscription(): void {
+    if (!this.eventUnsubscribe) {
+      return;
+    }
+    try {
+      this.eventUnsubscribe();
+    } catch {
+      // Subscription teardown is best-effort.
+    }
+    this.eventUnsubscribe = null;
+  }
+
+  private resubscribeEvents(): void {
+    this.disposeEventSubscription();
+    this.ensureEventSubscription();
+  }
+
+  private handleRealtimeEnvelope(batches: EventBatch[]): void {
+    if (!this.workspaceID) {
+      if (batches.length > 0) {
+        this.preSessionEnvelopes.push(batches);
+      }
+      return;
+    }
+    const matched = this.bufferBatches(batches);
+    if (!matched || this.eventListeners.size === 0) {
+      return;
+    }
+    this.deliverBufferedEvents();
+    if (this.currentSession && this.state.status === "ready") {
+      this.requestEventSync();
+    } else if (this.currentSession) {
+      this.needsSyncAfterConnect = true;
+    }
+  }
+
+  private flushPreSessionEnvelopes(): void {
+    const buffered = this.preSessionEnvelopes;
+    this.preSessionEnvelopes = [];
+    for (const batches of buffered) {
+      this.bufferBatches(batches);
+    }
+  }
+
+  private bufferBatches(batches: EventBatch[]): boolean {
+    if (!this.workspaceID) {
+      return false;
+    }
+    let matched = false;
+    for (const batch of batches) {
+      if (batch.workspace_id !== this.workspaceID) {
+        continue;
+      }
+      matched = true;
+      const ids = batch.event_ids ?? [];
+      if (ids.length > 0 && ids.every((id) => this.seenEventIDs.has(id))) {
+        continue;
+      }
+      this.eventBuffer.push(batch);
+      for (const id of ids) {
+        if (!this.seenEventIDs.has(id)) {
+          this.seenEventIDs.set(id, "buffered");
+        }
+      }
+    }
+    return matched;
+  }
+
+  private deliverBufferedEvents(): void {
+    if (this.eventListeners.size === 0 || this.eventBuffer.length === 0) {
+      return;
+    }
+    const buffered = this.eventBuffer;
+    this.eventBuffer = [];
+    for (const batch of buffered) {
+      if (batch.workspace_id !== this.workspaceID) {
+        for (const id of batch.event_ids ?? []) {
+          if (this.seenEventIDs.get(id) === "buffered") {
+            this.seenEventIDs.delete(id);
+          }
+        }
+        continue;
+      }
+      for (const listener of this.eventListeners) {
+        try {
+          listener(batch);
+        } catch {
+          // Event subscribers are isolated from one another.
+        }
+      }
+      for (const id of batch.event_ids ?? []) {
+        if (this.seenEventIDs.get(id) !== "acked") {
+          this.seenEventIDs.set(id, "delivered");
+        }
+      }
+    }
+  }
+
+  private areEventIDsDelivered(ids: string[]): boolean {
+    if (ids.length === 0) {
+      return false;
+    }
+    return ids.every((id) => {
+      const state = this.seenEventIDs.get(id);
+      return state === "delivered" || state === "acked";
+    });
+  }
+
+  private pruneAckedEventIDs(): void {
+    if (this.seenEventIDs.size <= 5000) {
+      return;
+    }
+    for (const [id, state] of this.seenEventIDs) {
+      if (this.seenEventIDs.size <= 5000) {
+        break;
+      }
+      if (state === "acked") {
+        this.seenEventIDs.delete(id);
+      }
+    }
+  }
+}
+
+export const wailsClient = new WailsWorkbenchClient();

@@ -10,12 +10,13 @@ import (
 
 // CreateParams atomically persists a Todo, its tags, initial activity, and events.
 type CreateParams struct {
-	WorkspaceID platform.ID
-	Todo        Todo
-	TagSpecs    []TagSpec
-	Activity    Activity
-	Event       outbox.Event
-	Now         time.Time
+	WorkspaceID      platform.ID
+	Todo             Todo
+	TagSpecs         []TagSpec
+	Activity         Activity
+	Event            outbox.Event
+	Now              time.Time
+	AllowTagCreation bool
 }
 
 // SaveParams atomically persists a Todo revision, optional tag replacement,
@@ -45,6 +46,7 @@ type DeleteParams struct {
 // Repository is the persistence contract for Todo operations.
 type Repository interface {
 	Create(ctx context.Context, params CreateParams) (Todo, error)
+	MissingTagKeys(ctx context.Context, workspaceID platform.ID, keys []string) ([]string, error)
 	Get(ctx context.Context, workspaceID, todoID platform.ID) (Todo, error)
 	Save(ctx context.Context, params SaveParams) (Todo, error)
 	Delete(ctx context.Context, params DeleteParams) (Todo, error)
@@ -66,7 +68,7 @@ type RenameTagParams struct {
 	Name          string
 	NormalizedKey string
 	Now           time.Time
-	Event         *outbox.Event
+	EventFactory  func(Tag, []platform.ID) (outbox.Event, error)
 }
 
 // MergeTagParams merges source tags into an existing or newly ensured target.
@@ -94,7 +96,7 @@ type DeleteTagParams struct {
 	WorkspaceID  platform.ID
 	TagID        platform.ID
 	Now          time.Time
-	EventFactory func(Tag) (outbox.Event, error)
+	EventFactory func(Tag, []platform.ID) (outbox.Event, error)
 }
 
 // ReplaceTodoTagsParams replaces one Todo's tag set with expected revision locking.

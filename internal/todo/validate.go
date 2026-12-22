@@ -298,6 +298,10 @@ func canManageLifecycle(actor identity.Actor) bool {
 	return actor.Type == identity.ActorUser || actor.Type == identity.ActorSystem
 }
 
+func canManageTags(actor identity.Actor) bool {
+	return actor.Type == identity.ActorUser || actor.Type == identity.ActorSystem
+}
+
 func isMillisecond(t time.Time) bool {
 	return t.Nanosecond()%int(time.Millisecond) == 0
 }

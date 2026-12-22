@@ -2,6 +2,8 @@ package todo
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/HouByte/flanker/internal/fault"
@@ -76,6 +78,79 @@ func (s *TagService) ListForTodo(ctx context.Context, principal identity.Princip
 	return s.repo.ListForTodo(ctx, principal.WorkspaceID(), id)
 }
 
+// MissingNames returns normalized tag names that do not yet exist in the workspace.
+func (s *TagService) MissingNames(ctx context.Context, principal identity.Principal, names []string) ([]string, error) {
+	if err := validatePrincipal(principal); err != nil {
+		return nil, err
+	}
+	parsed, err := normalizeTagNames(names)
+	if err != nil {
+		return nil, err
+	}
+	if len(parsed) == 0 {
+		return []string{}, nil
+	}
+	tags, err := s.repo.List(ctx, principal.WorkspaceID())
+	if err != nil {
+		return nil, err
+	}
+	existing := make(map[string]struct{}, len(tags))
+	for _, tag := range tags {
+		existing[tag.NormalizedKey] = struct{}{}
+	}
+	missing := make([]string, 0)
+	for _, tag := range parsed {
+		if _, ok := existing[tag.NormalizedKey]; !ok {
+			missing = append(missing, tag.Name)
+		}
+	}
+	return missing, nil
+}
+
+// Search returns tags whose normalized name contains the normalized query.
+func (s *TagService) Search(ctx context.Context, principal identity.Principal, query string, limit int) ([]Tag, error) {
+	if err := validatePrincipal(principal); err != nil {
+		return nil, err
+	}
+	if limit == 0 {
+		limit = DefaultTagSearchLimit
+	}
+	if limit < 1 || limit > MaxTagSearchLimit {
+		return nil, platform.NewValidation("limit", "out_of_range", "limit must be between 1 and 200")
+	}
+	terms, err := NormalizeSearchTerms(query)
+	if err != nil {
+		return nil, err
+	}
+	normalized := strings.Join(terms, " ")
+	tags, err := s.repo.List(ctx, principal.WorkspaceID())
+	if err != nil {
+		return nil, err
+	}
+	if normalized != "" {
+		filtered := tags[:0]
+		for _, tag := range tags {
+			if strings.Contains(SearchText(tag.Name), normalized) || strings.Contains(SearchText(tag.NormalizedKey), normalized) {
+				filtered = append(filtered, tag)
+			}
+		}
+		tags = filtered
+	}
+	sort.Slice(tags, func(i, j int) bool {
+		if tags[i].NormalizedKey == tags[j].NormalizedKey {
+			return tags[i].ID < tags[j].ID
+		}
+		return tags[i].NormalizedKey < tags[j].NormalizedKey
+	})
+	if len(tags) > limit {
+		tags = tags[:limit]
+	}
+	if tags == nil {
+		tags = []Tag{}
+	}
+	return tags, nil
+}
+
 // Rename changes a tag's display name and normalized uniqueness key.
 func (s *TagService) Rename(ctx context.Context, principal identity.Principal, tagID platform.ID, newName string) (Tag, error) {
 	if err := validatePrincipal(principal); err != nil {
@@ -90,37 +165,40 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 		return Tag{}, err
 	}
 	now := platform.NormalizeTime(s.clock.Now())
-	eventID, err := s.newID("tag rename event ID")
-	if err != nil {
-		return Tag{}, err
-	}
 	workspaceID := principal.WorkspaceID()
-	event, err := outbox.NewEvent(
-		eventID,
-		&workspaceID,
-		outbox.TopicTagRenamed,
-		outbox.AggregateTag,
-		id.String(),
-		outbox.TagEventPayload{
-			WorkspaceID:   workspaceID.String(),
-			TagID:         id.String(),
-			Name:          name,
-			NormalizedKey: key,
-			ActorType:     string(principal.Actor.Type),
-			ActorID:       principal.Actor.ID,
-		},
-		now,
-	)
-	if err != nil {
-		return Tag{}, fault.Wrap(err, "create tag rename event")
-	}
 	return s.repo.Rename(ctx, RenameTagParams{
 		WorkspaceID:   workspaceID,
 		TagID:         id,
 		Name:          name,
 		NormalizedKey: key,
 		Now:           now,
-		Event:         &event,
+		EventFactory: func(tag Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
+			eventID, err := s.newID("tag rename event ID")
+			if err != nil {
+				return outbox.Event{}, err
+			}
+			affected := make([]string, 0, len(affectedTodoIDs))
+			for _, affectedID := range affectedTodoIDs {
+				affected = append(affected, affectedID.String())
+			}
+			return outbox.NewEvent(
+				eventID,
+				&workspaceID,
+				outbox.TopicTagRenamed,
+				outbox.AggregateTag,
+				tag.ID.String(),
+				outbox.TagEventPayload{
+					WorkspaceID:     workspaceID.String(),
+					TagID:           tag.ID.String(),
+					Name:            tag.Name,
+					NormalizedKey:   tag.NormalizedKey,
+					ActorType:       string(principal.Actor.Type),
+					ActorID:         principal.Actor.ID,
+					AffectedTodoIDs: affected,
+				},
+				now,
+			)
+		},
 	})
 }
 
@@ -252,10 +330,14 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 		WorkspaceID: workspaceID,
 		TagID:       id,
 		Now:         now,
-		EventFactory: func(tag Tag) (outbox.Event, error) {
+		EventFactory: func(tag Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
 			eventID, err := s.newID("tag deletion event ID")
 			if err != nil {
 				return outbox.Event{}, err
+			}
+			affected := make([]string, 0, len(affectedTodoIDs))
+			for _, affectedID := range affectedTodoIDs {
+				affected = append(affected, affectedID.String())
 			}
 			return outbox.NewEvent(
 				eventID,
@@ -264,12 +346,13 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 				outbox.AggregateTag,
 				tag.ID.String(),
 				outbox.TagEventPayload{
-					WorkspaceID:   workspaceID.String(),
-					TagID:         tag.ID.String(),
-					Name:          tag.Name,
-					NormalizedKey: tag.NormalizedKey,
-					ActorType:     string(principal.Actor.Type),
-					ActorID:       principal.Actor.ID,
+					WorkspaceID:     workspaceID.String(),
+					TagID:           tag.ID.String(),
+					Name:            tag.Name,
+					NormalizedKey:   tag.NormalizedKey,
+					ActorType:       string(principal.Actor.Type),
+					ActorID:         principal.Actor.ID,
+					AffectedTodoIDs: affected,
 				},
 				now,
 			)
