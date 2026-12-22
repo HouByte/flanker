@@ -28,6 +28,7 @@ const (
 	readToken      = "flanker-read-test-token"
 	limitedToken   = "flanker-limited-test-token"
 	workspaceToken = "flanker-workspace-test-token"
+	writeOnlyToken = "flanker-write-only-test-token"
 )
 
 type testHarness struct {
@@ -38,13 +39,15 @@ type testHarness struct {
 	api         *httpapi.Server
 	server      *httptest.Server
 	workspaceID platform.ID
+	dbPath      string
 	cancel      context.CancelFunc
 }
 
 func newTestHarness(t *testing.T) *testHarness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	local, err := core.Open(ctx, config.Config{DataDir: filepath.Join(t.TempDir(), "data")}, core.Options{
+	dataDir := filepath.Join(t.TempDir(), "data")
+	local, err := core.Open(ctx, config.Config{DataDir: dataDir}, core.Options{
 		EventMergeWindow:   2 * time.Millisecond,
 		OutboxPollInterval: 5 * time.Millisecond,
 		ReminderInterval:   time.Hour,
@@ -77,6 +80,12 @@ func newTestHarness(t *testing.T) *testHarness {
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add workspace token: %v", err)
 	}
+	writeScopes := []capability.Scope{capability.ScopeTodoRead, capability.ScopeTodoWrite}
+	if err := store.AddToken(writeOnlyToken, auth.Grant{Principal: local.Principal(), Scopes: writeScopes}); err != nil {
+		cancel()
+		_ = local.Shutdown(context.Background())
+		t.Fatalf("add write-only token: %v", err)
+	}
 	mcpServer, err := mcpserver.New(mcpserver.Options{
 		Invoker: local, Auth: store, EventLog: local.EventLog(),
 		Descriptors: local.Gateway().Registry(), PollInterval: 5 * time.Millisecond,
@@ -107,7 +116,7 @@ func newTestHarness(t *testing.T) *testHarness {
 	}
 	h := &testHarness{
 		t: t, core: local, auth: store, mcp: mcpServer, api: api, server: server,
-		workspaceID: local.Principal().WorkspaceID(), cancel: cancel,
+		workspaceID: local.Principal().WorkspaceID(), dbPath: filepath.Join(dataDir, "flanker.db"), cancel: cancel,
 	}
 	go func() {
 		_ = mcpServer.Run(ctx)

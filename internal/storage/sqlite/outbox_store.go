@@ -13,7 +13,7 @@ import (
 )
 
 const outboxColumns = `
-	rowid, id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
+	sequence, id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
 	status, attempts, occurred_at_ms, available_at_ms, published_at_ms, created_at_ms, updated_at_ms`
 
 // OutboxStore provides read access to the transactional outbox for workers and tests.
@@ -26,7 +26,7 @@ func NewOutboxStore(db *DB) *OutboxStore {
 	return &OutboxStore{db: db}
 }
 
-// List returns workspace events ordered by occurrence time and ID. An empty topic returns all topics.
+// List returns workspace events ordered by committed Workspace sequence. An empty topic returns all topics.
 func (s *OutboxStore) List(ctx context.Context, workspaceID platform.ID, topic string) ([]outbox.Event, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("outbox_store", "unconfigured", "database is required")
@@ -41,7 +41,7 @@ func (s *OutboxStore) List(ctx context.Context, workspaceID platform.ID, topic s
 		query += ` AND topic = ?`
 		args = append(args, topic)
 	}
-	query += ` ORDER BY occurred_at_ms, id`
+	query += ` ORDER BY sequence, id`
 
 	rows, err := s.db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
@@ -130,7 +130,7 @@ func (s *OutboxStore) Pending(ctx context.Context, workspaceID platform.ID, now 
 		`SELECT `+outboxColumns+`
 		 FROM outbox_events
 		 WHERE workspace_id = ? AND status = ? AND available_at_ms <= ?
-		 ORDER BY rowid
+		 ORDER BY sequence
 		 LIMIT ?`,
 		workspaceID.String(),
 		string(outbox.StatusPending),

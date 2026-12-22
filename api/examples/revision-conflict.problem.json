@@ -3,7 +3,7 @@
   "title": "Revision conflict",
   "status": 412,
   "detail": "resource was changed by another operation",
-  "instance": "/flanker/api/v1/todos/01MAF81AJ7S4HZVPD6EZW6RCC7",
+  "instance": "/flanker/api/v1/workspaces/01MAF80VE013ZTY8ERQ03ED5QR/todos/01MAF81AJ7S4HZVPD6EZW6RCC7",
   "code": "revision_conflict",
   "request_id": "req_01MAF81AJE3T7XA69RX2V272J8",
   "current_revision": 3,

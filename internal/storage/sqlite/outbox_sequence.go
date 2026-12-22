@@ -8,7 +8,7 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-// LatestSequence returns the highest committed outbox row sequence in the workspace.
+// LatestSequence returns the highest committed Workspace outbox sequence.
 func (s *OutboxStore) LatestSequence(ctx context.Context, workspaceID platform.ID) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, platform.NewValidation("outbox_store", "unconfigured", "database is required")
@@ -20,7 +20,7 @@ func (s *OutboxStore) LatestSequence(ctx context.Context, workspaceID platform.I
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT max(rowid) FROM outbox_events WHERE workspace_id = ?`,
+			`SELECT MAX(sequence) FROM outbox_events WHERE workspace_id = ?`,
 			workspaceID.String(),
 		).Scan(&latest); err != nil {
 			return fault.Wrap(err, "load latest outbox sequence")
@@ -51,7 +51,7 @@ func (s *OutboxStore) SequenceExists(ctx context.Context, workspaceID platform.I
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND rowid = ?`,
+			`SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND sequence = ?`,
 			workspaceID.String(),
 			sequence,
 		).Scan(&count); err != nil {

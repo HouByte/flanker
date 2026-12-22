@@ -229,7 +229,7 @@ func TestMigrateRefusesNewerDatabase(t *testing.T) {
 	if err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(
 			context.Background(),
-			`INSERT INTO schema_migrations (version, name, checksum, applied_at_ms) VALUES (5, 'future', 'abc', 1)`,
+			`INSERT INTO schema_migrations (version, name, checksum, applied_at_ms) VALUES (99, 'future', 'abc', 1)`,
 		)
 		return err
 	}); err != nil {

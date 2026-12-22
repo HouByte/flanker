@@ -283,14 +283,6 @@ func TestFutureStatusesAndAgentLifecycleAreRejected(t *testing.T) {
 		t.Fatalf("agent Reopen() error = %v, want forbidden", err)
 	}
 
-	mcpPrincipal := env.principal
-	mcpPrincipal.Actor = identity.Actor{Type: identity.ActorMCPClient, ID: "mcp-client-1"}
-	if _, err := env.todoService.Update(ctx, mcpPrincipal, created.ID, 2, todo.UpdateInput{
-		Status: todo.Some(todo.StatusCanceled),
-	}); !errors.Is(err, platform.ErrForbidden) {
-		t.Fatalf("MCP client closed-state Update() error = %v, want forbidden", err)
-	}
-
 	stillDone, err := env.todoService.Get(ctx, env.principal, created.ID)
 	if err != nil {
 		t.Fatalf("Get(done) error = %v", err)
@@ -318,6 +310,24 @@ func TestFutureStatusesAndAgentLifecycleAreRejected(t *testing.T) {
 		Status: todo.Some(todo.StatusDone),
 	}); !errors.Is(err, platform.ErrForbidden) {
 		t.Fatalf("agent canceled->done error = %v, want forbidden", err)
+	}
+
+	mcpPrincipal := env.principal
+	mcpPrincipal.Actor = identity.Actor{Type: identity.ActorMCPClient, ID: "mcp-client-1"}
+	mcpTarget, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{Title: "MCP lifecycle target"})
+	if err != nil {
+		t.Fatalf("create MCP lifecycle target: %v", err)
+	}
+	mcpDone, err := env.todoService.Complete(ctx, mcpPrincipal, mcpTarget.ID, 1)
+	if err != nil || mcpDone.Status != todo.StatusDone || mcpDone.Revision != 2 {
+		t.Fatalf("MCP client Complete() = %+v, err = %v", mcpDone, err)
+	}
+	mcpReopened, err := env.todoService.Reopen(ctx, mcpPrincipal, mcpTarget.ID, 2)
+	if err != nil || mcpReopened.Status != todo.StatusOpen || mcpReopened.Revision != 3 {
+		t.Fatalf("MCP client Reopen() = %+v, err = %v", mcpReopened, err)
+	}
+	if err := env.todoService.Delete(ctx, mcpPrincipal, mcpTarget.ID, 3); !errors.Is(err, platform.ErrForbidden) {
+		t.Fatalf("MCP client Delete() error = %v, want forbidden", err)
 	}
 }
 

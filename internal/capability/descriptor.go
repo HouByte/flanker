@@ -25,39 +25,48 @@ func (r IdempotencyRequirement) Valid() bool {
 	return r == IdempotencyNone || r == IdempotencyOptional || r == IdempotencyRequired
 }
 
+// ConditionalScope describes an additional Scope required when an input field matches a value set.
+type ConditionalScope struct {
+	Field string   `json:"field"`
+	In    []string `json:"in"`
+	Scope Scope    `json:"scope"`
+}
+
 // Descriptor is the immutable, transport-neutral metadata for one capability.
 type Descriptor struct {
-	Name             string
-	Title            string
-	Description      string
-	TargetType       string
-	InputSchema      json.RawMessage
-	OutputSchema     json.RawMessage
-	RequiredScope    Scope
-	ApprovalRequired bool
-	Idempotency      IdempotencyRequirement
-	EmittedEvents    []string
-	Mutating         bool
-	WorkspaceScoped  bool
-	AllowedActors    []identity.ActorType
+	Name              string
+	Title             string
+	Description       string
+	TargetType        string
+	InputSchema       json.RawMessage
+	OutputSchema      json.RawMessage
+	RequiredScope     Scope
+	ConditionalScopes []ConditionalScope
+	ApprovalRequired  bool
+	Idempotency       IdempotencyRequirement
+	EmittedEvents     []string
+	Mutating          bool
+	WorkspaceScoped   bool
+	AllowedActors     []identity.ActorType
 }
 
 // Clone returns an independent copy of d.
 func (d Descriptor) Clone() Descriptor {
 	return Descriptor{
-		Name:             d.Name,
-		Title:            d.Title,
-		Description:      d.Description,
-		TargetType:       d.TargetType,
-		InputSchema:      cloneBytes(d.InputSchema),
-		OutputSchema:     cloneBytes(d.OutputSchema),
-		RequiredScope:    d.RequiredScope,
-		ApprovalRequired: d.ApprovalRequired,
-		Idempotency:      d.Idempotency,
-		EmittedEvents:    append([]string(nil), d.EmittedEvents...),
-		Mutating:         d.Mutating,
-		WorkspaceScoped:  d.WorkspaceScoped,
-		AllowedActors:    append([]identity.ActorType(nil), d.AllowedActors...),
+		Name:              d.Name,
+		Title:             d.Title,
+		Description:       d.Description,
+		TargetType:        d.TargetType,
+		InputSchema:       cloneBytes(d.InputSchema),
+		OutputSchema:      cloneBytes(d.OutputSchema),
+		RequiredScope:     d.RequiredScope,
+		ConditionalScopes: cloneConditionalScopes(d.ConditionalScopes),
+		ApprovalRequired:  d.ApprovalRequired,
+		Idempotency:       d.Idempotency,
+		EmittedEvents:     append([]string(nil), d.EmittedEvents...),
+		Mutating:          d.Mutating,
+		WorkspaceScoped:   d.WorkspaceScoped,
+		AllowedActors:     append([]identity.ActorType(nil), d.AllowedActors...),
 	}
 }
 
@@ -87,6 +96,22 @@ func (d Descriptor) Validate() error {
 	}
 	if d.RequiredScope != "" && !d.RequiredScope.Valid() {
 		return validationError("capability required scope is not supported")
+	}
+	for _, condition := range d.ConditionalScopes {
+		if strings.TrimSpace(condition.Field) == "" || strings.ContainsAny(condition.Field, " \t\r\n") {
+			return validationError("conditional scope field is invalid")
+		}
+		if len(condition.In) == 0 {
+			return validationError("conditional scope requires at least one matching value")
+		}
+		for _, value := range condition.In {
+			if value == "" {
+				return validationError("conditional scope matching values cannot be empty")
+			}
+		}
+		if !condition.Scope.Valid() {
+			return validationError("conditional scope is not supported")
+		}
 	}
 	if !d.Idempotency.Valid() {
 		return validationError("capability idempotency requirement is invalid")
@@ -138,6 +163,21 @@ type Handler func(context.Context, Call) (any, error)
 type Definition struct {
 	Descriptor Descriptor
 	Handler    Handler
+}
+
+func cloneConditionalScopes(scopes []ConditionalScope) []ConditionalScope {
+	if len(scopes) == 0 {
+		return nil
+	}
+	copied := make([]ConditionalScope, len(scopes))
+	for i, scope := range scopes {
+		copied[i] = ConditionalScope{
+			Field: scope.Field,
+			In:    append([]string(nil), scope.In...),
+			Scope: scope.Scope,
+		}
+	}
+	return copied
 }
 
 type validationError string

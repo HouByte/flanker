@@ -190,15 +190,15 @@ export interface CreateTodoInput {
   acceptance_criteria?: string | null;
   status?: Exclude<TodoStatus, "done" | "canceled">;
   status_reason?: string | null;
-  priority?: TodoPriority | null;
+  priority?: TodoPriority;
   due_kind?: DueKind;
-  due_day?: number | null;
-  due_at_ms?: number | null;
-  remind_at_ms?: number | null;
-  owner_user_id?: string | null;
+  due_day?: number;
+  due_at_ms?: number;
+  remind_at_ms?: number;
+  owner_user_id?: string;
   tag_names?: string[];
   source_type?: SourceType;
-  source_id?: string | null;
+  source_id?: string;
 }
 
 export interface UpdateTodoInput {

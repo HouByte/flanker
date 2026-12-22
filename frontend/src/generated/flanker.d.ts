@@ -24,11 +24,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/tag-merges": {
+    "/workspaces/{workspace_id}/tag-merges": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
             cookie?: never;
         };
         get?: never;
@@ -39,156 +42,6 @@ export interface paths {
          */
         post: operations["mergeTags"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/tags/{tag_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
-                tag_id: components["parameters"]["TagID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Tag */
-        delete: operations["deleteTag"];
-        options?: never;
-        head?: never;
-        /** Rename Tag */
-        patch: operations["renameTag"];
-        trace?: never;
-    };
-    "/todos/{todo_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        /** Read Todo */
-        get: operations["getTodo"];
-        put?: never;
-        post?: never;
-        /** Soft-delete Todo */
-        delete: operations["deleteTodo"];
-        options?: never;
-        head?: never;
-        /** Update Todo */
-        patch: operations["updateTodo"];
-        trace?: never;
-    };
-    "/todos/{todo_id}/activities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        /** List Todo activities */
-        get: operations["listTodoActivities"];
-        put?: never;
-        /** Append user-visible Todo activity */
-        post: operations["addTodoActivity"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/todos/{todo_id}/links": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        /** List Todo links */
-        get: operations["listTodoLinks"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/todos/{todo_id}/reopen": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reopen Todo
-         * @description Reopens a completed or canceled Todo. The request body may be empty or an empty JSON object.
-         */
-        post: operations["reopenTodo"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/todos/{todo_id}/tags": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        /** List Todo tags */
-        get: operations["getTodoTags"];
-        /** Replace Todo tags */
-        put: operations["replaceTodoTags"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/todos/{todo_id}/tags/{tag_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
-                tag_id: components["parameters"]["TagID"];
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove a tag association */
-        delete: operations["removeTodoTag"];
         options?: never;
         head?: never;
         patch?: never;
@@ -215,6 +68,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{workspace_id}/tags/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Tag */
+        delete: operations["deleteTag"];
+        options?: never;
+        head?: never;
+        /** Rename Tag */
+        patch: operations["renameTag"];
+        trace?: never;
+    };
     "/workspaces/{workspace_id}/todos": {
         parameters: {
             query?: never;
@@ -238,6 +114,147 @@ export interface paths {
          */
         post: operations["createTodo"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todos/{todo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        /** Read Todo */
+        get: operations["getTodo"];
+        put?: never;
+        post?: never;
+        /** Soft-delete Todo */
+        delete: operations["deleteTodo"];
+        options?: never;
+        head?: never;
+        /** Update Todo */
+        patch: operations["updateTodo"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todos/{todo_id}/activities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        /** List Todo activities */
+        get: operations["listTodoActivities"];
+        put?: never;
+        /** Append user-visible Todo activity */
+        post: operations["addTodoActivity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todos/{todo_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        /** List Todo links */
+        get: operations["listTodoLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todos/{todo_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Todo
+         * @description Reopens a completed or canceled Todo. The request body may be empty or an empty JSON object.
+         */
+        post: operations["reopenTodo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todos/{todo_id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        /** List Todo tags */
+        get: operations["getTodoTags"];
+        /** Replace Todo tags */
+        put: operations["replaceTodoTags"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a tag association */
+        delete: operations["removeTodoTag"];
         options?: never;
         head?: never;
         patch?: never;
@@ -283,14 +300,14 @@ export interface components {
         };
         CreateTodoRequest: {
             acceptance_criteria?: string | null;
-            due_at_ms?: number | null;
-            due_day?: number | null;
+            due_at_ms?: number;
+            due_day?: number;
             due_kind?: components["schemas"]["DueKind"];
             next_action?: string | null;
             note?: string | null;
-            owner_user_id?: string | null;
-            priority?: components["schemas"]["Priority"] | null;
-            remind_at_ms?: number | null;
+            owner_user_id?: string;
+            priority?: components["schemas"]["Priority"];
+            remind_at_ms?: number;
             source_id?: string;
             source_type?: components["schemas"]["SourceType"];
             /** @enum {string} */
@@ -686,7 +703,10 @@ export interface operations {
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
-            path?: never;
+            path: {
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
             cookie?: never;
         };
         requestBody: {
@@ -713,444 +733,6 @@ export interface operations {
             412: components["responses"]["PreconditionFailed"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
-        };
-    };
-    deleteTag: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
-                tag_id: components["parameters"]["TagID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Tag deleted and removed from affected Todos. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            412: components["responses"]["PreconditionFailed"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    renameTag: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
-                tag_id: components["parameters"]["TagID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RenameTagRequest"];
-            };
-        };
-        responses: {
-            /** @description Renamed Tag. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TagEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            412: components["responses"]["PreconditionFailed"];
-            415: components["responses"]["UnsupportedMediaType"];
-            422: components["responses"]["UnprocessableEntity"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    getTodo: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Todo resource in the token-bound Workspace. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    deleteTodo: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Todo soft-deleted. */
-            204: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            412: components["responses"]["PreconditionFailed"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    updateTodo: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTodoRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Todo. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            412: components["responses"]["PreconditionFailed"];
-            415: components["responses"]["UnsupportedMediaType"];
-            422: components["responses"]["UnprocessableEntity"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    listTodoActivities: {
-        parameters: {
-            query?: {
-                /** @description Maximum number of items to return. */
-                limit?: components["parameters"]["Limit"];
-            };
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bounded activity records in newest-first order. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoActivityListEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    addTodoActivity: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Required opaque idempotency key for replay-safe creation. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKeyRequired"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddActivityRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated Todo with a new activity. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            412: components["responses"]["PreconditionFailed"];
-            415: components["responses"]["UnsupportedMediaType"];
-            422: components["responses"]["UnprocessableEntity"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    listTodoLinks: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Generic links attached to the Todo. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoLinkListEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    reopenTodo: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Reopened Todo. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            412: components["responses"]["PreconditionFailed"];
-            422: components["responses"]["UnprocessableEntity"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    getTodoTags: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Tags attached to the Todo; ETag reflects the Todo revision. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TagListEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    replaceTodoTags: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReplaceTagsRequest"];
-            };
-        };
-        responses: {
-            /** @description Todo with replaced tags. */
-            200: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodoEnvelope"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            412: components["responses"]["PreconditionFailed"];
-            415: components["responses"]["UnsupportedMediaType"];
-            422: components["responses"]["UnprocessableEntity"];
-            428: components["responses"]["PreconditionRequired"];
-        };
-    };
-    removeTodoTag: {
-        parameters: {
-            query?: never;
-            header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description Strong revision precondition, for example "rev-7". */
-                "If-Match": components["parameters"]["IfMatch"];
-            };
-            path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
-                tag_id: components["parameters"]["TagID"];
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
-                todo_id: components["parameters"]["TodoID"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Tag association is absent; ETag reflects the current Todo revision. */
-            204: {
-                headers: {
-                    ETag: components["headers"]["ETag"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            412: components["responses"]["PreconditionFailed"];
-            428: components["responses"]["PreconditionRequired"];
         };
     };
     listTags: {
@@ -1225,6 +807,90 @@ export interface operations {
             409: components["responses"]["Conflict"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    deleteTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tag deleted and removed from affected Todos. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    renameTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameTagRequest"];
+            };
+        };
+        responses: {
+            /** @description Renamed Tag. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
         };
     };
     listTodos: {
@@ -1328,6 +994,384 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableEntity"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    getTodo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Todo resource in the token-bound Workspace. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTodo: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Todo soft-deleted. */
+            204: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    updateTodo: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTodoRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Todo. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    listTodoActivities: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of items to return. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded activity records in newest-first order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoActivityListEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addTodoActivity: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required opaque idempotency key for replay-safe creation. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyRequired"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddActivityRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Todo with a new activity. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    listTodoLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Generic links attached to the Todo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoLinkListEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    reopenTodo: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reopened Todo. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    getTodoTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tags attached to the Todo; ETag reflects the Todo revision. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagListEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceTodoTags: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceTagsRequest"];
+            };
+        };
+        responses: {
+            /** @description Todo with replaced tags. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    removeTodoTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                todo_id: components["parameters"]["TodoID"];
+                /** @description Workspace bound to the authenticated token. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tag association is absent; ETag reflects the current Todo revision. */
+            204: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
         };
     };
     streamTodoEvents: {

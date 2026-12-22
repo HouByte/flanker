@@ -80,35 +80,37 @@ REST 覆盖：
 | `GET` | `/session` | Token 绑定的 Workspace、用户、角色和有效 Scope |
 | `GET, POST` | `/workspaces/{workspace_id}/todos` | 游标分页筛选/搜索与 Todo 创建 |
 | `GET` | `/workspaces/{workspace_id}/todos/events` | Todo 变更 SSE 流 |
-| `GET, PATCH, DELETE` | `/todos/{todo_id}` | Todo 读取、部分更新与软删除 |
-| `POST` | `/todos/{todo_id}/reopen` | 重新打开 Todo |
-| `GET, PUT` | `/todos/{todo_id}/tags` | 读取或替换 Todo 标签集合 |
-| `DELETE` | `/todos/{todo_id}/tags/{tag_id}` | 解除 Todo 与标签关联 |
-| `GET` | `/todos/{todo_id}/links` | 读取通用关联 |
-| `GET, POST` | `/todos/{todo_id}/activities` | 读取或追加用户活动 |
+| `GET, PATCH, DELETE` | `/workspaces/{workspace_id}/todos/{todo_id}` | Todo 读取、部分更新与软删除 |
+| `POST` | `/workspaces/{workspace_id}/todos/{todo_id}/reopen` | 重新打开 Todo |
+| `GET, PUT` | `/workspaces/{workspace_id}/todos/{todo_id}/tags` | 读取或替换 Todo 标签集合 |
+| `DELETE` | `/workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}` | 解除 Todo 与标签关联 |
+| `GET` | `/workspaces/{workspace_id}/todos/{todo_id}/links` | 读取通用关联 |
+| `GET, POST` | `/workspaces/{workspace_id}/todos/{todo_id}/activities` | 读取或追加用户活动 |
 | `GET, POST` | `/workspaces/{workspace_id}/tags` | 标签搜索与幂等 Ensure |
-| `PATCH, DELETE` | `/tags/{tag_id}` | 标签重命名与删除 |
-| `POST` | `/tag-merges` | 合并标签并返回受影响 Todo |
+| `PATCH, DELETE` | `/workspaces/{workspace_id}/tags/{tag_id}` | 标签重命名与删除 |
+| `POST` | `/workspaces/{workspace_id}/tag-merges` | 合并标签并返回受影响 Todo |
 
-列表查询只接受 OpenAPI 声明的参数；重复查询参数使用 `status=open&status=doing`、`tags_all=a&tags_all=b` 形式。未知参数、未知 JSON 字段、重复标量参数、错误媒体类型和超过 1 MiB 的请求体均会被拒绝。写操作使用乐观锁：单项修改/删除与动作 POST 要求强 `If-Match: "rev-N"`，缺失返回 `428`，格式错误返回 `400`，版本过期返回 `412` 与 `current_revision`。创建 Todo 与追加活动必须携带 `Idempotency-Key`，其他支持幂等的写入可携带；同键同请求重放原响应，同键不同请求返回 `409`。创建成功返回 `201` 与 `Location`，单项响应返回 `ETag`。
+所有 Workspace 资源（Todo、标签及其动作）都必须显式携带 `/flanker/api/v1/workspaces/{workspace_id}/...`；`/session` 是唯一平台路径。旧的 `/flanker/api/v1/todos/...`、`/tags/...` 与 `/tag-merges` 不再注册并返回 `404`。列表查询只接受 OpenAPI 声明的参数；重复查询参数使用 `status=open&status=doing`、`tags_all=a&tags_all=b` 形式。显式 `limit` 必须在 `1..200` 范围内，未知参数、未知 JSON 字段、重复标量参数、错误媒体类型和超过 1 MiB 的请求体均会被拒绝。Todo 创建严格区分字段缺失与 `null`：`note`、`next_action`、`acceptance_criteria`、`status_reason` 允许 `null`，其余非空的声明字段拒绝 `null`。写操作使用乐观锁：单项修改/删除与动作 POST 要求规范强 `If-Match: "rev-[1-9][0-9]*"`，缺失返回 `428`，非规范或格式错误返回 `400`，版本过期返回 `412` 与 `current_revision`。创建 Todo 与追加活动必须携带 `Idempotency-Key`，其他支持幂等的写入可携带；同键同请求重放原响应，同键不同请求返回 `409`。创建成功返回 `201` 与 Workspace 内 `Location`，单项响应返回 `ETag`。`todo.update` 在 `status` 为 `done` 或 `canceled` 时额外要求 `workspace.todo.complete`，该条件 Scope 同时出现在能力发现、MCP 描述和 OpenAPI `x-conditional-scopes` 中。
+
+独立服务为慢速请求设置 `ReadTimeout`（5 秒）与 `ReadHeaderTimeout`（5 秒），`WriteTimeout` 保持未设置，以便 SSE 长响应不被截断；正常关闭仍受 10 秒 `Shutdown` 上限约束。
 
 ### SSE 事件流
 
 `GET /flanker/api/v1/workspaces/{workspace_id}/todos/events` 从持久化 Outbox 读取事件，不查询领域表。每个事件包含：
 
 ```text
-id: <committed outbox row sequence>
+id: <per-Workspace committed outbox sequence>
 event: todo.updated
 data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","aggregate_type":"todo","aggregate_id":"...","payload":{...},"occurred_at_ms":...}
 ```
 
-首次连接不带 `Last-Event-ID` 时从当前已提交序列开始，不重放历史事件。断线重连携带 `Last-Event-ID` 时，服务验证该序列属于当前 Workspace，并仅发送严格更大的序列，避免重放缺口。流使用 `text/event-stream`、周期注释保活、请求取消退出和有界批量读取，不建立无界内存队列。支持事件主题见 `api/openapi/flanker.yaml` 的 `x-sse-event-types`。
+每个 Workspace 的 Outbox 事件在自己的 `(workspace_id, sequence)` 序列中从 1 单调递增，不共享全局 SQLite `rowid`。首次连接不带 `Last-Event-ID` 时从当前已提交序列开始，不重放历史事件。断线重连携带 `Last-Event-ID` 时，服务验证该序列属于当前 Workspace，并仅发送严格更大的序列，避免重放缺口。流使用 `text/event-stream`、周期注释保活、请求取消退出和有界批量读取，不建立无界内存队列。支持事件主题见 `api/openapi/flanker.yaml` 的 `x-sse-event-types`。
 
 ### MCP Server
 
 MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
 
-MCP 会话同样要求 Bearer 认证，令牌解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。工具参数必须显式包含 `workspace_id`，并且只接受工具 Schema 声明的字段：
+MCP 会话同样要求 Bearer 认证，令牌解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`，Actor ID 是服务端 Grant 的稳定非秘密 SHA-256 指纹；`todo_create` 未显式指定来源时默认 `source_type=mcp` 并使用同一指纹作为 `source_id`，因此 `created_by_*`、活动与审计都记录 `mcp_client`。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具参数必须显式包含 `workspace_id`，并且只接受工具 Schema 声明的字段：
 
 | MCP 工具 | 对应能力 | 必需 Scope | 幂等 |
 |---|---|---|---|
@@ -121,7 +123,7 @@ MCP 会话同样要求 Bearer 认证，令牌解析出的 Principal、Workspace 
 | `todo_list_tags` | `todo.search_tags` | `workspace.tag.read` | 无 |
 | `todo_add_activity` | `todo.add_activity` | `workspace.todo.write` | 必需 |
 
-工具成功结果同时提供 JSON `content` 与 `structuredContent`；错误使用 `isError: true` 返回稳定 `code`、`message`、`field`、`current_revision`、`errors`，不暴露内部错误。工具发现结果在 `_meta["io.flanker/descriptor"]` 中附带对应能力描述、Scope、幂等要求、允许 Actor、事件和输出 Schema。
+工具成功结果同时提供 JSON `content` 与 `structuredContent`；错误使用 `isError: true` 返回稳定 `code`、`message`、`field`、`current_revision`、`errors`，不暴露内部错误。工具发现结果在 `_meta["io.flanker/descriptor"]` 中附带对应能力描述、必需与条件 Scope、幂等要求、允许 Actor、事件和输出 Schema。
 
 稳定资源模板为：
 

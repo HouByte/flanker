@@ -13,6 +13,7 @@ import (
 func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testing.T) {
 	h := newTestHarness(t)
 	workspaceID := h.workspaceID.String()
+	workspaceBase := "/flanker/api/v1/workspaces/" + workspaceID
 	session, _ := h.connectMCP(fullToken, "", nil)
 	limited, _ := h.connectMCP(limitedToken, "", nil)
 
@@ -25,7 +26,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("Wails created Todo = %+v", created)
 	}
 
-	status, headers, body := h.request(http.MethodGet, "/flanker/api/v1/todos/"+created.ID, fullToken, nil, nil)
+	status, headers, body := h.request(http.MethodGet, workspaceBase+"/todos/"+created.ID, fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-1"` {
 		t.Fatalf("REST read status = %d, headers = %v, body = %s", status, headers, body)
 	}
@@ -53,7 +54,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	})
 	assertRevisionConflict(t, "Wails", wailsStale.Error, 2)
 
-	status, _, body = h.request(http.MethodPatch, "/flanker/api/v1/todos/"+created.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, workspaceBase+"/todos/"+created.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-1"`,
 	}, map[string]any{"title": "REST stale"})
 	assertRESTSRevisionConflict(t, status, body, 2)
@@ -72,7 +73,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	if wailsEmpty.Error == nil || wailsEmpty.Error.Code != gateway.CodeValidationFailed {
 		t.Fatalf("Wails empty update error = %+v", wailsEmpty.Error)
 	}
-	status, _, body = h.request(http.MethodPatch, "/flanker/api/v1/todos/"+created.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, workspaceBase+"/todos/"+created.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-2"`,
 	}, map[string]any{})
 	if status != http.StatusUnprocessableEntity || decodeProblem(t, body)["code"] != gateway.CodeValidationFailed {
@@ -85,7 +86,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("MCP empty update = %+v, body = %s", result, body)
 	}
 
-	status, headers, body = h.request(http.MethodPost, "/flanker/api/v1/todos/"+created.ID+"/activities", fullToken, map[string]string{
+	status, headers, body = h.request(http.MethodPost, workspaceBase+"/todos/"+created.ID+"/activities", fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-2"`, "Idempotency-Key": "shared-rest-comment",
 	}, map[string]any{"body": "shared comment"})
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-3"` {
@@ -127,7 +128,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	if err := json.Unmarshal(body, &reopened); err != nil || reopened.Revision != 5 || reopened.Status != string(todo.StatusOpen) {
 		t.Fatalf("reopened Todo = %+v, err = %v", reopened, err)
 	}
-	status, headers, body = h.request(http.MethodGet, "/flanker/api/v1/todos/"+created.ID, fullToken, nil, nil)
+	status, headers, body = h.request(http.MethodGet, workspaceBase+"/todos/"+created.ID, fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-5"` {
 		t.Fatalf("REST final read status = %d, headers = %v, body = %s", status, headers, body)
 	}

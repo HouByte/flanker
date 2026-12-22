@@ -164,21 +164,21 @@ type MergeTagsDTO struct {
 }
 
 type createTodoInput struct {
-	Title              string   `json:"title"`
-	Note               *string  `json:"note"`
-	NextAction         *string  `json:"next_action"`
-	AcceptanceCriteria *string  `json:"acceptance_criteria"`
-	Status             *string  `json:"status"`
-	StatusReason       *string  `json:"status_reason"`
-	Priority           *string  `json:"priority"`
-	DueKind            *string  `json:"due_kind"`
-	DueDay             *int64   `json:"due_day"`
-	DueAtMs            *int64   `json:"due_at_ms"`
-	RemindAtMs         *int64   `json:"remind_at_ms"`
-	OwnerUserID        *string  `json:"owner_user_id"`
-	TagNames           []string `json:"tag_names"`
-	SourceType         *string  `json:"source_type"`
-	SourceID           *string  `json:"source_id"`
+	Title              capability.OptionalField[string]   `json:"title"`
+	Note               capability.OptionalField[string]   `json:"note"`
+	NextAction         capability.OptionalField[string]   `json:"next_action"`
+	AcceptanceCriteria capability.OptionalField[string]   `json:"acceptance_criteria"`
+	Status             capability.OptionalField[string]   `json:"status"`
+	StatusReason       capability.OptionalField[string]   `json:"status_reason"`
+	Priority           capability.OptionalField[string]   `json:"priority"`
+	DueKind            capability.OptionalField[string]   `json:"due_kind"`
+	DueDay             capability.OptionalField[int64]    `json:"due_day"`
+	DueAtMs            capability.OptionalField[int64]    `json:"due_at_ms"`
+	RemindAtMs         capability.OptionalField[int64]    `json:"remind_at_ms"`
+	OwnerUserID        capability.OptionalField[string]   `json:"owner_user_id"`
+	TagNames           capability.OptionalField[[]string] `json:"tag_names"`
+	SourceType         capability.OptionalField[string]   `json:"source_type"`
+	SourceID           capability.OptionalField[string]   `json:"source_id"`
 }
 
 type updateTodoInput struct {
@@ -510,6 +510,11 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				Name: CapabilityTodoUpdate, Title: "Update Todo", Description: "Partially update Todo fields with optimistic revision locking.",
 				InputSchema:  updateSchema(inputID, expectedRevision),
 				OutputSchema: todoSchema, RequiredScope: capability.ScopeTodoWrite, Idempotency: capability.IdempotencyOptional,
+				ConditionalScopes: []capability.ConditionalScope{{
+					Field: "status",
+					In:    []string{string(StatusDone), string(StatusCanceled)},
+					Scope: capability.ScopeTodoComplete,
+				}},
 				EmittedEvents: []string{outbox.TopicTodoUpdated, outbox.TopicTodoCompleted}, TargetType: "todo", Mutating: true, WorkspaceScoped: true,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
@@ -533,7 +538,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				Name: CapabilityTodoComplete, Title: "Complete Todo", Description: "Mark an active Todo done with optimistic revision locking.",
 				InputSchema:  capability.ObjectSchema(map[string]any{"todo_id": inputID, "expected_revision": expectedRevision}, "todo_id", "expected_revision"),
 				OutputSchema: todoSchema, RequiredScope: capability.ScopeTodoComplete, Idempotency: capability.IdempotencyOptional,
-				EmittedEvents: []string{outbox.TopicTodoCompleted}, TargetType: "todo", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+				EmittedEvents: []string{outbox.TopicTodoCompleted}, TargetType: "todo", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input revisionActionInput
@@ -552,7 +557,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				Name: CapabilityTodoReopen, Title: "Reopen Todo", Description: "Reopen a completed or canceled Todo with optimistic revision locking.",
 				InputSchema:  capability.ObjectSchema(map[string]any{"todo_id": inputID, "expected_revision": expectedRevision}, "todo_id", "expected_revision"),
 				OutputSchema: todoSchema, RequiredScope: capability.ScopeTodoComplete, Idempotency: capability.IdempotencyOptional,
-				EmittedEvents: []string{outbox.TopicTodoReopened}, TargetType: "todo", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+				EmittedEvents: []string{outbox.TopicTodoReopened}, TargetType: "todo", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input revisionActionInput
@@ -944,45 +949,141 @@ func capabilityListTodos(ctx context.Context, service *Service, call capability.
 }
 
 func createInputFromDTO(input createTodoInput) (CreateInput, error) {
-	due, err := dueFromFields(input.DueKind, input.DueDay, input.DueAtMs)
+	title, err := requiredCreateString("title", input.Title)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	statusRaw, err := optionalCreateString("status", input.Status)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	priorityRaw, err := optionalCreateString("priority", input.Priority)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	dueKindRaw, err := optionalCreateString("due_kind", input.DueKind)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	dueDay, err := optionalCreateInt64("due_day", input.DueDay)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	dueAtMs, err := optionalCreateInt64("due_at_ms", input.DueAtMs)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	due, err := dueFromFields(dueKindRaw, dueDay, dueAtMs)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	remindAtMs, err := optionalCreateInt64("remind_at_ms", input.RemindAtMs)
 	if err != nil {
 		return CreateInput{}, err
 	}
 	var remindAt *time.Time
-	if input.RemindAtMs != nil {
-		value, err := millisToTime("remind_at_ms", *input.RemindAtMs)
+	if remindAtMs != nil {
+		value, err := millisToTime("remind_at_ms", *remindAtMs)
 		if err != nil {
 			return CreateInput{}, err
 		}
 		remindAt = &value
 	}
+	ownerRaw, err := optionalCreateString("owner_user_id", input.OwnerUserID)
+	if err != nil {
+		return CreateInput{}, err
+	}
 	var owner *platform.ID
-	if input.OwnerUserID != nil {
-		id, err := parseCapabilityID("owner_user_id", *input.OwnerUserID)
+	if ownerRaw != nil {
+		id, err := parseCapabilityID("owner_user_id", *ownerRaw)
 		if err != nil {
 			return CreateInput{}, err
 		}
 		owner = &id
 	}
 	status := Status("")
-	if input.Status != nil {
-		status = Status(*input.Status)
+	if statusRaw != nil {
+		status = Status(*statusRaw)
 	}
 	var priority *Priority
-	if input.Priority != nil {
-		value := Priority(*input.Priority)
+	if priorityRaw != nil {
+		value := Priority(*priorityRaw)
 		priority = &value
 	}
-	source := Source{}
-	if input.SourceType != nil {
-		source.Type = SourceType(*input.SourceType)
+	sourceTypeRaw, err := optionalCreateString("source_type", input.SourceType)
+	if err != nil {
+		return CreateInput{}, err
 	}
-	source.ID = input.SourceID
+	sourceID, err := optionalCreateString("source_id", input.SourceID)
+	if err != nil {
+		return CreateInput{}, err
+	}
+	source := Source{ID: sourceID}
+	if sourceTypeRaw != nil {
+		source.Type = SourceType(*sourceTypeRaw)
+	}
+	tagNames, err := optionalCreateStrings("tag_names", input.TagNames)
+	if err != nil {
+		return CreateInput{}, err
+	}
 	return CreateInput{
-		Title: input.Title, Note: input.Note, NextAction: input.NextAction,
-		AcceptanceCriteria: input.AcceptanceCriteria, Status: status, StatusReason: input.StatusReason,
-		Priority: priority, Due: due, RemindAt: remindAt, Source: source, OwnerUserID: owner, TagNames: input.TagNames,
+		Title: title, Note: optionalCreateNullableString(input.Note),
+		NextAction:         optionalCreateNullableString(input.NextAction),
+		AcceptanceCriteria: optionalCreateNullableString(input.AcceptanceCriteria),
+		Status:             status, StatusReason: optionalCreateNullableString(input.StatusReason),
+		Priority: priority, Due: due, RemindAt: remindAt, Source: source,
+		OwnerUserID: owner, TagNames: tagNames,
 	}, nil
+}
+
+func requiredCreateString(field string, value capability.OptionalField[string]) (string, error) {
+	if !value.Set {
+		return "", platform.NewValidation(field, "required", field+" is required")
+	}
+	if value.IsNull {
+		return "", platform.NewValidation(field, "invalid", field+" cannot be null")
+	}
+	return value.Value, nil
+}
+
+func optionalCreateNullableString(value capability.OptionalField[string]) *string {
+	if !value.Set || value.IsNull {
+		return nil
+	}
+	copied := value.Value
+	return &copied
+}
+
+func optionalCreateString(field string, value capability.OptionalField[string]) (*string, error) {
+	if !value.Set {
+		return nil, nil
+	}
+	if value.IsNull {
+		return nil, platform.NewValidation(field, "invalid", field+" cannot be null")
+	}
+	copied := value.Value
+	return &copied, nil
+}
+
+func optionalCreateInt64(field string, value capability.OptionalField[int64]) (*int64, error) {
+	if !value.Set {
+		return nil, nil
+	}
+	if value.IsNull {
+		return nil, platform.NewValidation(field, "invalid", field+" cannot be null")
+	}
+	copied := value.Value
+	return &copied, nil
+}
+
+func optionalCreateStrings(field string, value capability.OptionalField[[]string]) ([]string, error) {
+	if !value.Set {
+		return nil, nil
+	}
+	if value.IsNull {
+		return nil, platform.NewValidation(field, "invalid", field+" cannot be null")
+	}
+	return append([]string(nil), value.Value...), nil
 }
 
 func updateInputFromDTO(input updateTodoInput, call capability.Call) (UpdateInput, error) {

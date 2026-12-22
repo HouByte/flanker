@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/HouByte/flanker/internal/capability"
+	"github.com/HouByte/flanker/internal/identity"
 
 	"github.com/HouByte/flanker/internal/outbox"
 )
@@ -55,5 +56,28 @@ func TestCapabilityDescriptorsEmitKnownEvents(t *testing.T) {
 	}
 	if !foundListActivities {
 		t.Fatalf("capability %s is missing", CapabilityTodoListActivities)
+	}
+}
+
+func TestTodoLifecycleConditionalAndMCPDescriptors(t *testing.T) {
+	definitions := CapabilityDefinitions(NewService(nil, nil, nil), NewTagService(nil, nil, nil), NewLinkService(nil, nil, nil, nil))
+	byName := make(map[string]capability.Descriptor, len(definitions))
+	for _, definition := range definitions {
+		byName[definition.Descriptor.Name] = definition.Descriptor
+	}
+	update := byName[CapabilityTodoUpdate]
+	if len(update.ConditionalScopes) != 1 || update.ConditionalScopes[0].Field != "status" ||
+		update.ConditionalScopes[0].Scope != capability.ScopeTodoComplete {
+		t.Fatalf("todo.update conditional scopes = %+v", update.ConditionalScopes)
+	}
+	if len(update.ConditionalScopes[0].In) != 2 || update.ConditionalScopes[0].In[0] != string(StatusDone) ||
+		update.ConditionalScopes[0].In[1] != string(StatusCanceled) {
+		t.Fatalf("todo.update conditional values = %+v", update.ConditionalScopes[0].In)
+	}
+	for _, capabilityName := range []string{CapabilityTodoComplete, CapabilityTodoReopen} {
+		descriptor := byName[capabilityName]
+		if descriptor.RequiredScope != capability.ScopeTodoComplete || !descriptor.AllowsActor(identity.ActorMCPClient) {
+			t.Fatalf("%s descriptor = %+v, want complete scope and MCP actor", capabilityName, descriptor)
+		}
 	}
 }

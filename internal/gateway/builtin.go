@@ -46,6 +46,7 @@ type DescriptorData struct {
 	InputSchema         json.RawMessage                   `json:"input_schema"`
 	OutputSchema        json.RawMessage                   `json:"output_schema"`
 	RequiredScope       capability.Scope                  `json:"required_scope"`
+	ConditionalScopes   []capability.ConditionalScope     `json:"conditional_scopes,omitempty"`
 	ApprovalRequired    bool                              `json:"approval_required"`
 	Idempotency         capability.IdempotencyRequirement `json:"idempotency"`
 	IdempotencyRequired bool                              `json:"idempotency_required"`
@@ -87,6 +88,7 @@ func builtinDefinitions(capabilities func() []capability.Descriptor, events UIEv
 			"input_schema":         capability.AnySchema(),
 			"output_schema":        capability.AnySchema(),
 			"required_scope":       capability.StringSchema(),
+			"conditional_scopes":   capability.ArraySchema(capability.AnySchema()),
 			"approval_required":    capability.BooleanSchema(),
 			"idempotency":          capability.StringSchema(),
 			"idempotency_required": capability.BooleanSchema(),
@@ -159,6 +161,14 @@ func builtinDefinitions(capabilities func() []capability.Descriptor, events UIEv
 					if events == nil {
 						events = []string{}
 					}
+					conditional := make([]capability.ConditionalScope, 0, len(descriptor.ConditionalScopes))
+					for _, condition := range descriptor.ConditionalScopes {
+						conditional = append(conditional, capability.ConditionalScope{
+							Field: condition.Field,
+							In:    append([]string(nil), condition.In...),
+							Scope: condition.Scope,
+						})
+					}
 					items = append(items, DescriptorData{
 						Name:                descriptor.Name,
 						Title:               descriptor.Title,
@@ -166,6 +176,7 @@ func builtinDefinitions(capabilities func() []capability.Descriptor, events UIEv
 						InputSchema:         descriptor.InputSchema,
 						OutputSchema:        descriptor.OutputSchema,
 						RequiredScope:       descriptor.RequiredScope,
+						ConditionalScopes:   conditional,
 						ApprovalRequired:    descriptor.ApprovalRequired,
 						Idempotency:         descriptor.Idempotency,
 						IdempotencyRequired: descriptor.Idempotency == capability.IdempotencyRequired,

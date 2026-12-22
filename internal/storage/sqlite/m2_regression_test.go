@@ -181,7 +181,7 @@ func TestM2SystemEventsSyncAckSequenceAndIsolation(t *testing.T) {
 		t.Fatalf("decode second cursor: %v", err)
 	}
 	if firstPosition.Sequence <= 0 || secondPosition.Sequence <= firstPosition.Sequence {
-		t.Fatalf("cursor sequences = %d then %d, want increasing positive rowids", firstPosition.Sequence, secondPosition.Sequence)
+		t.Fatalf("cursor sequences = %d then %d, want increasing positive sequences", firstPosition.Sequence, secondPosition.Sequence)
 	}
 
 	ackFirst := decodeSuccess[gateway.EventsAckData](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
@@ -532,7 +532,7 @@ func TestM2SystemEventsSyncUsesCommitSequenceForOutOfOrderTimestamps(t *testing.
 		t.Fatalf("insert out-of-order outbox events: %v", err)
 	}
 	if !(first.Sequence > 0 && second.Sequence > first.Sequence && third.Sequence > second.Sequence) {
-		t.Fatalf("insert sequences = %d, %d, %d, want increasing rowids", first.Sequence, second.Sequence, third.Sequence)
+		t.Fatalf("insert sequences = %d, %d, %d, want increasing sequences", first.Sequence, second.Sequence, third.Sequence)
 	}
 
 	pageOne := decodeSuccess[gateway.EventsSyncData](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
@@ -554,7 +554,7 @@ func TestM2SystemEventsSyncUsesCommitSequenceForOutOfOrderTimestamps(t *testing.
 		Input:      inputJSON(t, map[string]any{"cursor": pageOne.NextCursor, "limit": 10}),
 	}))
 	if len(pageTwo.Events) != 2 || pageTwo.Events[0].ID != second.ID.String() || pageTwo.Events[1].ID != third.ID.String() {
-		t.Fatalf("second sequence page = %+v, want earlier-committed events in rowid order", pageTwo)
+		t.Fatalf("second sequence page = %+v, want earlier-committed events in sequence order", pageTwo)
 	}
 	if pageTwo.Events[0].OccurredAtMs >= pageOne.Events[0].OccurredAtMs {
 		t.Fatalf("out-of-order event timestamp = %d, first event timestamp = %d", pageTwo.Events[0].OccurredAtMs, pageOne.Events[0].OccurredAtMs)
@@ -566,6 +566,6 @@ func TestM2SystemEventsSyncUsesCommitSequenceForOutOfOrderTimestamps(t *testing.
 	}
 	if len(direct) != 2 || direct[0].ID != second.ID || direct[1].ID != third.ID ||
 		direct[0].Sequence != second.Sequence || direct[1].Sequence != third.Sequence {
-		t.Fatalf("ListEventsAfter(rowid) = %+v", direct)
+		t.Fatalf("ListEventsAfter(sequence) = %+v", direct)
 	}
 }

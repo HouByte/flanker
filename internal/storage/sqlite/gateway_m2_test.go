@@ -910,6 +910,9 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 		"ix_capability_audit_request",
 		"ix_capability_audit_outcome",
 		"ix_ui_event_consumers_updated",
+		"ux_outbox_workspace_sequence",
+		"ux_outbox_global_sequence",
+		"ix_outbox_pending_workspace_sequence",
 	} {
 		if got := queryInt(t, env, `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name); got != 1 {
 			t.Fatalf("gateway index %s count = %d, want 1", name, got)
@@ -919,8 +922,8 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
 		t.Fatalf("read latest migration version: %v", err)
 	}
-	if latest != 4 {
-		t.Fatalf("latest migration version = %d, want 4", latest)
+	if latest != 5 {
+		t.Fatalf("latest migration version = %d, want 5", latest)
 	}
 }
 
@@ -985,8 +988,8 @@ func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadMigrations() error = %v", err)
 	}
-	if len(migrations) < 4 {
-		t.Fatalf("embedded migrations = %d, want at least 4", len(migrations))
+	if len(migrations) < 5 {
+		t.Fatalf("embedded migrations = %d, want at least 5", len(migrations))
 	}
 	if err := migrateSet(ctx, db, migrations[:1], time.Now); err != nil {
 		t.Fatalf("migrateSet(M1) error = %v", err)
@@ -1007,8 +1010,8 @@ func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
-		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4]", versions)
+	if len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
+		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4 5]", versions)
 	}
 	for _, table := range []string{"capability_idempotency", "capability_audit_logs", "ui_event_consumers"} {
 		if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table); got != 1 {
@@ -1056,8 +1059,8 @@ func TestM3MigrationUpgradesEarlyM2Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
-		t.Fatalf("upgrade versions = %v, want [1 2 3 4]", versions)
+	if len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
+		t.Fatalf("upgrade versions = %v, want [1 2 3 4 5]", versions)
 	}
 	columns := map[string]bool{}
 	columnRows, err := db.Reader().QueryContext(ctx, `PRAGMA table_info(ui_event_consumers)`)
@@ -1090,8 +1093,8 @@ func TestTagRevisionMigrationBackfillsExistingTags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadMigrations() error = %v", err)
 	}
-	if len(migrations) < 4 {
-		t.Fatalf("embedded migrations = %d, want at least 4", len(migrations))
+	if len(migrations) < 5 {
+		t.Fatalf("embedded migrations = %d, want at least 5", len(migrations))
 	}
 	if err := migrateSet(ctx, db, migrations[:3], time.Now); err != nil {
 		t.Fatalf("migrateSet(pre-revision) error = %v", err)

@@ -197,7 +197,7 @@ func scanOutboxEvent(row rowScanner) (outbox.Event, error) {
 		return outbox.Event{}, err
 	}
 	if !sequence.Valid || sequence.Int64 <= 0 {
-		return outbox.Event{}, platform.NewValidation("sequence", "invalid", "outbox event rowid is missing")
+		return outbox.Event{}, platform.NewValidation("sequence", "invalid", "outbox event sequence is missing")
 	}
 	event := outbox.Event{
 		ID:            parsedID,
@@ -467,16 +467,21 @@ func insertOutboxTx(ctx context.Context, tx *sql.Tx, event outbox.Event) (outbox
 	if err := event.Validate(); err != nil {
 		return outbox.Event{}, fault.Wrap(err, "validate outbox event")
 	}
+	sequence, err := nextOutboxSequenceTx(ctx, tx, event.WorkspaceID)
+	if err != nil {
+		return outbox.Event{}, err
+	}
 	var workspaceID any
 	if event.WorkspaceID != nil {
 		workspaceID = event.WorkspaceID.String()
 	}
-	result, err := tx.ExecContext(
+	if _, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO outbox_events
-		 (id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
+		 (sequence, id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
 		  status, attempts, occurred_at_ms, available_at_ms, published_at_ms, created_at_ms, updated_at_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sequence,
 		event.ID.String(),
 		workspaceID,
 		event.Topic,
@@ -491,19 +496,29 @@ func insertOutboxTx(ctx context.Context, tx *sql.Tx, event outbox.Event) (outbox
 		timeArg(event.PublishedAt),
 		platform.UnixMillis(event.CreatedAt),
 		platform.UnixMillis(event.UpdatedAt),
-	)
-	if err != nil {
+	); err != nil {
 		return outbox.Event{}, fault.Wrap(err, "insert outbox event")
-	}
-	sequence, err := result.LastInsertId()
-	if err != nil {
-		return outbox.Event{}, fault.Wrap(err, "read outbox event sequence")
-	}
-	if sequence <= 0 {
-		return outbox.Event{}, platform.NewValidation("sequence", "invalid", "outbox event sequence must be positive")
 	}
 	event.Sequence = sequence
 	return event, nil
+}
+
+func nextOutboxSequenceTx(ctx context.Context, tx *sql.Tx, workspaceID *platform.ID) (int64, error) {
+	query := `SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox_events WHERE workspace_id = ?`
+	var args []any
+	if workspaceID != nil {
+		args = append(args, workspaceID.String())
+	} else {
+		query = `SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox_events WHERE workspace_id IS NULL`
+	}
+	var sequence int64
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&sequence); err != nil {
+		return 0, fault.Wrap(err, "allocate outbox event sequence")
+	}
+	if sequence <= 0 {
+		return 0, platform.NewValidation("sequence", "invalid", "outbox event sequence must be positive")
+	}
+	return sequence, nil
 }
 
 func refreshTodoFTSTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID platform.ID) error {

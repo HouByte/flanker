@@ -425,3 +425,41 @@ func TestInvokeAuthorizedUsesSuppliedScopesInsteadOfResolver(t *testing.T) {
 		t.Fatalf("allowed response = %+v, calls = %d", allowed, calls)
 	}
 }
+
+func TestSystemCapabilitiesExposesConditionalScopes(t *testing.T) {
+	store := newMemoryStore()
+	principal := testPrincipal()
+	definition := testDefinition("todo.conditional_test", capability.ScopeTodoWrite, true, capability.IdempotencyOptional,
+		func(context.Context, capability.Call) (any, error) { return map[string]bool{"ok": true}, nil })
+	definition.Descriptor.ConditionalScopes = []capability.ConditionalScope{{
+		Field: "status",
+		In:    []string{"done", "canceled"},
+		Scope: capability.ScopeTodoComplete,
+	}}
+	g, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	response := g.Invoke(context.Background(), principal, Request{
+		Capability: capabilitySystemCapabilities, WorkspaceID: principal.WorkspaceID().String(),
+		Input: json.RawMessage(`{}`),
+	})
+	if response.Error != nil {
+		t.Fatalf("system.capabilities error = %+v", response.Error)
+	}
+	var caps CapabilitiesData
+	if err := json.Unmarshal(response.Data, &caps); err != nil {
+		t.Fatalf("decode capabilities: %v", err)
+	}
+	for _, descriptor := range caps.Capabilities {
+		if descriptor.Name != "todo.conditional_test" {
+			continue
+		}
+		if len(descriptor.ConditionalScopes) != 1 || descriptor.ConditionalScopes[0].Field != "status" ||
+			descriptor.ConditionalScopes[0].Scope != capability.ScopeTodoComplete {
+			t.Fatalf("conditional scopes = %+v", descriptor.ConditionalScopes)
+		}
+		return
+	}
+	t.Fatal("todo.conditional_test not found in capability discovery")
+}

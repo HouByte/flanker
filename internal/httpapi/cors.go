@@ -60,7 +60,7 @@ func (p corsPolicy) handle(w http.ResponseWriter, r *http.Request, requestID str
 
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Add("Vary", "Origin")
-	w.Header().Set("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-ID")
+	w.Header().Set("Access-Control-Expose-Headers", "ETag, Location, Mcp-Session-Id, Retry-After, X-Request-ID")
 
 	if r.Method != http.MethodOptions {
 		return false

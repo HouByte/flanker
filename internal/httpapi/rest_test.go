@@ -2,11 +2,14 @@ package httpapi_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/todo"
 )
@@ -106,7 +109,8 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 
 func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	h := newTestHarness(t)
-	workspacePath := "/flanker/api/v1/workspaces/" + h.workspaceID.String() + "/todos"
+	workspaceBase := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+	workspacePath := workspaceBase + "/todos"
 	jsonHeaders := map[string]string{"Content-Type": "application/json; charset=utf-8"}
 
 	oversized := `{"title":"` + strings.Repeat("a", 5000) + `"}`
@@ -134,7 +138,7 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, body = %s", status, body)
 	}
-	if headers.Get("ETag") != `"rev-1"` || !strings.HasPrefix(headers.Get("Location"), "/flanker/api/v1/todos/") {
+	if headers.Get("ETag") != `"rev-1"` || !strings.HasPrefix(headers.Get("Location"), workspaceBase+"/todos/") {
 		t.Fatalf("create headers = %v", headers)
 	}
 	var created todo.TodoDTO
@@ -197,8 +201,37 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
 		t.Fatalf("repeated scalar query status = %d, body = %s", status, body)
 	}
+	for _, query := range []string{"limit=0", "limit=-1", "limit=201", "limit="} {
+		status, _, body = h.request(http.MethodGet, workspacePath+"?"+query, fullToken, nil, nil)
+		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
+			t.Fatalf("invalid explicit query %q status = %d, body = %s", query, status, body)
+		}
+	}
+	status, _, body = h.request(http.MethodGet, workspacePath+"?limit=200", fullToken, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("maximum limit status = %d, body = %s", status, body)
+	}
 
-	itemPath := "/flanker/api/v1/todos/" + created.ID
+	itemPath := workspaceBase + "/todos/" + created.ID
+	for _, shortCase := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/flanker/api/v1/todos"},
+		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID},
+		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID + "/tags"},
+		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID + "/links"},
+		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID + "/activities"},
+		{http.MethodPost, "/flanker/api/v1/todos/" + created.ID + "/reopen"},
+		{http.MethodGet, "/flanker/api/v1/tags"},
+		{http.MethodPatch, "/flanker/api/v1/tags/" + created.ID},
+		{http.MethodPost, "/flanker/api/v1/tag-merges"},
+	} {
+		status, _, body = h.request(shortCase.method, shortCase.path, fullToken, jsonHeaders, map[string]any{})
+		if status != http.StatusNotFound {
+			t.Fatalf("short non-workspace path %s %s status = %d, body = %s", shortCase.method, shortCase.path, status, body)
+		}
+	}
 	status, headers, body = h.request(http.MethodGet, itemPath, fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-1"` {
 		t.Fatalf("get status = %d, headers = %v, body = %s", status, headers, body)
@@ -207,7 +240,7 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate unknown ID: %v", err)
 	}
-	status, _, body = h.request(http.MethodGet, "/flanker/api/v1/todos/"+unknownID.String(), fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, workspaceBase+"/todos/"+unknownID.String(), fullToken, nil, nil)
 	if status != http.StatusNotFound || decodeProblem(t, body)["code"] != "not_found" {
 		t.Fatalf("missing Todo status = %d, body = %s", status, body)
 	}
@@ -224,10 +257,15 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	if status != http.StatusPreconditionRequired || decodeProblem(t, body)["code"] != "precondition_required" {
 		t.Fatalf("missing If-Match status = %d, body = %s", status, body)
 	}
-	weakHeaders := map[string]string{"Content-Type": "application/json", "If-Match": `W/"rev-1"`}
-	status, _, body = h.request(http.MethodPatch, itemPath, fullToken, weakHeaders, map[string]any{"title": "Weak"})
-	if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_precondition" {
-		t.Fatalf("weak If-Match status = %d, body = %s", status, body)
+	for _, invalidIfMatch := range []string{
+		`W/"rev-1"`, `"rev-01"`, `"rev-+1"`, `"rev-0"`, `"rev--1"`, `"rev-1 "`, `"rev- 1"`,
+		`*`, `"rev-1", "rev-2"`,
+	} {
+		headers := map[string]string{"Content-Type": "application/json", "If-Match": invalidIfMatch}
+		status, _, body = h.request(http.MethodPatch, itemPath, fullToken, headers, map[string]any{"title": "Invalid precondition"})
+		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_precondition" {
+			t.Fatalf("invalid If-Match %q status = %d, body = %s", invalidIfMatch, status, body)
+		}
 	}
 	staleHeaders := map[string]string{"Content-Type": "application/json", "If-Match": `"rev-99"`}
 	status, _, body = h.request(http.MethodPatch, itemPath, fullToken, staleHeaders, map[string]any{"title": "Stale"})
@@ -282,6 +320,12 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	h := newTestHarness(t)
 	workspaceBase := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+	for _, query := range []string{"limit=0", "limit=201"} {
+		status, _, body := h.request(http.MethodGet, workspaceBase+"/tags?"+query, fullToken, nil, nil)
+		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
+			t.Fatalf("invalid tag limit %q status = %d, body = %s", query, status, body)
+		}
+	}
 
 	status, headers, body := h.request(http.MethodPost, workspaceBase+"/tags", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "tag-create-1",
@@ -291,7 +335,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	}
 	var alpha todo.TagDTO
 	decodeDataEnvelope(t, body, &alpha)
-	if !strings.HasPrefix(headers.Get("Location"), "/flanker/api/v1/tags/") {
+	if !strings.HasPrefix(headers.Get("Location"), workspaceBase+"/tags/") {
 		t.Fatalf("tag Location = %q", headers.Get("Location"))
 	}
 	status, _, body = h.request(http.MethodPost, workspaceBase+"/tags", fullToken, map[string]string{
@@ -321,7 +365,13 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	}
 	var item todo.TodoDTO
 	decodeDataEnvelope(t, body, &item)
-	itemPath := "/flanker/api/v1/todos/" + item.ID
+	itemPath := workspaceBase + "/todos/" + item.ID
+	for _, query := range []string{"limit=0", "limit=201"} {
+		status, _, body := h.request(http.MethodGet, itemPath+"/activities?"+query, fullToken, nil, nil)
+		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
+			t.Fatalf("invalid activity limit %q status = %d, body = %s", query, status, body)
+		}
+	}
 
 	putHeaders := map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-1"`, "Idempotency-Key": "replace-tags-1",
@@ -355,7 +405,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("repeat remove status = %d, headers = %v", status, headers)
 	}
 
-	status, _, body = h.request(http.MethodPatch, "/flanker/api/v1/tags/"+alpha.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, workspaceBase+"/tags/"+alpha.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-1"`,
 	}, map[string]any{"name": "Renamed"})
 	if status != http.StatusOK {
@@ -367,7 +417,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("renamed tag = %+v", renamed)
 	}
 
-	status, _, body = h.request(http.MethodPost, "/flanker/api/v1/tag-merges", fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPost, workspaceBase+"/tag-merges", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "merge-tags-1",
 	}, map[string]any{
 		"source_ids":       []string{beta.ID},
@@ -451,8 +501,94 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("reopened Todo = %+v", reopened)
 	}
 
-	status, _, body = h.request(http.MethodDelete, "/flanker/api/v1/tags/"+alpha.ID, fullToken, map[string]string{"If-Match": `"rev-2"`}, nil)
+	status, _, body = h.request(http.MethodDelete, workspaceBase+"/tags/"+alpha.ID, fullToken, map[string]string{"If-Match": `"rev-2"`}, nil)
 	if status != http.StatusNoContent || len(body) != 0 {
 		t.Fatalf("delete tag status = %d, body = %s", status, body)
 	}
+}
+
+func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
+	h := newTestHarness(t)
+	workspaceBase := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+	nonNullable := []string{
+		"title", "status", "priority", "due_kind", "due_day", "due_at_ms",
+		"remind_at_ms", "owner_user_id", "tag_names", "source_type", "source_id",
+	}
+	for index, field := range nonNullable {
+		body := map[string]any{"title": "Null check"}
+		if field == "title" {
+			body["title"] = nil
+		} else {
+			body[field] = nil
+		}
+		headers := map[string]string{
+			"Content-Type":    "application/json",
+			"Idempotency-Key": fmt.Sprintf("null-field-%d", index),
+		}
+		status, _, responseBody := h.request(http.MethodPost, workspaceBase+"/todos", fullToken, headers, body)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("null %s status = %d, body = %s", field, status, responseBody)
+		}
+		problem := decodeProblem(t, responseBody)
+		problemField, _ := firstProblemError(problem)
+		if problem["code"] != gateway.CodeValidationFailed || problemField != field {
+			t.Fatalf("null %s problem = %s, field = %q", field, responseBody, problemField)
+		}
+
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal Wails null %s: %v", field, err)
+		}
+		response := invokeCoreEnvelope(t, h, gateway.Request{
+			RequestID: fmt.Sprintf("req_null_%d", index), WorkspaceID: h.workspaceID.String(),
+			Capability: todo.CapabilityTodoCreate, Input: encoded,
+			IdempotencyKey: fmt.Sprintf("wails-null-field-%d", index),
+		})
+		if response.Error == nil || response.Error.Code != gateway.CodeValidationFailed || response.Error.Field != field {
+			t.Fatalf("Wails null %s error = %+v", field, response.Error)
+		}
+	}
+
+	status, _, responseBody := h.request(http.MethodPost, workspaceBase+"/todos", fullToken, map[string]string{
+		"Content-Type": "application/json", "Idempotency-Key": "nullable-create",
+	}, map[string]any{
+		"title": "Nullable fields", "note": nil, "next_action": nil,
+		"acceptance_criteria": nil, "status_reason": nil,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("nullable create status = %d, body = %s", status, responseBody)
+	}
+	var nullable todo.TodoDTO
+	decodeDataEnvelope(t, responseBody, &nullable)
+	if nullable.Title != "Nullable fields" || nullable.Note != nil || nullable.StatusReason != nil {
+		t.Fatalf("nullable Todo = %+v", nullable)
+	}
+
+	wailsExisting := invokeCoreEnvelope(t, h, gateway.Request{
+		RequestID: "req_wails_existing_create", WorkspaceID: h.workspaceID.String(),
+		Capability: todo.CapabilityTodoCreate, Input: json.RawMessage(`{"title":"Wails existing path"}`),
+		IdempotencyKey: "wails-existing-create",
+	})
+	if wailsExisting.Error != nil {
+		t.Fatalf("Wails title-only create error = %+v", wailsExisting.Error)
+	}
+	wailsUnknown := invokeCoreEnvelope(t, h, gateway.Request{
+		RequestID: "req_wails_unknown_field", WorkspaceID: h.workspaceID.String(),
+		Capability: todo.CapabilityTodoCreate, Input: json.RawMessage(`{"title":"Unknown field","bogus":true}`),
+		IdempotencyKey: "wails-unknown-create",
+	})
+	if wailsUnknown.Error == nil || wailsUnknown.Error.Code != gateway.CodeValidationFailed || wailsUnknown.Error.Field != "bogus" {
+		t.Fatalf("Wails unknown field error = %+v", wailsUnknown.Error)
+	}
+}
+
+func firstProblemError(problem map[string]any) (string, string) {
+	items, _ := problem["errors"].([]any)
+	if len(items) == 0 {
+		return "", ""
+	}
+	first, _ := items[0].(map[string]any)
+	field, _ := first["field"].(string)
+	code, _ := first["code"].(string)
+	return field, code
 }

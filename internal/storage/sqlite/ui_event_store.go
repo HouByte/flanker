@@ -12,7 +12,7 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-// ListEventsAfter returns workspace outbox events with a rowid sequence strictly greater than afterSequence.
+// ListEventsAfter returns workspace events with a Workspace sequence strictly greater than afterSequence.
 func (s *OutboxStore) ListEventsAfter(
 	ctx context.Context,
 	workspaceID platform.ID,
@@ -38,8 +38,8 @@ func (s *OutboxStore) ListEventsAfter(
 			ctx,
 			`SELECT `+outboxColumns+`
 			 FROM outbox_events
-			 WHERE workspace_id = ? AND rowid > ?
-			 ORDER BY rowid
+			 WHERE workspace_id = ? AND sequence > ?
+			 ORDER BY sequence
 			 LIMIT ?`,
 			workspaceID.String(),
 			afterSequence,
@@ -137,7 +137,7 @@ func (s *OutboxStore) AdvanceConsumerCursor(
 		var exists int
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND rowid = ?`,
+			`SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND sequence = ?`,
 			workspaceID.String(),
 			cursor.Sequence,
 		).Scan(&exists); err != nil {

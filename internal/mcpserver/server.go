@@ -271,13 +271,23 @@ func (s *Server) invoke(
 	if len(encoded) == 0 {
 		encoded = []byte(`{}`)
 	}
-	return s.invoker.InvokeAuthorized(ctx, grant.Principal, grant.Scopes, gateway.Request{
+	return s.invoker.InvokeAuthorized(ctx, mcpPrincipal(grant), grant.Scopes, gateway.Request{
 		RequestID:      requestID,
 		WorkspaceID:    workspaceID,
 		Capability:     capabilityName,
 		Input:          encoded,
 		IdempotencyKey: idempotencyKey,
 	})
+}
+
+func mcpPrincipal(grant auth.Grant) identity.Principal {
+	principal := grant.Principal
+	principal.Actor = identity.Actor{Type: identity.ActorMCPClient, ID: mcpClientID(grant)}
+	return principal
+}
+
+func mcpClientID(grant auth.Grant) string {
+	return grant.Fingerprint()
 }
 
 func (s *Server) nextRequestID() string {

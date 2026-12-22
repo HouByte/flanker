@@ -295,6 +295,10 @@ func includeActor(actor identity.Actor) bool {
 }
 
 func canManageLifecycle(actor identity.Actor) bool {
+	return actor.Type == identity.ActorUser || actor.Type == identity.ActorSystem || actor.Type == identity.ActorMCPClient
+}
+
+func canDeleteTodo(actor identity.Actor) bool {
 	return actor.Type == identity.ActorUser || actor.Type == identity.ActorSystem
 }
 

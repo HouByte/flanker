@@ -1,21 +1,25 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 
-const contractPath = new URL("../api/openapi/flanker.yaml", import.meta.url);
+const root = new URL("..", import.meta.url);
+const contractPath = new URL("api/openapi/flanker.yaml", root);
+const examplesDir = new URL("api/examples/", root);
 const contract = YAML.parse(fs.readFileSync(contractPath, "utf8"));
 const expected = {
   "/session": ["get"],
   "/workspaces/{workspace_id}/todos": ["get", "post"],
   "/workspaces/{workspace_id}/todos/events": ["get"],
-  "/todos/{todo_id}": ["get", "patch", "delete"],
-  "/todos/{todo_id}/reopen": ["post"],
-  "/todos/{todo_id}/tags": ["get", "put"],
-  "/todos/{todo_id}/tags/{tag_id}": ["delete"],
-  "/todos/{todo_id}/links": ["get"],
-  "/todos/{todo_id}/activities": ["get", "post"],
+  "/workspaces/{workspace_id}/todos/{todo_id}": ["get", "patch", "delete"],
+  "/workspaces/{workspace_id}/todos/{todo_id}/reopen": ["post"],
+  "/workspaces/{workspace_id}/todos/{todo_id}/tags": ["get", "put"],
+  "/workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}": ["delete"],
+  "/workspaces/{workspace_id}/todos/{todo_id}/links": ["get"],
+  "/workspaces/{workspace_id}/todos/{todo_id}/activities": ["get", "post"],
   "/workspaces/{workspace_id}/tags": ["get", "post"],
-  "/tags/{tag_id}": ["patch", "delete"],
-  "/tag-merges": ["post"],
+  "/workspaces/{workspace_id}/tags/{tag_id}": ["patch", "delete"],
+  "/workspaces/{workspace_id}/tag-merges": ["post"],
 };
 const methods = new Set(["get", "post", "put", "patch", "delete", "options", "head", "trace"]);
 const scopes = new Set([
@@ -44,16 +48,25 @@ if (JSON.stringify(actualPaths) !== JSON.stringify(expectedPaths)) {
 
 const operationIds = new Set();
 let operations = 0;
-for (const [path, pathItem] of Object.entries(paths)) {
+for (const [apiPath, pathItem] of Object.entries(paths)) {
+  if (apiPath !== "/session") {
+    if (!apiPath.startsWith("/workspaces/{workspace_id}/")) {
+      fail(`workspace resource path must include /workspaces/{workspace_id}: ${apiPath}`);
+    }
+    const parameters = pathItem.parameters ?? [];
+    if (!parameters.some((param) => param.$ref === "#/components/parameters/WorkspaceID")) {
+      fail(`${apiPath} must declare the WorkspaceID path parameter`);
+    }
+  }
   const actualMethods = Object.keys(pathItem).filter((key) => methods.has(key)).sort();
-  const wantedMethods = [...expected[path]].sort();
+  const wantedMethods = [...expected[apiPath]].sort();
   if (JSON.stringify(actualMethods) !== JSON.stringify(wantedMethods)) {
-    fail(`methods for ${path} are ${actualMethods.join(",")}, want ${wantedMethods.join(",")}`);
+    fail(`methods for ${apiPath} are ${actualMethods.join(",")}, want ${wantedMethods.join(",")}`);
   }
   for (const method of actualMethods) {
     const operation = pathItem[method];
     operations++;
-    if (!operation.operationId) fail(`${method.toUpperCase()} ${path} has no operationId`);
+    if (!operation.operationId) fail(`${method.toUpperCase()} ${apiPath} has no operationId`);
     if (operationIds.has(operation.operationId)) fail(`duplicate operationId ${operation.operationId}`);
     operationIds.add(operation.operationId);
     if (!operation.summary) fail(`${operation.operationId} has no summary`);
@@ -70,11 +83,85 @@ for (const [path, pathItem] of Object.entries(paths)) {
   }
 }
 
-for (const [path, method] of [["/workspaces/{workspace_id}/todos", "post"], ["/todos/{todo_id}/activities", "post"]]) {
-  const params = paths[path][method].parameters ?? [];
+for (const [apiPath, method] of [
+  ["/workspaces/{workspace_id}/todos", "post"],
+  ["/workspaces/{workspace_id}/todos/{todo_id}/activities", "post"],
+]) {
+  const params = paths[apiPath][method].parameters ?? [];
   if (!params.some((param) => param.$ref === "#/components/parameters/IdempotencyKeyRequired")) {
-    fail(`${method.toUpperCase()} ${path} must require Idempotency-Key`);
+    fail(`${method.toUpperCase()} ${apiPath} must require Idempotency-Key`);
   }
 }
 
-console.log(`OpenAPI contract OK: ${actualPaths.length} paths, ${operations} operations`);
+const updateOperation = paths["/workspaces/{workspace_id}/todos/{todo_id}"].patch;
+const conditionalScopes = updateOperation["x-conditional-scopes"];
+if (!Array.isArray(conditionalScopes) || conditionalScopes.length !== 1) {
+  fail("todo.update must declare one x-conditional-scopes entry");
+}
+const condition = conditionalScopes[0];
+if (
+  condition.field !== "status" ||
+  !Array.isArray(condition.in) ||
+  condition.in.length !== 2 ||
+  !condition.in.includes("done") ||
+  !condition.in.includes("canceled") ||
+  condition.scope !== "workspace.todo.complete"
+) {
+  fail(`todo.update x-conditional-scopes drifted: ${JSON.stringify(condition)}`);
+}
+
+function readJSON(name) {
+  const file = path.join(fileURLToPath(examplesDir), name);
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+const createRequest = readJSON("create-todo.request.json");
+const createResponse = readJSON("create-todo.response.json");
+const createSchema = contract.components.schemas.CreateTodoRequest;
+const todoSchema = contract.components.schemas.Todo;
+const createAllowed = new Set(Object.keys(createSchema.properties ?? {}));
+for (const key of Object.keys(createRequest)) {
+  if (!createAllowed.has(key)) fail(`create example uses undeclared field ${key}`);
+}
+for (const key of createSchema.required ?? []) {
+  if (!Object.hasOwn(createRequest, key)) fail(`create example missing required field ${key}`);
+}
+for (const key of todoSchema.required ?? []) {
+  if (!Object.hasOwn(createResponse.data ?? {}, key)) fail(`create response example missing Todo field ${key}`);
+}
+for (const key of ["title", "note", "priority", "due_kind", "due_at_ms"]) {
+  if (createResponse.data[key] !== createRequest[key]) {
+    fail(`create example ${key} does not match between request and response`);
+  }
+}
+const requestTags = createRequest.tag_names ?? [];
+const responseTags = (createResponse.data.tags ?? []).map((tag) => tag.name);
+if (JSON.stringify(requestTags) !== JSON.stringify(responseTags)) {
+  fail(`create example tags drifted: request=${requestTags}, response=${responseTags}`);
+}
+
+const listResponse = readJSON("list-todos.response.json");
+const pageSchema = contract.components.schemas.TodoPage;
+for (const key of pageSchema.required ?? []) {
+  if (!Object.hasOwn(listResponse.data ?? {}, key)) fail(`list response example missing page field ${key}`);
+}
+for (const item of listResponse.data.items ?? []) {
+  for (const key of todoSchema.required ?? []) {
+    if (!Object.hasOwn(item, key)) fail(`list response example Todo missing field ${key}`);
+  }
+}
+
+const problemExample = readJSON("revision-conflict.problem.json");
+for (const key of contract.components.schemas.Problem.required ?? []) {
+  if (!Object.hasOwn(problemExample, key)) fail(`problem example missing field ${key}`);
+}
+if (!problemExample.instance.startsWith("/flanker/api/v1/workspaces/")) {
+  fail(`problem example instance is not Workspace-scoped: ${problemExample.instance}`);
+}
+
+const mcpExample = readJSON("mcp-todo-create.json");
+if (mcpExample.name !== "todo_create" || typeof mcpExample.arguments !== "object" || !mcpExample.arguments.workspace_id) {
+  fail("mcp create example must provide workspace_id and arguments");
+}
+
+console.log(`OpenAPI contract OK: ${actualPaths.length} paths, ${operations} operations, ${fs.readdirSync(fileURLToPath(examplesDir)).length} examples`);

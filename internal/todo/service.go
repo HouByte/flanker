@@ -449,7 +449,7 @@ func (s *Service) Complete(ctx context.Context, principal identity.Principal, to
 		return Todo{}, err
 	}
 	if !canManageLifecycle(principal.Actor) {
-		return Todo{}, platform.NewForbidden("only a user or explicit system action can complete a Todo")
+		return Todo{}, platform.NewForbidden("only a user, system, or authorized MCP client can complete a Todo")
 	}
 	if !expected.Valid() {
 		return Todo{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -520,7 +520,7 @@ func (s *Service) Reopen(ctx context.Context, principal identity.Principal, todo
 		return Todo{}, err
 	}
 	if !canManageLifecycle(principal.Actor) {
-		return Todo{}, platform.NewForbidden("only a user or explicit system action can reopen a Todo")
+		return Todo{}, platform.NewForbidden("only a user, system, or authorized MCP client can reopen a Todo")
 	}
 	if !expected.Valid() {
 		return Todo{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -589,7 +589,7 @@ func (s *Service) Delete(ctx context.Context, principal identity.Principal, todo
 	if err := validatePrincipal(principal); err != nil {
 		return err
 	}
-	if !canManageLifecycle(principal.Actor) {
+	if !canDeleteTodo(principal.Actor) {
 		return platform.NewForbidden("only a user or explicit system action can delete a Todo")
 	}
 	if !expected.Valid() {

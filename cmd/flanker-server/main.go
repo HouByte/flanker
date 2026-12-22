@@ -21,7 +21,25 @@ import (
 	"github.com/HouByte/flanker/internal/serverconfig"
 )
 
-const shutdownTimeout = 10 * time.Second
+const (
+	shutdownTimeout       = 10 * time.Second
+	httpReadHeaderTimeout = 5 * time.Second
+	httpReadTimeout       = 5 * time.Second
+	httpIdleTimeout       = 75 * time.Second
+	httpMaxHeaderBytes    = 1 << 20
+)
+
+type httpServerTimeouts struct {
+	readHeader time.Duration
+	read       time.Duration
+	idle       time.Duration
+}
+
+var defaultHTTPServerTimeouts = httpServerTimeouts{
+	readHeader: httpReadHeaderTimeout,
+	read:       httpReadTimeout,
+	idle:       httpIdleTimeout,
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -101,15 +119,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("listen on configured address: %w", err)
 	}
-	httpServer := &http.Server{
-		Handler:           httpHandler,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       75 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-		BaseContext: func(net.Listener) context.Context {
-			return workerCtx
-		},
-	}
+	httpServer := newHTTPServer(httpHandler, func(net.Listener) context.Context {
+		return workerCtx
+	}, defaultHTTPServerTimeouts)
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- httpServer.Serve(listener)
@@ -145,4 +157,15 @@ func run() error {
 		runErr = fmt.Errorf("shutdown core: %w", err)
 	}
 	return runErr
+}
+
+func newHTTPServer(handler http.Handler, baseContext func(net.Listener) context.Context, timeouts httpServerTimeouts) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: timeouts.readHeader,
+		ReadTimeout:       timeouts.read,
+		IdleTimeout:       timeouts.idle,
+		MaxHeaderBytes:    httpMaxHeaderBytes,
+		BaseContext:       baseContext,
+	}
 }

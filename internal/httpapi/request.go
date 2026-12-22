@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/platform"
 )
+
+var ifMatchPattern = regexp.MustCompile(`^"rev-([1-9][0-9]*)"$`)
 
 type requestError struct {
 	spec problemSpec
@@ -127,6 +130,9 @@ const (
 type queryRule struct {
 	kind     queryKind
 	repeated bool
+	bounded  bool
+	min      int64
+	max      int64
 }
 
 func parseQuery(r *http.Request, rules map[string]queryRule) (map[string]any, error) {
@@ -174,6 +180,9 @@ func parseQuery(r *http.Request, rules map[string]queryRule) (map[string]any, er
 			if err != nil {
 				return nil, requestProblem(http.StatusBadRequest, "invalid_query", "Invalid query parameter", fmt.Sprintf("query parameter %q must be an integer", key), key, "invalid_integer")
 			}
+			if rule.bounded && (parsed < rule.min || parsed > rule.max) {
+				return nil, requestProblem(http.StatusBadRequest, "invalid_query", "Invalid query parameter", fmt.Sprintf("query parameter %q must be between %d and %d", key, rule.min, rule.max), key, "out_of_range")
+			}
 			result[key] = parsed
 		default:
 			return nil, requestProblem(http.StatusInternalServerError, gateway.CodeInternal, "Internal Server Error", "an internal error occurred", "", "")
@@ -199,26 +208,26 @@ func marshalCapabilityInput(body map[string]json.RawMessage, extras map[string]a
 
 func parseIfMatch(r *http.Request) (platform.Revision, error) {
 	values := r.Header.Values("If-Match")
-	if len(values) == 0 || strings.TrimSpace(values[0]) == "" {
+	if len(values) == 0 {
 		return 0, requestProblem(http.StatusPreconditionRequired, "precondition_required", "Precondition required", "If-Match is required for this operation", "If-Match", "precondition_required")
 	}
 	if len(values) != 1 {
-		return 0, requestProblem(http.StatusBadRequest, "invalid_precondition", "Invalid precondition", "If-Match must contain one strong revision ETag", "If-Match", "invalid_precondition")
+		return 0, invalidIfMatchProblem()
 	}
-	raw := strings.TrimSpace(values[0])
-	if raw == "*" || strings.HasPrefix(raw, "W/") || strings.Contains(raw, ",") || len(raw) < len(`"rev-1"`) || raw[0] != '"' || raw[len(raw)-1] != '"' {
-		return 0, requestProblem(http.StatusBadRequest, "invalid_precondition", "Invalid precondition", "If-Match must contain one strong revision ETag", "If-Match", "invalid_precondition")
+	matches := ifMatchPattern.FindStringSubmatch(values[0])
+	if len(matches) != 2 {
+		return 0, invalidIfMatchProblem()
 	}
-	inner := raw[1 : len(raw)-1]
-	if !strings.HasPrefix(inner, "rev-") {
-		return 0, requestProblem(http.StatusBadRequest, "invalid_precondition", "Invalid precondition", "If-Match must contain one strong revision ETag", "If-Match", "invalid_precondition")
-	}
-	parsed, err := strconv.ParseInt(strings.TrimPrefix(inner, "rev-"), 10, 64)
+	parsed, err := strconv.ParseInt(matches[1], 10, 64)
 	revision := platform.Revision(parsed)
 	if err != nil || !revision.Valid() {
-		return 0, requestProblem(http.StatusBadRequest, "invalid_precondition", "Invalid precondition", "If-Match must contain one strong revision ETag", "If-Match", "invalid_precondition")
+		return 0, invalidIfMatchProblem()
 	}
 	return revision, nil
+}
+
+func invalidIfMatchProblem() error {
+	return requestProblem(http.StatusBadRequest, "invalid_precondition", "Invalid precondition", "If-Match must contain one canonical strong revision ETag", "If-Match", "invalid_precondition")
 }
 
 func idempotencyKey(r *http.Request) (string, error) {

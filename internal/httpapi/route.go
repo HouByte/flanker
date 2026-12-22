@@ -56,36 +56,40 @@ func parseAPIPath(path string) (apiPath, bool) {
 			return apiPath{}, false
 		}
 	}
-	switch {
-	case len(parts) == 1 && parts[0] == "session":
+	if len(parts) == 1 && parts[0] == "session" {
 		return apiPath{kind: pathSession}, true
-	case len(parts) == 1 && parts[0] == "tag-merges":
-		return apiPath{kind: pathTagMerges}, true
-	case len(parts) == 2 && parts[0] == "todos":
-		return apiPath{kind: pathTodo, todoRaw: parts[1]}, true
-	case len(parts) == 2 && parts[0] == "tags":
-		return apiPath{kind: pathTag, tagRaw: parts[1]}, true
-	case len(parts) == 3 && parts[0] == "workspaces" && parts[2] == "todos":
-		return apiPath{kind: pathWorkspaceTodos, workspaceRaw: parts[1]}, true
-	case len(parts) == 3 && parts[0] == "workspaces" && parts[2] == "tags":
-		return apiPath{kind: pathWorkspaceTags, workspaceRaw: parts[1]}, true
-	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "reopen":
-		return apiPath{kind: pathTodoReopen, todoRaw: parts[1]}, true
-	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "tags":
-		return apiPath{kind: pathTodoTags, todoRaw: parts[1]}, true
-	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "links":
-		return apiPath{kind: pathTodoLinks, todoRaw: parts[1]}, true
-	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "activities":
-		return apiPath{kind: pathTodoActivities, todoRaw: parts[1]}, true
-	case len(parts) == 4 && parts[0] == "workspaces" && parts[2] == "todos" && parts[3] == "events":
-		return apiPath{kind: pathWorkspaceEvents, workspaceRaw: parts[1]}, true
-	case len(parts) == 4 && parts[0] == "todos" && parts[2] == "tags":
-		return apiPath{kind: pathTodoTag, todoRaw: parts[1], tagRaw: parts[3]}, true
+	}
+	if len(parts) < 3 || parts[0] != "workspaces" {
+		return apiPath{}, false
+	}
+	workspaceRaw := parts[1]
+	switch {
+	case len(parts) == 3 && parts[2] == "todos":
+		return apiPath{kind: pathWorkspaceTodos, workspaceRaw: workspaceRaw}, true
+	case len(parts) == 3 && parts[2] == "tags":
+		return apiPath{kind: pathWorkspaceTags, workspaceRaw: workspaceRaw}, true
+	case len(parts) == 3 && parts[2] == "tag-merges":
+		return apiPath{kind: pathTagMerges, workspaceRaw: workspaceRaw}, true
+	case len(parts) == 4 && parts[2] == "todos" && parts[3] == "events":
+		return apiPath{kind: pathWorkspaceEvents, workspaceRaw: workspaceRaw}, true
+	case len(parts) == 4 && parts[2] == "todos":
+		return apiPath{kind: pathTodo, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
+	case len(parts) == 4 && parts[2] == "tags":
+		return apiPath{kind: pathTag, workspaceRaw: workspaceRaw, tagRaw: parts[3]}, true
+	case len(parts) == 5 && parts[2] == "todos" && parts[4] == "reopen":
+		return apiPath{kind: pathTodoReopen, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
+	case len(parts) == 5 && parts[2] == "todos" && parts[4] == "tags":
+		return apiPath{kind: pathTodoTags, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
+	case len(parts) == 5 && parts[2] == "todos" && parts[4] == "links":
+		return apiPath{kind: pathTodoLinks, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
+	case len(parts) == 5 && parts[2] == "todos" && parts[4] == "activities":
+		return apiPath{kind: pathTodoActivities, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
+	case len(parts) == 6 && parts[2] == "todos" && parts[4] == "tags":
+		return apiPath{kind: pathTodoTag, workspaceRaw: workspaceRaw, todoRaw: parts[3], tagRaw: parts[5]}, true
 	default:
 		return apiPath{}, false
 	}
 }
-
 func allowedMethods(kind apiPathKind) []string {
 	switch kind {
 	case pathSession:

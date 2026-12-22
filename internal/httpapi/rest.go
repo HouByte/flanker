@@ -47,17 +47,17 @@ var (
 		"tags_none":        {kind: queryString, repeated: true},
 		"q":                {kind: queryString},
 		"sort":             {kind: queryString},
-		"limit":            {kind: queryInteger},
+		"limit":            {kind: queryInteger, bounded: true, min: 1, max: 200},
 		"cursor":           {kind: queryString},
 	}
 
 	listTagQueryRules = map[string]queryRule{
 		"q":     {kind: queryString},
-		"limit": {kind: queryInteger},
+		"limit": {kind: queryInteger, bounded: true, min: 1, max: 200},
 	}
 
 	listActivityQueryRules = map[string]queryRule{
-		"limit": {kind: queryInteger},
+		"limit": {kind: queryInteger, bounded: true, min: 1, max: 200},
 	}
 )
 
@@ -147,7 +147,7 @@ func (s *Server) handleCreateTodo(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	route.resp.Header().Set("Location", apiPrefix+"/todos/"+id)
+	route.resp.Header().Set("Location", apiPrefix+"/workspaces/"+route.workspace.String()+"/todos/"+id)
 	route.resp.Header().Set("ETag", etagForRevision(revision))
 	writeJSON(route.resp, http.StatusCreated, route.requestID, response.Data)
 }
@@ -560,7 +560,7 @@ func (s *Server) handleCreateTag(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	route.resp.Header().Set("Location", apiPrefix+"/tags/"+id)
+	route.resp.Header().Set("Location", apiPrefix+"/workspaces/"+route.workspace.String()+"/tags/"+id)
 	route.resp.Header().Set("ETag", etagForRevision(revision))
 	writeJSON(route.resp, http.StatusCreated, route.requestID, response.Data)
 }

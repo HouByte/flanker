@@ -145,6 +145,12 @@ func (s toolSpec) tool() *mcp.Tool {
 	for _, actor := range s.Descriptor.AllowedActors {
 		allowedActors = append(allowedActors, string(actor))
 	}
+	conditionalScopes := make([]capability.ConditionalScope, 0, len(s.Descriptor.ConditionalScopes))
+	for _, condition := range s.Descriptor.ConditionalScopes {
+		conditionalScopes = append(conditionalScopes, capability.ConditionalScope{
+			Field: condition.Field, In: append([]string(nil), condition.In...), Scope: condition.Scope,
+		})
+	}
 	destructive := s.Descriptor.Name == todo.CapabilityTodoUpdate
 	closedWorld := false
 	return &mcp.Tool{
@@ -161,14 +167,15 @@ func (s toolSpec) tool() *mcp.Tool {
 		},
 		Meta: mcp.Meta{
 			"io.flanker/descriptor": map[string]any{
-				"capability":       s.Descriptor.Name,
-				"required_scope":   string(s.Descriptor.RequiredScope),
-				"idempotency":      string(s.Descriptor.Idempotency),
-				"mutating":         s.Descriptor.Mutating,
-				"workspace_scoped": s.Descriptor.WorkspaceScoped,
-				"emitted_events":   emitted,
-				"allowed_actors":   allowedActors,
-				"output_schema":    s.Descriptor.OutputSchema,
+				"capability":         s.Descriptor.Name,
+				"required_scope":     string(s.Descriptor.RequiredScope),
+				"conditional_scopes": conditionalScopes,
+				"idempotency":        string(s.Descriptor.Idempotency),
+				"mutating":           s.Descriptor.Mutating,
+				"workspace_scoped":   s.Descriptor.WorkspaceScoped,
+				"emitted_events":     emitted,
+				"allowed_actors":     allowedActors,
+				"output_schema":      s.Descriptor.OutputSchema,
 			},
 		},
 	}
@@ -242,6 +249,9 @@ func (s *Server) handleToolCall(
 		}
 		input[key] = append(json.RawMessage(nil), value...)
 	}
+	if spec.Capability == todo.CapabilityTodoCreate {
+		applyMCPCreateDefaults(input, mcpClientID(grant))
+	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
 		return toolErrorResult(gateway.Error{
@@ -254,6 +264,28 @@ func (s *Server) handleToolCall(
 		return toolErrorResult(*response.Error), nil
 	}
 	return toolSuccessResult(response.Data), nil
+}
+
+func applyMCPCreateDefaults(input map[string]any, clientID string) {
+	rawSourceType, hasSourceType := input["source_type"]
+	if !hasSourceType {
+		input["source_type"] = string(todo.SourceMCP)
+		if _, hasSourceID := input["source_id"]; !hasSourceID {
+			input["source_id"] = clientID
+		}
+		return
+	}
+	encoded, ok := rawSourceType.(json.RawMessage)
+	if !ok {
+		return
+	}
+	var sourceType string
+	if json.Unmarshal(encoded, &sourceType) != nil || sourceType != string(todo.SourceMCP) {
+		return
+	}
+	if _, hasSourceID := input["source_id"]; !hasSourceID {
+		input["source_id"] = clientID
+	}
 }
 
 type toolErrorPayload struct {

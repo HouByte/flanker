@@ -589,15 +589,13 @@ components:
           enum: [open, doing, waiting, blocked]
         status_reason: {type: [string, 'null'], maxLength: 500}
         priority:
-          oneOf:
-            - $ref: '#/components/schemas/Priority'
-            - type: 'null'
+          $ref: '#/components/schemas/Priority'
         due_kind:
           $ref: '#/components/schemas/DueKind'
-        due_day: {type: [integer, 'null']}
-        due_at_ms: {type: [integer, 'null']}
-        remind_at_ms: {type: [integer, 'null']}
-        owner_user_id: {type: [string, 'null']}
+        due_day: {type: integer}
+        due_at_ms: {type: integer}
+        remind_at_ms: {type: integer}
+        owner_user_id: {type: string}
         tag_names:
           type: array
           items: {type: string}
@@ -883,8 +881,9 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /todos/{todo_id}:
+  /workspaces/{workspace_id}/todos/{todo_id}:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TodoID'
     get:
       tags: [Todos]
@@ -909,6 +908,10 @@ paths:
       operationId: updateTodo
       summary: Update Todo
       x-required-scopes: [workspace.todo.write]
+      x-conditional-scopes:
+        - field: status
+          in: [done, canceled]
+          scope: workspace.todo.complete
       parameters:
         - $ref: '#/components/parameters/IfMatch'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -955,8 +958,9 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
-  /todos/{todo_id}/reopen:
+  /workspaces/{workspace_id}/todos/{todo_id}/reopen:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TodoID'
     post:
       tags: [Todos]
@@ -984,8 +988,9 @@ paths:
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '422': {$ref: '#/components/responses/UnprocessableEntity'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
-  /todos/{todo_id}/tags:
+  /workspaces/{workspace_id}/todos/{todo_id}/tags:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TodoID'
     get:
       tags: [Todos]
@@ -1036,8 +1041,9 @@ paths:
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/UnprocessableEntity'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
-  /todos/{todo_id}/tags/{tag_id}:
+  /workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TodoID'
       - $ref: '#/components/parameters/TagID'
     delete:
@@ -1059,8 +1065,9 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
-  /todos/{todo_id}/links:
+  /workspaces/{workspace_id}/todos/{todo_id}/links:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TodoID'
     get:
       tags: [Todos]
@@ -1078,8 +1085,9 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /todos/{todo_id}/activities:
+  /workspaces/{workspace_id}/todos/{todo_id}/activities:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TodoID'
     get:
       tags: [Todos]
@@ -1183,8 +1191,9 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/UnprocessableEntity'}
-  /tags/{tag_id}:
+  /workspaces/{workspace_id}/tags/{tag_id}:
     parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
       - $ref: '#/components/parameters/TagID'
     patch:
       tags: [Tags]
@@ -1235,7 +1244,9 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
-  /tag-merges:
+  /workspaces/{workspace_id}/tag-merges:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
     post:
       tags: [Tags]
       operationId: mergeTags
