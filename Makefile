@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: setup fmt fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build
+.PHONY: setup fmt fmt-check vet test race skills-test secret-scan frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build smoke-server webview-smoke release-check package-server package-macos package-windows package-all
 
 setup:
 	go mod download
@@ -8,10 +8,10 @@ setup:
 	npm ci
 
 fmt:
-	gofmt -w $$(find . -name '*.go' -not -path './frontend/node_modules/*' -not -path './build/*')
+	gofmt -w $$(find . -name '*.go' -not -path './frontend/node_modules/*' -not -path './build/*' -not -path './dist/*')
 
 fmt-check:
-	@files="$$(gofmt -l $$(find . -name '*.go' -not -path './frontend/node_modules/*' -not -path './build/*'))"; \
+	@files="$$(gofmt -l $$(find . -name '*.go' -not -path './frontend/node_modules/*' -not -path './build/*' -not -path './dist/*'))"; \
 	if [ -n "$$files" ]; then \
 		echo "Go files need formatting:"; \
 		echo "$$files"; \
@@ -24,8 +24,14 @@ vet:
 test:
 	go test ./...
 
+race:
+	go test -race -count=1 ./...
+
 skills-test:
 	./scripts/test-sync-skills.sh
+
+secret-scan:
+	./scripts/check-secrets.sh
 
 frontend-lint:
 	npm --prefix frontend run lint
@@ -51,10 +57,31 @@ openapi-check:
 server:
 	go run ./cmd/flanker-server
 
-check: fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-check
+check: fmt-check vet test skills-test secret-scan frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-check
 
 dev:
 	wails dev
 
 build:
 	wails build
+
+smoke-server:
+	./scripts/smoke-server.sh
+
+webview-smoke:
+	./scripts/webview-smoke.sh
+
+package-server:
+	./scripts/package-release.sh server
+
+package-macos:
+	./scripts/package-release.sh macos
+
+package-windows:
+	./scripts/package-release.sh windows
+
+package-all:
+	./scripts/package-release.sh all
+
+release-check:
+	./scripts/check-release.sh

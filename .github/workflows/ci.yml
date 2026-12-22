@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   go:
-    name: Go
+    name: Go (Linux)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -17,6 +17,9 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Install Wails Linux dependencies
         run: |
           sudo apt-get update
@@ -27,6 +30,19 @@ jobs:
         run: make vet
       - name: Test
         run: make test
+      - name: Race tests
+        run: make race
+      - name: Secret scan
+        run: ./scripts/check-secrets.sh
+      - name: Verify release scripts
+        run: |
+          bash -n scripts/check-secrets.sh
+          bash -n scripts/check-release.sh
+          bash -n scripts/package-release.sh
+          bash -n scripts/smoke-server.sh
+          bash -n scripts/webview-smoke.sh
+      - name: Server smoke
+        run: ./scripts/smoke-server.sh
 
   windows:
     name: Go (Windows)
@@ -43,6 +59,7 @@ jobs:
         run: |
           go test ./internal/...
           go test ./cmd/flanker-server
+          go test ./cmd/flanker-backup
 
   frontend:
     name: Frontend
@@ -65,8 +82,8 @@ jobs:
       - name: Build
         run: npm --prefix frontend run build
 
-  desktop:
-    name: Desktop
+  desktop-macos:
+    name: Desktop macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,18 +97,74 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Check skill sync scripts
         run: |
           bash -n scripts/sync-skills.sh
           bash -n scripts/test-sync-skills.sh
           ./scripts/test-sync-skills.sh
           ./scripts/sync-skills.sh
-      - name: Build desktop app
-        run: |
-          "$(go env GOPATH)/bin/wails" build
+      - name: Package macOS desktop app
+        run: ./scripts/package-release.sh macos
       - name: Check generated Wails bindings
         run: git diff --exit-code -- frontend/wailsjs
+      - name: Run WKWebView smoke
+        env:
+          FLANKER_WEBVIEW_SMOKE_SKIP_BUILD: "1"
+          FLANKER_WEBVIEW_SMOKE_TIMEOUT: "120"
+        run: |
+          uname -a
+          sw_vers
+          ./scripts/webview-smoke.sh
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flanker-macos
+          path: |
+            dist/flanker-*-macos-*
+            dist/flanker-*-macos-*.zip
+
+  desktop-windows:
+    name: Desktop Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Print Windows desktop environment
+        run: |
+          uname -a
+          powershell -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version"
+      - name: Package Windows desktop app
+        run: ./scripts/package-release.sh windows
+      - name: Check generated Wails bindings
+        run: git diff --exit-code -- frontend/wailsjs
+      - name: Run WebView2 smoke
+        env:
+          FLANKER_WEBVIEW_SMOKE_SKIP_BUILD: "1"
+          FLANKER_WEBVIEW_SMOKE_TIMEOUT: "120"
+        run: ./scripts/webview-smoke.sh
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flanker-windows
+          path: dist/flanker-*-windows-*
 
   openapi:
     name: OpenAPI

@@ -1,6 +1,6 @@
 # FLANKER 开发指南
 
-当前工程具备 Wails 桌面壳、SQLite 本地事实层、Todo/标签领域与能力网关、事件同步与提醒调度，以及独立运行的 REST/SSE 与 MCP 传输层。产品范围与整体架构边界以根目录 `README.md` 和 `AGENTS.md` 为准；本文记录本地环境、启动链路、模块边界与验证方式。
+当前工程具备 Wails 桌面壳、SQLite 本地事实层、Todo/标签领域与能力网关、事件同步与提醒调度、独立运行的 REST/SSE 与 MCP 传输层，以及备份恢复、WebView 烟测和发布打包命令。产品范围与整体架构边界以根目录 `README.md` 和 `AGENTS.md` 为准；本文记录本地环境、启动链路、模块边界与验证方式。
 
 ## 环境要求
 
@@ -49,11 +49,22 @@ go run ./cmd/flanker
 
 # 启动独立 HTTP/MCP 服务（需要先设置 FLANKER_API_TOKEN）
 make server
+
+# 独立服务真实进程冒烟
+make smoke-server
+
+# 可选真实 WKWebView/WebView2 交互烟测
+make webview-smoke
+
+# 完整本机发布门禁
+make release-check
 ```
 
 根目录 `main.go` 是 Wails CLI 构建所需的最小入口，`cmd/flanker/main.go` 提供同等的独立可执行入口，两者复用 `internal/desktop`。
 
 `frontend/wailsjs/` 是 Wails 自动生成的绑定目录。修改绑定到前端的 Go 方法或模型后，运行 `make build` 重新生成并提交生成结果。前端只通过 `frontend/src/workbench/wailsClient.ts` 对应的稳定客户端接口访问 Wails，不在组件中直接调用生成方法。
+
+本地数据库备份命令为 `cmd/flanker-backup`，支持 `create`、`verify` 和 `restore`。恢复前必须停止桌面端和独立服务，完整操作与回滚规则见 [backup-restore.md](backup-restore.md)。
 
 ## 独立服务、REST 与 MCP
 
@@ -182,6 +193,39 @@ make openapi-check
 
 SQLite 连接、迁移和写入均通过 `internal/storage/sqlite` 的 `DB` 协调，领域模块不直接访问数据库。`workspace_id` 隔离与复合外键约束由存储层执行，跨 Workspace 资源统一表现为 `not_found`。
 
+## 备份与恢复
+
+`cmd/flanker-backup` 调用 `internal/backup` 的 Go API：
+
+```sh
+go run ./cmd/flanker-backup create --data-dir "$FLANKER_DATA_DIR"
+go run ./cmd/flanker-backup verify /path/to/backup.flanker-backup
+go run ./cmd/flanker-backup restore --data-dir "$FLANKER_DATA_DIR" /path/to/backup.flanker-backup
+```
+
+备份通过 passive WAL checkpoint 与 `VACUUM INTO` 生成一致性 SQLite 快照，并封装为带 SHA-256 和 schema 元数据的 `.flanker-backup` 文件，权限为 `0600`。恢复会在私有暂存目录中校验、迁移，重建 FTS 与提醒投影，保存回滚目录后再原子替换；失败时自动回滚。恢复必须离线执行，桌面端和独立服务不得运行。详细格式、失败处理和演练步骤见 [backup-restore.md](backup-restore.md)。
+
+## WebView 烟测
+
+WebView 烟测是显式 opt-in 的 Wails 应用内脚本：
+
+```sh
+make webview-smoke
+```
+
+脚本只在 `FLANKER_WEBVIEW_SMOKE=1` 时注入；它使用临时 `FLANKER_DATA_DIR`，通过真实 WKWebView/WebView2 执行中文输入组合保护、Quick Create、快捷键、侧栏/面板收起持久化、模态框与命令面板 `Esc`、滚动和 390px 窄屏无水平溢出的检查，并通过 Wails 事件把结果返回 Go。超时或任一检查失败会让进程非零退出。测试细节、CI 诊断与人工烟测清单见 [webview-smoke.md](webview-smoke.md)。
+
+## 发布与安全
+
+```sh
+make package-server   # 独立服务多平台产物 + 当前主机服务冒烟
+make package-macos    # macOS Wails app（仅 macOS）
+make package-windows  # Windows Wails app（仅原生 Windows）
+make release-check    # 检查、race、服务冒烟、主机打包与真实 WebView 烟测
+```
+
+发布脚本位于 `scripts/package-release.sh`，产物写入 `dist/`（不提交），包括二进制/应用、`RELEASE.json`、`SHA256SUMS`，macOS 在可用时生成 `.zip`。`scripts/check-secrets.sh` 与 `internal/releasecheck` 扫描仓库、生成文件、日志、错误响应和备份中的原始测试 Token/幂等键；`scripts/smoke-server.sh` 启动真实独立服务并验证日志、响应、数据库和备份不泄漏敏感值。完整发布流程与 CI 任务见 [release.md](release.md)；存储权限、认证、备份和日志边界见 [security-operations.md](security-operations.md)。
+
 ## 检查
 
 ```sh
@@ -192,14 +236,15 @@ make check
 
 1. `gofmt` 格式检查
 2. `go vet ./...`
-3. `go test ./...`
+3. `go test ./...`（含备份恢复、迁移、并发竞争、三端一致性、releasecheck 和恢复测试）
 4. 技能同步脚本自测
-5. 前端 `oxlint`
-6. 前端 TypeScript 类型检查
-7. 前端 Vitest 测试
-8. 前端生产构建
-9. OpenAPI 3.1 契约校验
-10. OpenAPI 路径/Scope 一致性、幂等契约与生成客户端漂移检查
+5. 仓库秘密扫描（`scripts/check-secrets.sh`）
+6. 前端 `oxlint`
+7. 前端 TypeScript 类型检查
+8. 前端 Vitest 测试（含 IME composition guard、键盘 Todo 流程、390px CSS 与架构边界）
+9. 前端生产构建
+10. OpenAPI 3.1 契约校验
+11. OpenAPI 路径/Scope 一致性、幂等契约与生成客户端漂移检查
 
 也可以单独运行：
 
@@ -208,7 +253,15 @@ make fmt
 make fmt-check
 make vet
 make test
+make race
 make skills-test
+make secret-scan
+make smoke-server
+make webview-smoke
+make release-check
+make package-server
+make package-macos
+make package-windows
 make frontend-lint
 make frontend-typecheck
 make frontend-test
@@ -218,7 +271,7 @@ make openapi-generate
 make openapi-check
 ```
 
-Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据库或隔离的 `:memory:` 实例。前端测试位于 `frontend/src/**/*.test.ts` 与 `frontend/src/**/*.test.tsx`，使用 Vitest 和 jsdom；Wails 客户端测试通过注入 `WailsBridge` 验证重试、取消、代际隔离与事件游标同步。OpenAPI 契约位于 `api/openapi/flanker.yaml`，由 Redocly CLI 按 `redocly.yaml` 校验。
+Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据库或不共享的 `:memory:` 实例。`internal/backup` 覆盖在线快照、损坏/陌生/较新备份拒绝、旧 schema 迁移恢复、回滚和投影重建；`internal/httpapi` 覆盖 REST/MCP/Wails 并发竞争、三端生命周期一致性和跨 Workspace 隔离；`internal/releasecheck` 覆盖敏感值不写入日志、响应、备份和生成文档/配置。前端测试位于 `frontend/src/**/*.test.ts` 与 `frontend/src/**/*.test.tsx`，使用 Vitest 和 jsdom；除 Wails 客户端重试、取消、代际隔离与事件游标外，还覆盖 IME composition guard、键盘 Todo 流程、缩到 390px 的布局约束、focus-visible、reduced-motion 与组件不直接访问 `window.go`。OpenAPI 契约位于 `api/openapi/flanker.yaml`，由 Redocly CLI 按 `redocly.yaml` 校验。
 
 `scripts/sync-skills.sh` 维护 `.skills/` 与 `.claude/skills`、`.agents/skills` 符号链接；`--fetch` 按白名单整体替换上游技能目录，同时保护项目自有的 `flanker-design`。`scripts/test-sync-skills.sh` 使用临时目录验证删除文件不会残留。
 
@@ -232,6 +285,8 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 | `FLANKER_API_SCOPES` | 全部已定义 Scope | 逗号或空白分隔的 Token Scope，未知 Scope 会使启动失败 |
 | `FLANKER_SERVER_ADDR` | `127.0.0.1:8720` | 独立 HTTP/MCP 服务监听地址 |
 | `FLANKER_ALLOWED_ORIGINS` | 空 | 逗号分隔的精确浏览器来源白名单，禁止通配符和路径 |
+| `FLANKER_WEBVIEW_SMOKE` | 未设置 | 仅设为 `1` 时启用临时数据目录的 WebView 烟测 |
+| `FLANKER_WEBVIEW_SMOKE_TIMEOUT` | `90` 秒 | WebView 烟测超时，支持秒整数或 Go 时间长度 |
 
 默认数据目录由 `os.UserConfigDir()` 推导：macOS 为 `~/Library/Application Support/flanker`，Windows 为 `%AppData%\flanker`，Linux 为 `$XDG_CONFIG_HOME/flanker` 或 `~/.config/flanker`。启动时以仅当前用户可访问的权限创建或收紧该目录。日志以 JSON 写入标准错误输出。
 
@@ -240,6 +295,8 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 ```text
 main.go / cmd/flanker/   Wails 入口与独立可执行入口
 cmd/flanker-server/      独立 REST/SSE/MCP 服务入口
+cmd/flanker-backup/      数据库备份、校验和离线恢复 CLI
+internal/backup/         一致性快照容器、校验、迁移恢复与回滚
 internal/config/         环境配置、数据目录解析与权限收紧
 internal/auth/           Bearer Token 哈希存储、Workspace 绑定、Grant 与 Scope 解析
 internal/serverconfig/   独立服务地址、Token、Scope 与 CORS 来源配置
@@ -255,26 +312,28 @@ internal/gateway/        能力网关、幂等、审计、授权与事件同步
 internal/eventstream/    事件合并、批次类型与 Outbox Dispatcher
 internal/reminder/       提醒投影与定时扫描
 internal/core/           核心组合、生命周期与事件/提醒 worker
-internal/desktop/        Wails App、Invoke/Cancel 桥接与事件转发
+internal/desktop/        Wails App、Invoke/Cancel 桥接、事件转发与可选 WebView 烟测
+internal/releasecheck/   发布秘密扫描与敏感值边界集成测试
 internal/webui/          嵌入二进制的生产前端资源
 frontend/src/workbench/  稳定客户端接口、Wails 适配器、事件、错误与 ID 工具
 frontend/                React + TypeScript 前端、测试与生成绑定
 api/openapi/             REST OpenAPI 3.1 契约
 api/examples/            REST、Problem、SSE 与 MCP 请求/响应示例
 frontend/src/generated/  OpenAPI 生成的 TypeScript 类型与类型化 REST 客户端
-scripts/                 技能同步、MCP Inspector 冒烟与 OpenAPI 契约检查脚本
+docs/                    开发、备份恢复、发布、WebView 烟测与运行安全文档
+scripts/                 技能同步、MCP Inspector、秘密扫描、服务烟测与发布打包脚本
 ```
 
 ## 持续集成
 
 `.github/workflows/ci.yml` 在提交和合并请求上执行：
 
-- Ubuntu Go 格式、静态检查与单元/集成测试
-- Windows 纯 Go 内部包测试（`CGO_ENABLED=0 go test ./internal/...`）
-- 前端 lint、类型检查、Vitest 与生产构建
-- macOS Wails 桌面构建，并在构建后检查 `frontend/wailsjs/` 无生成漂移
+- Ubuntu Go 格式、静态检查、单元/集成测试、race、秘密扫描、脚本语法与独立服务冒烟
+- Windows 纯 Go 内部包、`cmd/flanker-server` 与 `cmd/flanker-backup` 测试（`CGO_ENABLED=0`）
+- 前端 lint、类型检查、Vitest（含 IME、键盘流程、390px、焦点、reduced-motion）与生产构建
+- macOS Wails 桌面构建、绑定漂移检查、WKWebView 真实烟测与桌面产物上传
+- Windows Wails 原生桌面构建、绑定漂移检查、WebView2 真实烟测与桌面产物上传
 - macOS 技能同步脚本语法、目录替换测试与符号链接校验
 - OpenAPI 3.1 契约校验与生成客户端漂移检查
-- 独立服务入口 Windows 编译测试
 
 CI 不连接真实用户数据目录，也不提交任何 `docs/drafts/` 草稿文件。

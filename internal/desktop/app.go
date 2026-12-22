@@ -49,6 +49,7 @@ type AppInfo struct {
 type App struct {
 	logger *slog.Logger
 	core   desktopCore
+	smoke  *webViewSmoke
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -281,6 +282,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 			Assets: assets,
 		},
 		OnStartup:  app.startup,
+		OnDomReady: app.domReady,
 		OnShutdown: app.shutdown,
 		Bind: []interface{}{
 			app,
@@ -291,6 +293,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 // Run starts the Wails desktop shell with the supplied frontend assets.
 func Run(assets fs.FS) error {
 	app := newApp(nil, nil)
+	app.smoke = newWebViewSmokeFromEnv(nil)
 	var localCore *core.Core
 
 	if !buildinfo.BindingsBuild {
@@ -304,6 +307,9 @@ func Run(assets fs.FS) error {
 
 		logger := logging.New(os.Stderr, cfg.LogLevel)
 		app.logger = logger
+		if app.smoke != nil {
+			app.smoke.logger = logger
+		}
 		logger.Info("starting desktop application", "version", appVersion, "data_dir", cfg.DataDir)
 
 		localCore, err = openDesktopCore(cfg, logger)
@@ -320,7 +326,20 @@ func Run(assets fs.FS) error {
 		cancel()
 	}
 	if runErr != nil {
+		if app.smoke != nil {
+			app.smoke.complete(nil, runErr)
+		}
 		return fault.Wrap(runErr, "run desktop application")
+	}
+	if app.smoke != nil {
+		report, smokeErr := app.smoke.wait()
+		if smokeErr != nil {
+			return fault.Wrap(smokeErr, "run WebView smoke")
+		}
+		if !report.OK {
+			return fmt.Errorf("WebView smoke failed: %s", report.Error)
+		}
+		app.logger.Info("WebView smoke passed", "checks", len(report.Checks))
 	}
 	return nil
 }

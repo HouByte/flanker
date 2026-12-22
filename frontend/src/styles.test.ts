@@ -92,6 +92,28 @@ describe("workbench visual tokens", () => {
     );
   });
 
+  it("bounds 390px layouts, focus-visible outlines, and reduced-motion transitions", () => {
+    const minWidths = Array.from(css.matchAll(/min-width:\s*(\d+)px/g), (match) =>
+      Number(match[1]),
+    );
+    expect(Math.max(...minWidths)).toBeLessThanOrEqual(390);
+    expect(css).not.toMatch(/(?<!max-)(?<!min-)\bwidth:\s*(?:3[9][1-9]|[4-9]\d\d|\d{4,})px/);
+    expect(css).toMatch(/\.workbench\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(css).toMatch(
+      /\.workspace-scroll\s*\{[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/s,
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 720px\)[\s\S]*grid-template-columns:\s*var\(--rail\) minmax\(0, 1fr\);/,
+    );
+    expect(css).toMatch(/\.side-pane\s*\{[^}]*max-width:\s*calc\(100vw - var\(--rail\)\);/s);
+    expect(css).toMatch(
+      /:where\(button, input, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--action\);/s,
+    );
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*transition-duration:\s*0\.01ms !important;/,
+    );
+  });
+
   it("declares system-following document metadata", () => {
     expect(indexHtml).toContain('<meta name="color-scheme" content="light dark" />');
     expect(indexHtml).toContain(

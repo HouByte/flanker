@@ -137,3 +137,36 @@ func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 		t.Fatalf("BackgroundColour = %+v, want neutral light 242/242/247", opts.BackgroundColour)
 	}
 }
+
+func TestWebViewSmokeIsOptInAndReportsChecks(t *testing.T) {
+	t.Setenv(webViewSmokeEnv, "")
+	if smoke := newWebViewSmokeFromEnv(nil); smoke != nil {
+		t.Fatal("webview smoke enabled without explicit opt-in")
+	}
+	t.Setenv(webViewSmokeEnv, "1")
+	smoke := newWebViewSmokeFromEnv(nil)
+	if smoke == nil {
+		t.Fatal("webview smoke was not enabled")
+	}
+	smoke.complete(&webViewSmokeReport{
+		OK: true,
+		Checks: map[string]bool{
+			"composition_guard": true,
+			"scrolling":         true,
+		},
+	}, nil)
+	report, err := smoke.wait()
+	if err != nil {
+		t.Fatalf("wait() error = %v", err)
+	}
+	if !report.OK || len(report.Checks) != 2 || !report.Checks["composition_guard"] {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestDesktopWindowWiresDomReadySmokeHook(t *testing.T) {
+	opts := desktopWindowOptions(&App{}, nil)
+	if opts.OnDomReady == nil {
+		t.Fatal("OnDomReady hook is not wired")
+	}
+}

@@ -687,6 +687,15 @@ async function openTodoForInspection(title: string, expectedRole: "complementary
   return screen.getByRole(expectedRole, { name: "待办检查器" });
 }
 
+function activateButtonFromKeyboard(button: HTMLElement) {
+  button.focus();
+  fireEvent.keyDown(button, { key: "Enter", code: "Enter" });
+  // jsdom does not synthesize a button click from the browser's Enter default action.
+  if (button instanceof HTMLButtonElement && !button.disabled) {
+    button.click();
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -779,6 +788,80 @@ describe("Todo workbench", () => {
       expect(harness.mocks.createTodo.mock.calls[3]?.[1]?.idempotencyKey).toBe(failedKey);
       await waitFor(() => expect(input.value).toBe(""));
       expect(input).toHaveFocus();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("ignores Enter during IME composition and submits after composition ends", async () => {
+    const harness = createHarness();
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "中文待办 #输入" } });
+      fireEvent.keyDown(input, {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 229,
+        isComposing: true,
+      });
+      await flushAsync();
+      expect(harness.mocks.createTodo).not.toHaveBeenCalled();
+      expect(input).toHaveValue("中文待办 #输入");
+
+      fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
+      expect(harness.mocks.createTodo.mock.calls[0]?.[0]).toMatchObject({
+        title: "中文待办",
+        tag_names: ["输入"],
+      });
+      await waitFor(() => expect(input).toHaveValue(""));
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("supports a keyboard-only Todo flow with overlay Escape at 390px", async () => {
+    const harness = createHarness();
+    const { restoreMatchMedia } = await renderTodoApp(harness, 390);
+    try {
+      expect(document.querySelector(".workbench")?.classList.contains("is-narrow")).toBe(true);
+      const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
+      input.focus();
+      fireEvent.change(input, { target: { value: "键盘待办 #键盘" } });
+      fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
+
+      const opener = await screen.findByRole("button", { name: "打开待办：键盘待办" });
+      activateButtonFromKeyboard(opener);
+      const inspector = await screen.findByRole("dialog", { name: "待办检查器" });
+      const titleInput = within(inspector).getByLabelText("标题") as HTMLInputElement;
+      titleInput.focus();
+      fireEvent.change(titleInput, { target: { value: "键盘待办已更新" } });
+      const save = within(inspector).getByRole("button", { name: "保存" });
+      activateButtonFromKeyboard(save);
+      await waitFor(() => expect(harness.mocks.updateTodo).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "打开待办：键盘待办已更新" })).toBeInTheDocument(),
+      );
+
+      fireEvent.keyDown(inspector, { key: "Escape", code: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "待办检查器" })).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("button", { name: "打开待办：键盘待办已更新" })).toHaveFocus();
+
+      const complete = screen.getByRole("checkbox", { name: "标记完成：键盘待办已更新" });
+      activateButtonFromKeyboard(complete);
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(1));
+      const undo = await screen.findByRole("button", { name: "撤销" });
+      undo.focus();
+      expect(undo).toHaveFocus();
+      activateButtonFromKeyboard(undo);
+      await waitFor(() => expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(screen.getByRole("checkbox", { name: "标记完成：键盘待办已更新" })).toBeInTheDocument(),
+      );
     } finally {
       restoreMatchMedia();
     }
