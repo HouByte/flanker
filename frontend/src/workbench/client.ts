@@ -54,6 +54,7 @@ export interface Tag {
   workspace_id: string;
   name: string;
   normalized_key: string;
+  revision: number;
   created_at_ms: number;
   updated_at_ms: number;
 }
@@ -253,17 +254,21 @@ export interface CreateTagInput {
 
 export interface RenameTagInput {
   tag_id: string;
+  expected_revision: number;
   name: string;
 }
 
 export interface MergeTagsInput {
   source_ids: string[];
+  source_revisions: Record<string, number>;
   target_id?: string;
+  target_revision?: number;
   target_name?: string;
 }
 
 export interface DeleteTagInput {
   tag_id: string;
+  expected_revision: number;
 }
 
 export type ConnectionState =

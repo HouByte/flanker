@@ -63,25 +63,28 @@ type EnsureTagsParams struct {
 
 // RenameTagParams renames a tag and refreshes affected search projections.
 type RenameTagParams struct {
-	WorkspaceID   platform.ID
-	TagID         platform.ID
-	Name          string
-	NormalizedKey string
-	Now           time.Time
-	EventFactory  func(Tag, []platform.ID) (outbox.Event, error)
+	WorkspaceID      platform.ID
+	TagID            platform.ID
+	ExpectedRevision platform.Revision
+	Name             string
+	NormalizedKey    string
+	Now              time.Time
+	EventFactory     func(Tag, []platform.ID) (outbox.Event, error)
 }
 
 // MergeTagParams merges source tags into an existing or newly ensured target.
 type MergeTagParams struct {
-	WorkspaceID         platform.ID
-	SourceIDs           []platform.ID
-	TargetID            *platform.ID
-	TargetName          *string
-	TargetNormalizedKey *string
-	TargetCandidateID   platform.ID
-	TargetCreatedEvent  *outbox.Event
-	MergeEventFactory   func(Tag, []platform.ID) (outbox.Event, error)
-	Now                 time.Time
+	WorkspaceID             platform.ID
+	SourceIDs               []platform.ID
+	SourceExpectedRevisions map[platform.ID]platform.Revision
+	TargetID                *platform.ID
+	TargetExpectedRevision  *platform.Revision
+	TargetName              *string
+	TargetNormalizedKey     *string
+	TargetCandidateID       platform.ID
+	TargetCreatedEvent      *outbox.Event
+	MergeEventFactory       func(Tag, []platform.ID) (outbox.Event, error)
+	Now                     time.Time
 }
 
 // MergeResult reports the target and affected Todos after a merge.
@@ -93,22 +96,11 @@ type MergeResult struct {
 
 // DeleteTagParams deletes a tag and removes its associations.
 type DeleteTagParams struct {
-	WorkspaceID  platform.ID
-	TagID        platform.ID
-	Now          time.Time
-	EventFactory func(Tag, []platform.ID) (outbox.Event, error)
-}
-
-// ReplaceTodoTagsParams replaces one Todo's tag set with expected revision locking.
-type ReplaceTodoTagsParams struct {
 	WorkspaceID      platform.ID
-	TodoID           platform.ID
+	TagID            platform.ID
 	ExpectedRevision platform.Revision
-	Todo             Todo
-	Activity         Activity
-	Event            outbox.Event
-	TagIDs           []platform.ID
 	Now              time.Time
+	EventFactory     func(Tag, []platform.ID) (outbox.Event, error)
 }
 
 // TagRepository is the persistence contract for tag operations.
@@ -119,5 +111,4 @@ type TagRepository interface {
 	Rename(ctx context.Context, params RenameTagParams) (Tag, error)
 	Merge(ctx context.Context, params MergeTagParams) (MergeResult, error)
 	Delete(ctx context.Context, params DeleteTagParams) error
-	ReplaceTodoTags(ctx context.Context, params ReplaceTodoTagsParams) (Todo, error)
 }

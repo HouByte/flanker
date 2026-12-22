@@ -20,14 +20,14 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Ensure() error = %v", err)
 	}
-	if len(ensured) != 1 || ensured[0].Name != "Work" || ensured[0].NormalizedKey != "work" {
+	if len(ensured) != 1 || ensured[0].Name != "Work" || ensured[0].NormalizedKey != "work" || ensured[0].Revision != 1 {
 		t.Fatalf("ensured tags = %+v", ensured)
 	}
 	again, err := env.tagService.Ensure(ctx, env.principal, []string{"WORK"})
 	if err != nil {
 		t.Fatalf("second Ensure() error = %v", err)
 	}
-	if len(again) != 1 || again[0].ID != ensured[0].ID {
+	if len(again) != 1 || again[0].ID != ensured[0].ID || again[0].Revision != 1 {
 		t.Fatalf("ensure is not idempotent: first=%+v second=%+v", ensured, again)
 	}
 	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated)) != 1 {
@@ -41,7 +41,7 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	if len(item.Tags) != 1 || item.Tags[0].ID != ensured[0].ID {
+	if len(item.Tags) != 1 || item.Tags[0].ID != ensured[0].ID || item.Tags[0].Revision != 1 {
 		t.Fatalf("Todo tags = %+v", item.Tags)
 	}
 	if titles := env.titlesForQuery("work"); len(titles) != 1 || titles[0] != "Tracked task" {
@@ -49,12 +49,19 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	}
 
 	env.clock.Advance(2 * time.Second)
-	renamed, err := env.tagService.Rename(ctx, env.principal, ensured[0].ID, " project   漢字 ")
+	renamed, err := env.tagService.Rename(ctx, env.principal, ensured[0].ID, ensured[0].Revision, " project   漢字 ")
 	if err != nil {
 		t.Fatalf("Rename() error = %v", err)
 	}
-	if renamed.Name != "project 漢字" || renamed.NormalizedKey != "project 漢字" {
+	if renamed.Name != "project 漢字" || renamed.NormalizedKey != "project 漢字" || renamed.Revision != 2 {
 		t.Fatalf("renamed tag = %+v", renamed)
+	}
+	listed, err := env.todoService.List(ctx, env.principal, todo.ListInput{Limit: 10})
+	if err != nil {
+		t.Fatalf("List() after rename error = %v", err)
+	}
+	if len(listed.Items) != 1 || len(listed.Items[0].Tags) != 1 || listed.Items[0].Tags[0].Revision != renamed.Revision {
+		t.Fatalf("listed Todo tags after rename = %+v", listed.Items)
 	}
 	if titles := env.titlesForQuery("work"); len(titles) != 0 {
 		t.Fatalf("old tag still searchable: %#v", titles)
@@ -84,12 +91,105 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	if err != nil || len(other) != 1 {
 		t.Fatalf("Ensure(Other) = %+v, err = %v", other, err)
 	}
-	if _, err := env.tagService.Rename(ctx, env.principal, renamed.ID, "OTHER"); !errors.Is(err, platform.ErrConflict) {
+	if _, err := env.tagService.Rename(ctx, env.principal, renamed.ID, renamed.Revision, "OTHER"); !errors.Is(err, platform.ErrConflict) {
 		t.Fatalf("conflicting Rename() error = %v, want ErrConflict", err)
 	}
 	tags := env.tagsByKey()
 	if _, ok := tags["project 漢字"]; !ok {
 		t.Fatalf("conflicting rename changed tag state: %+v", tags)
+	}
+}
+
+func TestTagMutationsRequireCurrentRevision(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	ensuredA, err := env.tagService.Ensure(ctx, env.principal, []string{"Revision A"})
+	if err != nil || len(ensuredA) != 1 {
+		t.Fatalf("Ensure(A) = %+v, err = %v", ensuredA, err)
+	}
+	ensuredB, err := env.tagService.Ensure(ctx, env.principal, []string{"Revision B"})
+	if err != nil || len(ensuredB) != 1 {
+		t.Fatalf("Ensure(B) = %+v, err = %v", ensuredB, err)
+	}
+	ensuredC, err := env.tagService.Ensure(ctx, env.principal, []string{"Revision C"})
+	if err != nil || len(ensuredC) != 1 {
+		t.Fatalf("Ensure(C) = %+v, err = %v", ensuredC, err)
+	}
+	a := ensuredA[0]
+	b := ensuredB[0]
+	c := ensuredC[0]
+
+	renamed, err := env.tagService.Rename(ctx, env.principal, a.ID, a.Revision, "Revision A2")
+	if err != nil {
+		t.Fatalf("Rename() error = %v", err)
+	}
+	if renamed.Revision != 2 {
+		t.Fatalf("renamed revision = %d, want 2", renamed.Revision)
+	}
+	if _, err := env.tagService.Rename(ctx, env.principal, a.ID, a.Revision, "Stale Rename"); !errors.Is(err, platform.ErrRevisionConflict) {
+		t.Fatalf("stale Rename() error = %v, want ErrRevisionConflict", err)
+	}
+	if got := env.tagsByKey()["revision a2"]; got.Name != "Revision A2" || got.Revision != 2 {
+		t.Fatalf("tag after stale rename = %+v", got)
+	}
+
+	staleTarget := c.Revision.Next()
+	if _, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
+		SourceIDs: []platform.ID{b.ID},
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			b.ID: b.Revision,
+		},
+		TargetID:               &c.ID,
+		TargetExpectedRevision: &staleTarget,
+	}); !errors.Is(err, platform.ErrRevisionConflict) {
+		t.Fatalf("merge with stale target revision error = %v, want ErrRevisionConflict", err)
+	}
+	if tags := env.tagsByKey(); tags["revision b"].ID != b.ID || tags["revision c"].Revision != 1 {
+		t.Fatalf("tags changed after stale target merge: %+v", tags)
+	}
+
+	staleSource := b.Revision.Next()
+	if _, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
+		SourceIDs: []platform.ID{b.ID},
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			b.ID: staleSource,
+		},
+		TargetID:               &c.ID,
+		TargetExpectedRevision: &c.Revision,
+	}); !errors.Is(err, platform.ErrRevisionConflict) {
+		t.Fatalf("merge with stale source revision error = %v, want ErrRevisionConflict", err)
+	}
+	if tags := env.tagsByKey(); tags["revision b"].ID != b.ID || tags["revision c"].Revision != 1 {
+		t.Fatalf("tags changed after stale source merge: %+v", tags)
+	}
+
+	merged, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
+		SourceIDs: []platform.ID{b.ID},
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			b.ID: b.Revision,
+		},
+		TargetID:               &c.ID,
+		TargetExpectedRevision: &c.Revision,
+	})
+	if err != nil {
+		t.Fatalf("Merge() error = %v", err)
+	}
+	if merged.Target.Revision != 2 {
+		t.Fatalf("merged target revision = %d, want 2", merged.Target.Revision)
+	}
+
+	if err := env.tagService.Delete(ctx, env.principal, c.ID, c.Revision); !errors.Is(err, platform.ErrRevisionConflict) {
+		t.Fatalf("stale Delete() error = %v, want ErrRevisionConflict", err)
+	}
+	if got := env.tagsByKey()["revision c"]; got.Revision != 2 {
+		t.Fatalf("tag after stale delete = %+v", got)
+	}
+	if err := env.tagService.Delete(ctx, env.principal, c.ID, merged.Target.Revision); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if _, exists := env.tagsByKey()["revision c"]; exists {
+		t.Fatal("tag remained after current-revision delete")
 	}
 }
 
@@ -122,12 +222,17 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 
 	merged, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
 		SourceIDs: []platform.ID{alpha.ID, beta.ID},
-		TargetID:  &target.ID,
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			alpha.ID: alpha.Revision,
+			beta.ID:  beta.Revision,
+		},
+		TargetID:               &target.ID,
+		TargetExpectedRevision: &target.Revision,
 	})
 	if err != nil {
 		t.Fatalf("Merge() error = %v", err)
 	}
-	if merged.Target.ID != target.ID || len(merged.MergedSourceIDs) != 2 || len(merged.AffectedTodoIDs) != 3 {
+	if merged.Target.ID != target.ID || merged.Target.Revision != 2 || len(merged.MergedSourceIDs) != 2 || len(merged.AffectedTodoIDs) != 3 {
 		t.Fatalf("merge result = %+v", merged)
 	}
 	affected := map[platform.ID]bool{}
@@ -181,13 +286,16 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 	consolidatedName := "Consolidated"
 	createdBefore := len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated))
 	mergedByName, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
-		SourceIDs:  []platform.ID{gamma.ID},
+		SourceIDs: []platform.ID{gamma.ID},
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			gamma.ID: gamma.Revision,
+		},
 		TargetName: &consolidatedName,
 	})
 	if err != nil {
 		t.Fatalf("Merge(by name) error = %v", err)
 	}
-	if mergedByName.Target.NormalizedKey != "consolidated" {
+	if mergedByName.Target.NormalizedKey != "consolidated" || mergedByName.Target.Revision != 1 {
 		t.Fatalf("merge target = %+v", mergedByName.Target)
 	}
 	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated)) != createdBefore+1 {
@@ -208,8 +316,12 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 	}
 
 	if _, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
-		SourceIDs: []platform.ID{target.ID},
-		TargetID:  &target.ID,
+		SourceIDs: []platform.ID{merged.Target.ID},
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			merged.Target.ID: merged.Target.Revision,
+		},
+		TargetID:               &merged.Target.ID,
+		TargetExpectedRevision: &merged.Target.Revision,
 	}); !errors.Is(err, platform.ErrValidation) {
 		t.Fatalf("Merge(target as source) error = %v, want validation error", err)
 	}
@@ -230,7 +342,12 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 	missingID := env.mustID()
 	if _, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
 		SourceIDs: []platform.ID{atomicTag[0].ID, missingID},
-		TargetID:  &mergedByName.Target.ID,
+		SourceExpectedRevisions: map[platform.ID]platform.Revision{
+			atomicTag[0].ID: 1,
+			missingID:       1,
+		},
+		TargetID:               &mergedByName.Target.ID,
+		TargetExpectedRevision: &mergedByName.Target.Revision,
 	}); !errors.Is(err, platform.ErrNotFound) {
 		t.Fatalf("Merge(with missing source) error = %v, want ErrNotFound", err)
 	}
@@ -240,7 +357,7 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 	}
 }
 
-func TestTagDeleteReplaceAndDirectTagStoreReplacement(t *testing.T) {
+func TestTagDeleteAndTodoTagReplacement(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 
@@ -305,64 +422,25 @@ func TestTagDeleteReplaceAndDirectTagStoreReplacement(t *testing.T) {
 		t.Fatalf("Ensure(Three) = %+v, err = %v", three, err)
 	}
 	env.clock.Advance(time.Second)
-	now := platform.NormalizeTime(env.clock.Now())
-	directUpdated := unchanged
-	directUpdated.Revision = 3
-	directUpdated.UpdatedAt = now
-	activityID := env.mustID()
-	eventID := env.mustID()
-	workspaceID := env.principal.WorkspaceID()
-	event, err := outbox.NewEvent(
-		eventID,
-		&workspaceID,
-		outbox.TopicTodoTagsReplaced,
-		outbox.AggregateTodo,
-		item.ID.String(),
-		outbox.TodoTagsPayload{
-			WorkspaceID: workspaceID.String(),
-			TodoID:      item.ID.String(),
-			Revision:    3,
-			TagIDs:      []string{three[0].ID.String()},
-			ActorType:   string(env.principal.Actor.Type),
-			ActorID:     env.principal.Actor.ID,
-		},
-		now,
-	)
+	replacedWithThree, err := env.todoService.ReplaceTags(ctx, env.principal, item.ID, 2, []platform.ID{three[0].ID})
 	if err != nil {
-		t.Fatalf("NewEvent() error = %v", err)
+		t.Fatalf("ReplaceTags(Three) error = %v", err)
 	}
-	direct, err := env.tags.ReplaceTodoTags(ctx, todo.ReplaceTodoTagsParams{
-		WorkspaceID:      workspaceID,
-		TodoID:           item.ID,
-		ExpectedRevision: 2,
-		Todo:             directUpdated,
-		Activity: todo.Activity{
-			ID:          activityID,
-			WorkspaceID: workspaceID,
-			TodoID:      item.ID,
-			Kind:        todo.ActivityTagsChanged,
-			Actor:       env.principal.Actor,
-			CreatedAt:   now,
-		},
-		Event:  event,
-		TagIDs: []platform.ID{three[0].ID},
-		Now:    now,
-	})
-	if err != nil {
-		t.Fatalf("TagStore.ReplaceTodoTags() error = %v", err)
-	}
-	if direct.Revision != 3 || len(direct.Tags) != 1 || direct.Tags[0].ID != three[0].ID {
-		t.Fatalf("direct tag replacement = %+v", direct)
+	if replacedWithThree.Revision != 3 || len(replacedWithThree.Tags) != 1 || replacedWithThree.Tags[0].ID != three[0].ID {
+		t.Fatalf("Todo after replacing with Three = %+v", replacedWithThree)
 	}
 	if titles := env.titlesForQuery("two"); len(titles) != 0 {
-		t.Fatalf("old tag still in FTS after direct replacement: %#v", titles)
+		t.Fatalf("old tag still in FTS after replacement: %#v", titles)
 	}
 	if titles := env.titlesForQuery("three"); len(titles) != 1 {
 		t.Fatalf("new tag missing from FTS: %#v", titles)
 	}
+	if got := len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoUpdated)); got != 0 {
+		t.Fatalf("todo.replace_tags emitted %d todo.updated events, want 0", got)
+	}
 
 	env.clock.Advance(time.Second)
-	if err := env.tagService.Delete(ctx, env.principal, three[0].ID); err != nil {
+	if err := env.tagService.Delete(ctx, env.principal, three[0].ID, three[0].Revision); err != nil {
 		t.Fatalf("Delete(tag) error = %v", err)
 	}
 	afterTagDelete, err := env.todoService.Get(ctx, env.principal, item.ID)

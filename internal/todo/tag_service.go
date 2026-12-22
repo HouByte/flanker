@@ -14,9 +14,11 @@ import (
 
 // MergeInput describes merging source tags into an existing or named target.
 type MergeInput struct {
-	SourceIDs  []platform.ID
-	TargetID   *platform.ID
-	TargetName *string
+	SourceIDs               []platform.ID
+	SourceExpectedRevisions map[platform.ID]platform.Revision
+	TargetID                *platform.ID
+	TargetExpectedRevision  *platform.Revision
+	TargetName              *string
 }
 
 // TagService applies tag management use cases over a tag repository.
@@ -152,13 +154,16 @@ func (s *TagService) Search(ctx context.Context, principal identity.Principal, q
 }
 
 // Rename changes a tag's display name and normalized uniqueness key.
-func (s *TagService) Rename(ctx context.Context, principal identity.Principal, tagID platform.ID, newName string) (Tag, error) {
+func (s *TagService) Rename(ctx context.Context, principal identity.Principal, tagID platform.ID, expectedRevision platform.Revision, newName string) (Tag, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return Tag{}, err
 	}
 	id, err := canonicalID("tag_id", tagID)
 	if err != nil {
 		return Tag{}, err
+	}
+	if !expectedRevision.Valid() {
+		return Tag{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
 	name, key, err := NormalizeTagName(newName)
 	if err != nil {
@@ -167,11 +172,12 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 	now := platform.NormalizeTime(s.clock.Now())
 	workspaceID := principal.WorkspaceID()
 	return s.repo.Rename(ctx, RenameTagParams{
-		WorkspaceID:   workspaceID,
-		TagID:         id,
-		Name:          name,
-		NormalizedKey: key,
-		Now:           now,
+		WorkspaceID:      workspaceID,
+		TagID:            id,
+		ExpectedRevision: expectedRevision,
+		Name:             name,
+		NormalizedKey:    key,
+		Now:              now,
 		EventFactory: func(tag Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
 			eventID, err := s.newID("tag rename event ID")
 			if err != nil {
@@ -224,13 +230,28 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 	if len(sourceIDs) == 0 {
 		return MergeResult{}, platform.NewValidation("source_ids", "required", "at least one source tag is required")
 	}
+	if len(input.SourceExpectedRevisions) != len(sourceIDs) {
+		return MergeResult{}, platform.NewValidation("source_revisions", "required", "expected revisions are required for every source tag")
+	}
+	sourceRevisions := make(map[platform.ID]platform.Revision, len(sourceIDs))
+	for _, sourceID := range sourceIDs {
+		revision, ok := input.SourceExpectedRevisions[sourceID]
+		if !ok || !revision.Valid() {
+			return MergeResult{}, platform.NewValidation("source_revisions", "required", "expected revisions are required for every source tag")
+		}
+		sourceRevisions[sourceID] = revision
+	}
+	if input.TargetExpectedRevision != nil && !input.TargetExpectedRevision.Valid() {
+		return MergeResult{}, platform.NewValidation("target_revision", "invalid", "target revision must be at least 1")
+	}
 
 	now := platform.NormalizeTime(s.clock.Now())
 	workspaceID := principal.WorkspaceID()
 	params := MergeTagParams{
-		WorkspaceID: workspaceID,
-		SourceIDs:   sourceIDs,
-		Now:         now,
+		WorkspaceID:             workspaceID,
+		SourceIDs:               sourceIDs,
+		SourceExpectedRevisions: sourceRevisions,
+		Now:                     now,
 	}
 
 	if input.TargetID != nil {
@@ -241,7 +262,12 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 		if containsID(sourceIDs, targetID) {
 			return MergeResult{}, platform.NewValidation("target_tag_id", "source_conflict", "target tag cannot be one of the source tags")
 		}
+		if input.TargetExpectedRevision == nil || !input.TargetExpectedRevision.Valid() {
+			return MergeResult{}, platform.NewValidation("target_revision", "required", "target revision is required when target_id is provided")
+		}
+		targetRevision := *input.TargetExpectedRevision
 		params.TargetID = &targetID
+		params.TargetExpectedRevision = &targetRevision
 	} else {
 		name, key, err := NormalizeTagName(*input.TargetName)
 		if err != nil {
@@ -278,6 +304,10 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 		params.TargetNormalizedKey = &key
 		params.TargetCandidateID = candidateID
 		params.TargetCreatedEvent = &createdEvent
+		if input.TargetExpectedRevision != nil {
+			targetRevision := *input.TargetExpectedRevision
+			params.TargetExpectedRevision = &targetRevision
+		}
 	}
 
 	params.MergeEventFactory = func(target Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
@@ -315,7 +345,7 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 }
 
 // Delete removes a tag and all of its Todo associations.
-func (s *TagService) Delete(ctx context.Context, principal identity.Principal, tagID platform.ID) error {
+func (s *TagService) Delete(ctx context.Context, principal identity.Principal, tagID platform.ID, expectedRevision platform.Revision) error {
 	if err := validatePrincipal(principal); err != nil {
 		return err
 	}
@@ -323,13 +353,17 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 	if err != nil {
 		return err
 	}
+	if !expectedRevision.Valid() {
+		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
+	}
 	now := platform.NormalizeTime(s.clock.Now())
 	workspaceID := principal.WorkspaceID()
 
 	params := DeleteTagParams{
-		WorkspaceID: workspaceID,
-		TagID:       id,
-		Now:         now,
+		WorkspaceID:      workspaceID,
+		TagID:            id,
+		ExpectedRevision: expectedRevision,
+		Now:              now,
 		EventFactory: func(tag Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
 			eventID, err := s.newID("tag deletion event ID")
 			if err != nil {

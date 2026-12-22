@@ -51,6 +51,9 @@ func Open(ctx context.Context, path string) (*DB, error) {
 			return nil, fault.Wrap(err, "create SQLite parent directory")
 		}
 		path = absolute
+		if err := ensureSQLiteFile(path); err != nil {
+			return nil, fault.Wrap(err, "prepare SQLite database file")
+		}
 	}
 
 	dsn, err := buildDSN(path, memory)
@@ -208,12 +211,36 @@ func buildDSN(path string, memory bool) (string, error) {
 		name := fmt.Sprintf("flanker-memory-%d", memoryDBCounter.Add(1))
 		return "file:" + name + "?" + values.Encode(), nil
 	}
-	if !filepath.IsAbs(path) {
-		return "", errors.New("SQLite path must be absolute or :memory:")
+	uriPath, err := sqliteURIPath(path)
+	if err != nil {
+		return "", err
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	u := url.URL{Scheme: "file", Path: uriPath}
 	u.RawQuery = values.Encode()
 	return u.String(), nil
+}
+
+func sqliteURIPath(path string) (string, error) {
+	normalized := strings.ReplaceAll(path, "\\", "/")
+	if len(normalized) >= 3 && isASCIIAlpha(normalized[0]) && normalized[1] == ':' && normalized[2] == '/' {
+		return "/" + normalized, nil
+	}
+	if strings.HasPrefix(normalized, "/") {
+		return normalized, nil
+	}
+	return "", errors.New("SQLite path must be absolute or :memory:")
+}
+
+func isASCIIAlpha(value byte) bool {
+	return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z')
+}
+
+func ensureSQLiteFile(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 func verifyPragmas(ctx context.Context, db *sql.DB, memory bool) error {

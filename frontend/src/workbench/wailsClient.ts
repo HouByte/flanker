@@ -329,18 +329,28 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   subscribe(listener: (batch: EventBatch) => void): () => void {
+    const firstSubscriber = this.eventListeners.size === 0;
     this.eventListeners.add(listener);
-    this.ensureEventSubscription();
-    if (this.eventListeners.size === 1) {
-      this.deliverBufferedEvents();
+    if (firstSubscriber) {
+      this.ensureEventSubscription();
       if (this.currentSession && this.state.status === "ready") {
         this.requestEventSync();
-      } else if (this.currentSession) {
-        this.needsSyncAfterConnect = true;
       }
     }
     return () => {
       this.eventListeners.delete(listener);
+      if (this.eventListeners.size > 0) {
+        return;
+      }
+      this.disposeEventSubscription();
+      this.preSessionEnvelopes = [];
+      this.eventBuffer = [];
+      this.needsSyncAfterConnect = false;
+      for (const [id, state] of this.seenEventIDs) {
+        if (state === "buffered") {
+          this.seenEventIDs.delete(id);
+        }
+      }
     };
   }
 
@@ -478,7 +488,9 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   private async connect(generation: number, controller: AbortController): Promise<Session> {
     this.assertGeneration(generation, controller.signal);
     this.setState({ status: "connecting" });
-    this.resubscribeEvents();
+    if (this.eventListeners.size > 0) {
+      this.ensureEventSubscription();
+    }
     try {
       const session = await this.invokeCapability<Session>("session.get", {}, {
         workspaceScoped: false,
@@ -492,11 +504,12 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       }
       this.currentSession = session;
       this.workspaceID = session.workspace.id;
-      this.flushPreSessionEnvelopes();
-      this.deliverBufferedEvents();
-
-      await this.syncEventsUntilCaughtUp(generation, controller.signal);
-      this.assertGeneration(generation, controller.signal);
+      if (this.eventListeners.size > 0) {
+        this.flushPreSessionEnvelopes();
+        this.deliverBufferedEvents();
+        await this.syncEventsUntilCaughtUp(generation, controller.signal);
+        this.assertGeneration(generation, controller.signal);
+      }
       this.setState({ status: "ready", session });
       if (this.needsSyncAfterConnect && this.eventListeners.size > 0) {
         this.needsSyncAfterConnect = false;
@@ -520,6 +533,9 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     let cursor: string | undefined;
     for (let page = 0; page < 1000; page += 1) {
       this.assertGeneration(generation, signal);
+      if (this.eventListeners.size === 0) {
+        return;
+      }
       const input: { limit: number; cursor?: string } = { limit: 100 };
       if (cursor) {
         input.cursor = cursor;
@@ -535,7 +551,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
         throw invalidResponseError("event sync response was malformed");
       }
       await this.processSyncPage(generation, signal, response);
-      if (!response.has_more) {
+      if (this.eventListeners.size === 0 || !response.has_more) {
         return;
       }
       if (!response.next_cursor || response.next_cursor === cursor) {
@@ -553,6 +569,9 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     this.assertGeneration(generation, signal);
     if (!this.workspaceID) {
       throw cancelledError();
+    }
+    if (this.eventListeners.size === 0) {
+      return;
     }
     const workspaceID = this.workspaceID;
     const pageMatch =
@@ -623,7 +642,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   private requestEventSync(): void {
-    if (!this.currentSession || this.state.status !== "ready") {
+    if (this.eventListeners.size === 0 || !this.currentSession || this.state.status !== "ready") {
       return;
     }
     if (this.syncTask) {
@@ -710,18 +729,29 @@ export class WailsWorkbenchClient implements WorkbenchClient {
         field: "idempotency_key",
       });
     }
+
+    const lazyConnection = options.generation === undefined && options.workspaceScoped && !this.workspaceID;
+    let generation = options.generation ?? this.connectionGeneration;
     if (options.signal?.aborted) {
-      this.restoreAfterBridgeResponse(options.generation);
+      this.restoreAfterBridgeResponse(generation);
       throw cancelledError();
     }
-    if (!this.isCurrentGeneration(options.generation)) {
+    if (!lazyConnection && !this.isCurrentGeneration(generation)) {
       throw cancelledError();
     }
 
     const workspaceID = options.workspaceScoped ? await this.requireWorkspace() : this.workspaceID;
-    if (!this.isCurrentGeneration(options.generation)) {
+    if (lazyConnection) {
+      generation = this.connectionGeneration;
+    }
+    if (options.signal?.aborted) {
+      this.restoreAfterBridgeResponse(generation);
       throw cancelledError();
     }
+    if (!this.isCurrentGeneration(generation)) {
+      throw cancelledError();
+    }
+
     const requestID = createRequestId();
     const request: CapabilityRequest = {
       request_id: requestID,
@@ -740,46 +770,51 @@ export class WailsWorkbenchClient implements WorkbenchClient {
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       if (options.signal?.aborted) {
-        this.restoreAfterBridgeResponse(options.generation);
+        this.restoreAfterBridgeResponse(generation);
         throw cancelledError();
       }
-      if (!this.isCurrentGeneration(options.generation)) {
+      if (!this.isCurrentGeneration(generation)) {
         throw cancelledError();
       }
       try {
         const rawResponse = await this.sendRequest(rawRequest, requestID, options.signal);
-        if (!this.isCurrentGeneration(options.generation)) {
+        if (options.signal?.aborted) {
+          this.restoreAfterBridgeResponse(generation);
+          throw cancelledError();
+        }
+        if (!this.isCurrentGeneration(generation)) {
           throw cancelledError();
         }
         const result = parseEnvelope<T>(rawResponse);
-        this.restoreAfterBridgeResponse(options.generation);
+        this.restoreAfterBridgeResponse(generation);
         return result;
       } catch (error) {
         if (error instanceof WorkbenchError) {
-          if (options.signal?.aborted || !this.isCurrentGeneration(options.generation)) {
+          if (options.signal?.aborted || !this.isCurrentGeneration(generation)) {
+            this.restoreAfterBridgeResponse(generation);
             throw cancelledError();
           }
-          this.restoreAfterBridgeResponse(options.generation);
+          this.restoreAfterBridgeResponse(generation);
           throw error;
         }
         const transport = error instanceof BridgeTransportError
           ? error
           : new BridgeTransportError("bridge_unavailable", error instanceof Error ? error.message : undefined);
-        lastError = transport;
         if (options.signal?.aborted) {
-          this.restoreAfterBridgeResponse(options.generation);
+          this.restoreAfterBridgeResponse(generation);
           throw cancelledError();
         }
-        if (!this.isCurrentGeneration(options.generation)) {
+        if (!this.isCurrentGeneration(generation)) {
           throw cancelledError();
         }
+        lastError = transport;
         if (attempt < attempts) {
           this.setState({ status: "reconnecting", attempt });
           this.resubscribeEvents();
           try {
             await delayWithSignal(this.retryDelayMs * attempt, options.signal);
           } catch (abortError) {
-            this.restoreAfterBridgeResponse(options.generation);
+            this.restoreAfterBridgeResponse(generation);
             throw abortError;
           }
           continue;
@@ -787,7 +822,11 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       }
     }
 
-    if (!this.isCurrentGeneration(options.generation)) {
+    if (options.signal?.aborted) {
+      this.restoreAfterBridgeResponse(generation);
+      throw cancelledError();
+    }
+    if (!this.isCurrentGeneration(generation)) {
       throw cancelledError();
     }
     if (lastError) {
@@ -808,8 +847,8 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     return session.workspace.id;
   }
 
-  private isCurrentGeneration(generation?: number): boolean {
-    return generation === undefined || generation === this.connectionGeneration;
+  private isCurrentGeneration(generation: number): boolean {
+    return generation === this.connectionGeneration;
   }
 
   private sendRequest(rawRequest: string, requestID: string, signal?: AbortSignal): Promise<string> {
@@ -877,7 +916,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     });
   }
 
-  private restoreAfterBridgeResponse(generation?: number): void {
+  private restoreAfterBridgeResponse(generation: number): void {
     if (!this.isCurrentGeneration(generation)) {
       return;
     }
@@ -903,7 +942,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   private ensureEventSubscription(): void {
-    if (this.eventUnsubscribe) {
+    if (this.eventUnsubscribe || this.eventListeners.size === 0) {
       return;
     }
     try {
@@ -932,11 +971,17 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   private resubscribeEvents(): void {
+    if (this.eventListeners.size === 0) {
+      return;
+    }
     this.disposeEventSubscription();
     this.ensureEventSubscription();
   }
 
   private handleRealtimeEnvelope(batches: EventBatch[]): void {
+    if (this.eventListeners.size === 0) {
+      return;
+    }
     if (!this.workspaceID) {
       if (batches.length > 0) {
         this.preSessionEnvelopes.push(batches);
@@ -964,7 +1009,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   private bufferBatches(batches: EventBatch[]): boolean {
-    if (!this.workspaceID) {
+    if (!this.workspaceID || this.eventListeners.size === 0) {
       return false;
     }
     let matched = false;

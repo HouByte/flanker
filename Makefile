@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: setup fmt fmt-check vet test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint check dev build
+.PHONY: setup fmt fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint check dev build
 
 setup:
 	go mod download
@@ -24,6 +24,9 @@ vet:
 test:
 	go test ./...
 
+skills-test:
+	./scripts/test-sync-skills.sh
+
 frontend-lint:
 	npm --prefix frontend run lint
 
@@ -39,7 +42,7 @@ frontend-build:
 openapi-lint:
 	npm run openapi:lint
 
-check: fmt-check vet test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint
+check: fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint
 
 dev:
 	wails dev

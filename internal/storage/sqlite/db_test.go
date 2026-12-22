@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,64 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/todo"
 )
+
+func TestBuildDSNPathFormats(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "Windows backslashes", path: `C:\Users\Flanker\flanker.db`, want: "file:///C:/Users/Flanker/flanker.db"},
+		{name: "Windows slashes", path: "D:/data/flanker.db", want: "file:///D:/data/flanker.db"},
+		{name: "Unix absolute", path: "/Users/flanker/Library/flanker.db", want: "file:///Users/flanker/Library/flanker.db"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dsn, err := buildDSN(tt.path, false)
+			if err != nil {
+				t.Fatalf("buildDSN(%q) error = %v", tt.path, err)
+			}
+			base, query, ok := strings.Cut(dsn, "?")
+			if !ok || query == "" {
+				t.Fatalf("buildDSN(%q) = %q, want URI query parameters", tt.path, dsn)
+			}
+			if base != tt.want {
+				t.Fatalf("buildDSN(%q) base = %q, want %q", tt.path, base, tt.want)
+			}
+		})
+	}
+
+	memoryDSN, err := buildDSN(":memory:", true)
+	if err != nil {
+		t.Fatalf("buildDSN(:memory:) error = %v", err)
+	}
+	if !strings.HasPrefix(memoryDSN, "file:flanker-memory-") || !strings.Contains(memoryDSN, "mode=memory") || !strings.Contains(memoryDSN, "cache=shared") {
+		t.Fatalf("buildDSN(:memory:) = %q, want unique shared memory URI", memoryDSN)
+	}
+	if _, err := buildDSN("relative/flanker.db", false); err == nil {
+		t.Fatal("buildDSN() accepted a relative database path")
+	}
+}
+
+func TestOpenCreatesOwnerOnlyDatabaseFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	path := filepath.Join(t.TempDir(), "private.db")
+	db, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat database file: %v", err)
+	}
+	if got, want := info.Mode().Perm(), os.FileMode(0o600); got != want {
+		t.Fatalf("database file permissions = %o, want %o", got, want)
+	}
+}
 
 func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 	env := newTestEnv(t)
@@ -98,12 +158,78 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 	}
 }
 
+func TestMigrationChecksumsNormalizeCRLF(t *testing.T) {
+	lfV1SQL := `CREATE TABLE schema_migrations (
+	version INTEGER PRIMARY KEY,
+	name TEXT NOT NULL,
+	checksum TEXT NOT NULL,
+	applied_at_ms INTEGER NOT NULL
+);
+CREATE TABLE normalized_probe (id TEXT PRIMARY KEY);
+`
+	crlfV1SQL := strings.ReplaceAll(lfV1SQL, "\n", "\r\n")
+	v1LF := migrationWithSQL(migration{Version: 1, Name: "normalized"}, []byte(lfV1SQL))
+	v1CRLF := migrationWithSQL(migration{Version: 1, Name: "normalized"}, []byte(crlfV1SQL))
+	if v1LF.Checksum != v1CRLF.Checksum {
+		t.Fatalf("CRLF checksum = %s, want %s", v1CRLF.Checksum, v1LF.Checksum)
+	}
+	if strings.Contains(v1CRLF.SQL, "\r") {
+		t.Fatalf("normalized migration SQL still contains CR: %q", v1CRLF.SQL)
+	}
+
+	v2SQL := "CREATE TABLE crlf_upgrade_probe (id TEXT PRIMARY KEY);\r\n"
+	v2 := migrationWithSQL(migration{Version: 2, Name: "upgrade"}, []byte(v2SQL))
+	db, err := Open(context.Background(), filepath.Join(t.TempDir(), "crlf.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+
+	if err := migrateSet(context.Background(), db, []migration{v1LF}, time.Now); err != nil {
+		t.Fatalf("migrateSet(LF v1) error = %v", err)
+	}
+	if err := migrateSet(context.Background(), db, []migration{v1CRLF, v2}, time.Now); err != nil {
+		t.Fatalf("migrateSet(CRLF v1 + v2) error = %v", err)
+	}
+
+	var count int
+	if err := db.Reader().QueryRowContext(
+		context.Background(),
+		`SELECT count(*) FROM schema_migrations WHERE version IN (1, 2)`,
+	).Scan(&count); err != nil {
+		t.Fatalf("count migrated versions: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("migrated version count = %d, want 2", count)
+	}
+	var storedChecksum string
+	if err := db.Reader().QueryRowContext(
+		context.Background(),
+		`SELECT checksum FROM schema_migrations WHERE version = 1`,
+	).Scan(&storedChecksum); err != nil {
+		t.Fatalf("read stored checksum: %v", err)
+	}
+	if storedChecksum != v1LF.Checksum {
+		t.Fatalf("stored checksum = %s, want %s", storedChecksum, v1LF.Checksum)
+	}
+	var probeCount int
+	if err := db.Reader().QueryRowContext(
+		context.Background(),
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'crlf_upgrade_probe'`,
+	).Scan(&probeCount); err != nil {
+		t.Fatalf("check upgraded table: %v", err)
+	}
+	if probeCount != 1 {
+		t.Fatalf("crlf_upgrade_probe count = %d, want 1", probeCount)
+	}
+}
+
 func TestMigrateRefusesNewerDatabase(t *testing.T) {
 	env := newTestEnv(t)
 	if err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(
 			context.Background(),
-			`INSERT INTO schema_migrations (version, name, checksum, applied_at_ms) VALUES (4, 'future', 'abc', 1)`,
+			`INSERT INTO schema_migrations (version, name, checksum, applied_at_ms) VALUES (5, 'future', 'abc', 1)`,
 		)
 		return err
 	}); err != nil {

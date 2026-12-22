@@ -800,10 +800,10 @@ func TestCrossWorkspaceIsolationReturnsNotFound(t *testing.T) {
 	if err := env.todoService.Delete(ctx, other, created.ID, 1); !errors.Is(err, platform.ErrNotFound) {
 		t.Fatalf("cross-workspace Delete error = %v, want ErrNotFound", err)
 	}
-	if _, err := env.tagService.Rename(ctx, other, ownTags[0].ID, "Hijacked"); !errors.Is(err, platform.ErrNotFound) {
+	if _, err := env.tagService.Rename(ctx, other, ownTags[0].ID, ownTags[0].Revision, "Hijacked"); !errors.Is(err, platform.ErrNotFound) {
 		t.Fatalf("cross-workspace tag Rename error = %v, want ErrNotFound", err)
 	}
-	if err := env.tagService.Delete(ctx, other, ownTags[0].ID); !errors.Is(err, platform.ErrNotFound) {
+	if err := env.tagService.Delete(ctx, other, ownTags[0].ID, ownTags[0].Revision); !errors.Is(err, platform.ErrNotFound) {
 		t.Fatalf("cross-workspace tag Delete error = %v, want ErrNotFound", err)
 	}
 	if _, err := env.tagService.ListForTodo(ctx, other, created.ID); !errors.Is(err, platform.ErrNotFound) {

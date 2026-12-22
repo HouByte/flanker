@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -112,6 +113,31 @@ func TestEnsureDataDir(t *testing.T) {
 	}
 	if !info.IsDir() {
 		t.Fatalf("%q is not a directory", dir)
+	}
+	if runtime.GOOS != "windows" {
+		if got, want := info.Mode().Perm(), os.FileMode(0o700); got != want {
+			t.Fatalf("data dir permissions = %o, want %o", got, want)
+		}
+	}
+}
+
+func TestEnsureDataDirTightensExistingDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not enforced on Windows")
+	}
+	dir := filepath.Join(t.TempDir(), "existing")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatalf("Chmod() setup error = %v", err)
+	}
+	if err := (Config{DataDir: dir}).EnsureDataDir(); err != nil {
+		t.Fatalf("EnsureDataDir() error = %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat data dir: %v", err)
 	}
 	if got, want := info.Mode().Perm(), os.FileMode(0o700); got != want {
 		t.Fatalf("data dir permissions = %o, want %o", got, want)

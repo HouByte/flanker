@@ -118,8 +118,8 @@ func scanTodo(row rowScanner) (todo.Todo, error) {
 
 func scanTag(row rowScanner) (todo.Tag, error) {
 	var id, workspaceID, name, key sql.NullString
-	var createdAt, updatedAt sql.NullInt64
-	if err := row.Scan(&id, &workspaceID, &name, &key, &createdAt, &updatedAt); err != nil {
+	var revision, createdAt, updatedAt sql.NullInt64
+	if err := row.Scan(&id, &workspaceID, &name, &key, &revision, &createdAt, &updatedAt); err != nil {
 		return todo.Tag{}, err
 	}
 	parsedID, err := parseStoredID("tag", id)
@@ -130,11 +130,15 @@ func scanTag(row rowScanner) (todo.Tag, error) {
 	if err != nil {
 		return todo.Tag{}, err
 	}
+	if !revision.Valid || !platform.Revision(revision.Int64).Valid() {
+		return todo.Tag{}, platform.NewValidation("tag", "invalid_revision", "stored tag revision is invalid")
+	}
 	return todo.Tag{
 		ID:            parsedID,
 		WorkspaceID:   parsedWorkspace,
 		Name:          name.String,
 		NormalizedKey: key.String,
+		Revision:      platform.Revision(revision.Int64),
 		CreatedAt:     platform.TimeFromMillis(createdAt.Int64),
 		UpdatedAt:     platform.TimeFromMillis(updatedAt.Int64),
 	}, nil
@@ -325,7 +329,7 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 	}
 	query := `
 		SELECT tt.todo_id, tg.id, tg.workspace_id, tg.name, tg.normalized_key,
-		       tg.created_at_ms, tg.updated_at_ms
+		       tg.revision, tg.created_at_ms, tg.updated_at_ms
 		FROM todo_tags tt
 		JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
 		WHERE tt.workspace_id = ? AND tt.todo_id IN (` + strings.Join(placeholders, ",") + `)
@@ -339,8 +343,8 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 	for rows.Next() {
 		var todoID sql.NullString
 		var id, tagWorkspace, name, key sql.NullString
-		var createdAt, updatedAt sql.NullInt64
-		if err := rows.Scan(&todoID, &id, &tagWorkspace, &name, &key, &createdAt, &updatedAt); err != nil {
+		var revision, createdAt, updatedAt sql.NullInt64
+		if err := rows.Scan(&todoID, &id, &tagWorkspace, &name, &key, &revision, &createdAt, &updatedAt); err != nil {
 			return fault.Wrap(err, "scan Todo tag")
 		}
 		parsedID, err := parseStoredID("tag", id)
@@ -351,11 +355,15 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 		if err != nil {
 			return err
 		}
+		if !revision.Valid || !platform.Revision(revision.Int64).Valid() {
+			return platform.NewValidation("tag", "invalid_revision", "stored tag revision is invalid")
+		}
 		tag := todo.Tag{
 			ID:            parsedID,
 			WorkspaceID:   parsedWorkspace,
 			Name:          name.String,
 			NormalizedKey: key.String,
+			Revision:      platform.Revision(revision.Int64),
 			CreatedAt:     platform.TimeFromMillis(createdAt.Int64),
 			UpdatedAt:     platform.TimeFromMillis(updatedAt.Int64),
 		}
@@ -372,7 +380,7 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 func loadTodoTags(ctx context.Context, q Queryer, workspaceID, todoID platform.ID) ([]todo.Tag, error) {
 	rows, err := q.QueryContext(
 		ctx,
-		`SELECT tg.id, tg.workspace_id, tg.name, tg.normalized_key, tg.created_at_ms, tg.updated_at_ms
+		`SELECT tg.id, tg.workspace_id, tg.name, tg.normalized_key, tg.revision, tg.created_at_ms, tg.updated_at_ms
 		 FROM todo_tags tt
 		 JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
 		 WHERE tt.workspace_id = ? AND tt.todo_id = ?

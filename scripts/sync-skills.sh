@@ -113,6 +113,25 @@ fetch_ctx7() {
   if [ -f "$raw/LICENSE" ]; then cp "$raw/LICENSE" "$stage/LICENSE.context7"; fi
 }
 
+install_stage() {
+  local stage="$1" entry name
+  [ -d "$stage" ] || return 0
+  for entry in "$stage"/*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name="$(basename "$entry")"
+    if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+      if is_project_skill "$name"; then
+        echo "Protected project skill: $name" >&2
+        continue
+      fi
+      rm -rf -- "$CANON/$name"
+      cp -R -- "$entry" "$CANON/$name"
+    else
+      cp -R -- "$entry" "$CANON/$name"
+    fi
+  done
+}
+
 fetch_all() {
   local tmp_root stage
   mkdir -p "$CANON"
@@ -120,19 +139,19 @@ fetch_all() {
   trap 'rm -rf "$tmp_root"' EXIT
 
   if stage="$tmp_root/emil" && fetch_emil "$stage" "$tmp_root/emil.raw"; then
-    cp -R "$stage/." "$CANON/"
+    install_stage "$stage"
   else
     echo "Skipping EMIL update; keeping current files" >&2
   fi
 
   if stage="$tmp_root/pony" && fetch_pony "$stage" "$tmp_root/pony.raw"; then
-    cp -R "$stage/." "$CANON/"
+    install_stage "$stage"
   else
     echo "Skipping ponytail update; keeping current files" >&2
   fi
 
   if stage="$tmp_root/ctx7" && fetch_ctx7 "$stage" "$tmp_root/ctx7.raw"; then
-    cp -R "$stage/." "$CANON/"
+    install_stage "$stage"
   else
     echo "Skipping Context7 update; keeping current files" >&2
   fi
@@ -191,18 +210,24 @@ list_skills() {
   find "$CANON" -mindepth 1 -maxdepth 1 -type d -print | sed 's#^.*/##' | sort
 }
 
-case "${1:-}" in
-  --fetch) fetch_all; sync ;;
-  --list)  list_skills ;;
-  -h|--help)
-    sed -n '1,9p' "$0"
-    ;;
-  "")
-    sync
-    ;;
-  *)
-    echo "Unknown option: $1" >&2
-    echo "Usage: $0 [--fetch|--list|--help]" >&2
-    exit 2
-    ;;
-esac
+main() {
+  case "${1:-}" in
+    --fetch) fetch_all; sync ;;
+    --list)  list_skills ;;
+    -h|--help)
+      sed -n '1,9p' "$0"
+      ;;
+    "")
+      sync
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      echo "Usage: $0 [--fetch|--list|--help]" >&2
+      exit 2
+      ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

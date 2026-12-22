@@ -65,7 +65,7 @@ func (s *TagStore) List(ctx context.Context, workspaceID platform.ID) ([]todo.Ta
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms
+			`SELECT id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms
 			 FROM tags WHERE workspace_id = ?
 			 ORDER BY normalized_key, id`,
 			workspaceID.String(),
@@ -126,6 +126,9 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 	if !params.WorkspaceID.Valid() || !params.TagID.Valid() {
 		return todo.Tag{}, platform.NewValidation("tag", "invalid", "workspace and tag IDs must be canonical ULIDs")
 	}
+	if !params.ExpectedRevision.Valid() {
+		return todo.Tag{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
+	}
 	if params.Name == "" || params.NormalizedKey == "" {
 		return todo.Tag{}, platform.NewValidation("tag", "invalid", "tag name and normalized key are required")
 	}
@@ -142,6 +145,9 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 		existing, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, params.TagID)
 		if err != nil {
 			return err
+		}
+		if existing.Revision != params.ExpectedRevision {
+			return platform.NewRevisionConflict(params.ExpectedRevision, existing.Revision)
 		}
 		if existing.Name == params.Name && existing.NormalizedKey == params.NormalizedKey {
 			result = existing
@@ -162,17 +168,24 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 			return platform.NewConflict("tag_name_conflict", "another tag already uses that normalized name")
 		}
 
-		if _, err := tx.ExecContext(
+		update, err := tx.ExecContext(
 			ctx,
-			`UPDATE tags SET name = ?, normalized_key = ?, updated_at_ms = ?
-			 WHERE workspace_id = ? AND id = ?`,
+			`UPDATE tags SET name = ?, normalized_key = ?, revision = revision + 1, updated_at_ms = ?
+			 WHERE workspace_id = ? AND id = ? AND revision = ?`,
 			params.Name,
 			params.NormalizedKey,
 			platform.UnixMillis(params.Now),
 			params.WorkspaceID.String(),
 			params.TagID.String(),
-		); err != nil {
+			existing.Revision,
+		)
+		if err != nil {
 			return fault.Wrap(err, "rename tag")
+		}
+		if updated, err := update.RowsAffected(); err != nil {
+			return fault.Wrap(err, "read renamed tag count")
+		} else if updated != 1 {
+			return platform.NewRevisionConflict(params.ExpectedRevision, existing.Revision)
 		}
 
 		affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, params.TagID)
@@ -186,6 +199,7 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 		}
 		existing.Name = params.Name
 		existing.NormalizedKey = params.NormalizedKey
+		existing.Revision = existing.Revision.Next()
 		existing.UpdatedAt = params.Now
 		event, err := params.EventFactory(existing, affected)
 		if err != nil {
@@ -218,17 +232,18 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 	if len(params.SourceIDs) == 0 {
 		return todo.MergeResult{}, platform.NewValidation("source_ids", "required", "at least one source tag is required")
 	}
+	if params.TargetID != nil && params.TargetExpectedRevision == nil {
+		return todo.MergeResult{}, platform.NewValidation("target_revision", "required", "target revision is required when target_id is provided")
+	}
+	if params.TargetExpectedRevision != nil && !params.TargetExpectedRevision.Valid() {
+		return todo.MergeResult{}, platform.NewValidation("target_revision", "invalid", "target revision must be at least 1")
+	}
 	if params.MergeEventFactory == nil {
 		return todo.MergeResult{}, platform.NewValidation("event", "required", "tag merge requires an outbox event")
 	}
 
 	var result todo.MergeResult
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		target, err := resolveMergeTargetTx(ctx, tx, params)
-		if err != nil {
-			return err
-		}
-
 		sourceIDs := make([]platform.ID, 0, len(params.SourceIDs))
 		seenSources := make(map[platform.ID]struct{}, len(params.SourceIDs))
 		for _, raw := range params.SourceIDs {
@@ -240,18 +255,63 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 				continue
 			}
 			seenSources[sourceID] = struct{}{}
-			if sourceID == target.ID {
-				return platform.NewValidation("source_ids", "target_conflict", "target tag cannot be a source tag")
-			}
 			sourceIDs = append(sourceIDs, sourceID)
 		}
 		sort.Slice(sourceIDs, func(i, j int) bool { return sourceIDs[i] < sourceIDs[j] })
+		if len(params.SourceExpectedRevisions) != len(sourceIDs) {
+			return platform.NewValidation("source_revisions", "required", "expected revisions are required for every source tag")
+		}
+
+		target, targetCreated, err := resolveMergeTargetTx(ctx, tx, params)
+		if err != nil {
+			return err
+		}
+		if params.TargetExpectedRevision != nil && target.Revision != *params.TargetExpectedRevision {
+			return platform.NewRevisionConflict(*params.TargetExpectedRevision, target.Revision)
+		}
+
+		for _, sourceID := range sourceIDs {
+			if sourceID == target.ID {
+				return platform.NewValidation("source_ids", "target_conflict", "target tag cannot be a source tag")
+			}
+			expected, ok := params.SourceExpectedRevisions[sourceID]
+			if !ok || !expected.Valid() {
+				return platform.NewValidation("source_revisions", "required", "expected revisions are required for every source tag")
+			}
+			source, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, sourceID)
+			if err != nil {
+				return err
+			}
+			if source.Revision != expected {
+				return platform.NewRevisionConflict(expected, source.Revision)
+			}
+		}
+
+		if !targetCreated {
+			expectedTarget := target.Revision
+			update, err := tx.ExecContext(
+				ctx,
+				`UPDATE tags SET revision = revision + 1, updated_at_ms = ?
+				 WHERE workspace_id = ? AND id = ? AND revision = ?`,
+				platform.UnixMillis(params.Now),
+				params.WorkspaceID.String(),
+				target.ID.String(),
+				expectedTarget,
+			)
+			if err != nil {
+				return fault.Wrap(err, "advance merge target revision")
+			}
+			if updated, err := update.RowsAffected(); err != nil {
+				return fault.Wrap(err, "read merge target revision count")
+			} else if updated != 1 {
+				return platform.NewRevisionConflict(expectedTarget, expectedTarget)
+			}
+			target.Revision = target.Revision.Next()
+			target.UpdatedAt = params.Now
+		}
 
 		affectedSet := make(map[platform.ID]struct{})
 		for _, sourceID := range sourceIDs {
-			if _, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, sourceID); err != nil {
-				return err
-			}
 			affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, sourceID)
 			if err != nil {
 				return err
@@ -279,13 +339,21 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			); err != nil {
 				return fault.Wrap(err, "delete source tag associations")
 			}
-			if _, err := tx.ExecContext(
+			expected := params.SourceExpectedRevisions[sourceID]
+			deleted, err := tx.ExecContext(
 				ctx,
-				`DELETE FROM tags WHERE workspace_id = ? AND id = ?`,
+				`DELETE FROM tags WHERE workspace_id = ? AND id = ? AND revision = ?`,
 				params.WorkspaceID.String(),
 				sourceID.String(),
-			); err != nil {
+				expected,
+			)
+			if err != nil {
 				return fault.Wrap(err, "delete source tag")
+			}
+			if affectedRows, err := deleted.RowsAffected(); err != nil {
+				return fault.Wrap(err, "read deleted source tag count")
+			} else if affectedRows != 1 {
+				return platform.NewRevisionConflict(expected, expected)
 			}
 		}
 
@@ -300,14 +368,12 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			}
 		}
 
-		if params.MergeEventFactory != nil {
-			event, err := params.MergeEventFactory(target, affectedTodoIDs)
-			if err != nil {
-				return err
-			}
-			if _, err := insertOutboxTx(ctx, tx, event); err != nil {
-				return err
-			}
+		event, err := params.MergeEventFactory(target, affectedTodoIDs)
+		if err != nil {
+			return err
+		}
+		if _, err := insertOutboxTx(ctx, tx, event); err != nil {
+			return err
 		}
 		result = todo.MergeResult{Target: target, MergedSourceIDs: sourceIDs, AffectedTodoIDs: affectedTodoIDs}
 		return nil
@@ -326,6 +392,9 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 	if !params.WorkspaceID.Valid() || !params.TagID.Valid() {
 		return platform.NewValidation("tag", "invalid", "workspace and tag IDs must be canonical ULIDs")
 	}
+	if !params.ExpectedRevision.Valid() {
+		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
+	}
 	if params.EventFactory == nil {
 		return platform.NewValidation("event", "required", "tag deletion requires an outbox event")
 	}
@@ -339,6 +408,9 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 		if err != nil {
 			return err
 		}
+		if tag.Revision != params.ExpectedRevision {
+			return platform.NewRevisionConflict(params.ExpectedRevision, tag.Revision)
+		}
 		affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, params.TagID)
 		if err != nil {
 			return err
@@ -351,115 +423,41 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 		); err != nil {
 			return fault.Wrap(err, "delete tag associations")
 		}
-		if _, err := tx.ExecContext(
+		deleted, err := tx.ExecContext(
 			ctx,
-			`DELETE FROM tags WHERE workspace_id = ? AND id = ?`,
+			`DELETE FROM tags WHERE workspace_id = ? AND id = ? AND revision = ?`,
 			params.WorkspaceID.String(),
 			params.TagID.String(),
-		); err != nil {
+			params.ExpectedRevision,
+		)
+		if err != nil {
 			return fault.Wrap(err, "delete tag")
+		}
+		if affectedRows, err := deleted.RowsAffected(); err != nil {
+			return fault.Wrap(err, "read deleted tag count")
+		} else if affectedRows != 1 {
+			return platform.NewRevisionConflict(params.ExpectedRevision, tag.Revision)
 		}
 		for _, todoID := range affected {
 			if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, todoID); err != nil {
 				return err
 			}
 		}
-		if params.EventFactory != nil {
-			event, err := params.EventFactory(tag, affected)
-			if err != nil {
-				return err
-			}
-			if _, err := insertOutboxTx(ctx, tx, event); err != nil {
-				return err
-			}
+		event, err := params.EventFactory(tag, affected)
+		if err != nil {
+			return err
+		}
+		if _, err := insertOutboxTx(ctx, tx, event); err != nil {
+			return err
 		}
 		return nil
 	})
-}
-
-// ReplaceTodoTags atomically replaces a Todo's tag associations with revision locking.
-func (s *TagStore) ReplaceTodoTags(ctx context.Context, params todo.ReplaceTodoTagsParams) (todo.Todo, error) {
-	if s == nil || s.db == nil {
-		return todo.Todo{}, platform.NewValidation("tag_store", "unconfigured", "database is required")
-	}
-	params.Now = platform.NormalizeTime(params.Now)
-	if params.Now.IsZero() {
-		return todo.Todo{}, platform.NewValidation("now", "required", "write timestamp is required")
-	}
-	if !params.WorkspaceID.Valid() || !params.TodoID.Valid() {
-		return todo.Todo{}, platform.NewValidation("todo", "invalid", "workspace and Todo IDs must be canonical ULIDs")
-	}
-	if params.Todo.ID != params.TodoID || params.Todo.WorkspaceID != params.WorkspaceID {
-		return todo.Todo{}, platform.NewValidation("todo", "invalid", "Todo identifiers must match the tag replacement request")
-	}
-	if err := todo.ValidateTodo(params.Todo); err != nil {
-		return todo.Todo{}, err
-	}
-	if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.TodoID); err != nil {
-		return todo.Todo{}, err
-	}
-	if err := params.Event.Validate(); err != nil {
-		return todo.Todo{}, fault.Wrap(err, "validate Todo tag event")
-	}
-
-	var saved todo.Todo
-	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
-		if err != nil {
-			return err
-		}
-		if existing.Revision != params.ExpectedRevision {
-			return platform.NewRevisionConflict(params.ExpectedRevision, existing.Revision)
-		}
-		if params.Todo.Revision != existing.Revision.Next() {
-			return platform.NewValidation("revision", "invalid", "revision must increment by exactly one")
-		}
-		tagIDs, err := normalizeAndVerifyTagIDsTx(ctx, tx, params.WorkspaceID, params.TagIDs)
-		if err != nil {
-			return err
-		}
-		if err := replaceTodoTagsTx(ctx, tx, params.WorkspaceID, params.TodoID, tagIDs, params.Now); err != nil {
-			return err
-		}
-		if err := updateTodoTx(ctx, tx, todo.SaveParams{
-			WorkspaceID:      params.WorkspaceID,
-			ExpectedRevision: params.ExpectedRevision,
-			Todo:             params.Todo,
-			Now:              params.Now,
-		}); err != nil {
-			return err
-		}
-		if err := insertActivityTx(ctx, tx, params.Activity); err != nil {
-			return err
-		}
-		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
-			return err
-		}
-		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.TodoID); err != nil {
-			return err
-		}
-		loaded, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
-		if err != nil {
-			return err
-		}
-		tags, err := loadTodoTags(ctx, tx, params.WorkspaceID, params.TodoID)
-		if err != nil {
-			return err
-		}
-		loaded.Tags = tags
-		saved = loaded
-		return nil
-	})
-	if err != nil {
-		return todo.Todo{}, err
-	}
-	return saved, nil
 }
 
 func loadTagByIDTx(ctx context.Context, tx *sql.Tx, workspaceID, tagID platform.ID) (todo.Tag, error) {
 	tag, err := scanTag(tx.QueryRowContext(
 		ctx,
-		`SELECT id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms
+		`SELECT id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms
 		 FROM tags WHERE workspace_id = ? AND id = ?`,
 		workspaceID.String(),
 		tagID.String(),
@@ -473,49 +471,52 @@ func loadTagByIDTx(ctx context.Context, tx *sql.Tx, workspaceID, tagID platform.
 	return tag, nil
 }
 
-func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagParams) (todo.Tag, error) {
+func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagParams) (todo.Tag, bool, error) {
 	if params.TargetID != nil {
-		return loadTagByIDTx(ctx, tx, params.WorkspaceID, *params.TargetID)
+		target, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, *params.TargetID)
+		return target, false, err
 	}
 	if params.TargetName == nil || params.TargetNormalizedKey == nil || *params.TargetName == "" || *params.TargetNormalizedKey == "" {
-		return todo.Tag{}, platform.NewValidation("target", "required", "target tag ID or normalized name is required")
+		return todo.Tag{}, false, platform.NewValidation("target", "required", "target tag ID or normalized name is required")
 	}
 	target, err := findTagByKeyTx(ctx, tx, params.WorkspaceID, *params.TargetNormalizedKey)
 	if err == nil {
-		return target, nil
+		return target, false, nil
 	}
 	if !errors.Is(err, platform.ErrNotFound) {
-		return todo.Tag{}, err
+		return todo.Tag{}, false, err
 	}
 	if !params.TargetCandidateID.Valid() {
-		return todo.Tag{}, platform.NewValidation("target", "invalid", "new target tag requires a candidate ID")
+		return todo.Tag{}, false, platform.NewValidation("target", "invalid", "new target tag requires a candidate ID")
 	}
 	if params.TargetCreatedEvent == nil {
-		return todo.Tag{}, platform.NewValidation("target", "event_required", "new target tag requires an outbox event")
+		return todo.Tag{}, false, platform.NewValidation("target", "event_required", "new target tag requires an outbox event")
 	}
 	target = todo.Tag{
 		ID:            params.TargetCandidateID,
 		WorkspaceID:   params.WorkspaceID,
 		Name:          *params.TargetName,
 		NormalizedKey: *params.TargetNormalizedKey,
+		Revision:      platform.InitialRevision,
 		CreatedAt:     params.Now,
 		UpdatedAt:     params.Now,
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO tags (id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO tags (id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		target.ID.String(),
 		params.WorkspaceID.String(),
 		target.Name,
 		target.NormalizedKey,
+		target.Revision,
 		platform.UnixMillis(params.Now),
 		platform.UnixMillis(params.Now),
 	); err != nil {
-		return todo.Tag{}, fault.Wrap(err, "create merge target tag")
+		return todo.Tag{}, false, fault.Wrap(err, "create merge target tag")
 	}
 	if _, err := insertOutboxTx(ctx, tx, *params.TargetCreatedEvent); err != nil {
-		return todo.Tag{}, err
+		return todo.Tag{}, false, err
 	}
-	return target, nil
+	return target, true, nil
 }

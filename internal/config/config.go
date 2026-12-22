@@ -46,6 +46,9 @@ func (c Config) EnsureDataDir() error {
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return fault.Wrap(err, "create data directory")
 	}
+	if err := os.Chmod(c.DataDir, 0o700); err != nil {
+		return fault.Wrap(err, "tighten data directory permissions")
+	}
 	return nil
 }
 

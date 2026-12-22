@@ -146,6 +146,7 @@ type Tag struct {
 	WorkspaceID   platform.ID
 	Name          string
 	NormalizedKey string
+	Revision      platform.Revision
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }

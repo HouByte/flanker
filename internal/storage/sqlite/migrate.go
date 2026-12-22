@@ -67,16 +67,21 @@ func loadMigrations() ([]migration, error) {
 		if err != nil {
 			return nil, fault.Wrap(err, "read migration "+entry.Name())
 		}
-		sum := sha256.Sum256(content)
-		parsed.SQL = string(content)
-		parsed.Checksum = hex.EncodeToString(sum[:])
-		migrations = append(migrations, parsed)
+		migrations = append(migrations, migrationWithSQL(parsed, content))
 	}
 	sort.Slice(migrations, func(i, j int) bool { return migrations[i].Version < migrations[j].Version })
 	if len(migrations) == 0 {
 		return nil, errors.New("no SQLite migrations are embedded")
 	}
 	return migrations, nil
+}
+
+func migrationWithSQL(parsed migration, content []byte) migration {
+	normalized := strings.ReplaceAll(string(content), "\r\n", "\n")
+	sum := sha256.Sum256([]byte(normalized))
+	parsed.SQL = normalized
+	parsed.Checksum = hex.EncodeToString(sum[:])
+	return parsed
 }
 
 func parseMigrationFilename(name string) (migration, error) {

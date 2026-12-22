@@ -636,9 +636,9 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 	renamed := decodeSuccess[todo.TagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
 		RequestID: "req_rename_tag", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoRenameTag,
-		Input: inputJSON(t, map[string]any{"tag_id": gamma.ID, "name": "Gamma Renamed"}),
+		Input: inputJSON(t, map[string]any{"tag_id": gamma.ID, "expected_revision": 1, "name": "Gamma Renamed"}),
 	}))
-	if renamed.Name != "Gamma Renamed" || renamed.NormalizedKey != "gamma renamed" {
+	if renamed.Name != "Gamma Renamed" || renamed.NormalizedKey != "gamma renamed" || renamed.Revision != 2 {
 		t.Fatalf("renamed tag = %+v", renamed)
 	}
 
@@ -657,9 +657,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 	mergeResult := decodeSuccess[todo.MergeTagsDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
 		RequestID: "req_merge_tags", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoMergeTags,
-		Input: inputJSON(t, map[string]any{"source_ids": []string{delta.ID}, "target_id": gamma.ID}),
+		Input: inputJSON(t, map[string]any{
+			"source_ids":       []string{delta.ID},
+			"source_revisions": map[string]int{delta.ID: 1},
+			"target_id":        gamma.ID,
+			"target_revision":  2,
+		}),
 	}))
-	if mergeResult.Target.ID != gamma.ID || len(mergeResult.MergedSourceIDs) != 1 ||
+	if mergeResult.Target.ID != gamma.ID || mergeResult.Target.Revision != 3 || len(mergeResult.MergedSourceIDs) != 1 ||
 		len(mergeResult.AffectedTodoIDs) != 1 || mergeResult.AffectedTodoIDs[0] != created.ID {
 		t.Fatalf("merge result = %+v", mergeResult)
 	}
@@ -672,7 +677,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 	deletedTag := decodeSuccess[todo.DeleteTagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
 		RequestID: "req_delete_tag", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoDeleteTag,
-		Input: inputJSON(t, map[string]any{"tag_id": gamma.ID}),
+		Input: inputJSON(t, map[string]any{"tag_id": gamma.ID, "expected_revision": 3}),
 	}))
 	if !deletedTag.Deleted || deletedTag.TagID != gamma.ID {
 		t.Fatalf("delete tag = %+v", deletedTag)
@@ -853,11 +858,26 @@ func TestM2GatewayUnknownFieldsAndStableErrorCodes(t *testing.T) {
 	}))
 	tagConflict := invokeM2(t, h.gateway, h.principal, gateway.Request{
 		RequestID: "req_tag_rename_conflict", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoRenameTag,
-		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "name": "Second"}),
+		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "expected_revision": firstTag.Revision, "name": "Second"}),
 	})
 	conflictErr := mustGatewayError(t, tagConflict, gateway.CodeConflict)
 	if len(conflictErr.Errors) == 0 || conflictErr.Errors[0].Code != "tag_name_conflict" {
 		t.Fatalf("tag conflict error = %+v", conflictErr)
+	}
+
+	staleRename := invokeM2(t, h.gateway, h.principal, gateway.Request{
+		RequestID: "req_stale_tag_rename", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoRenameTag,
+		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "expected_revision": 99, "name": "Stale"}),
+	})
+	if err := mustGatewayError(t, staleRename, gateway.CodeRevisionConflict); err.CurrentRevision == nil || *err.CurrentRevision != 1 {
+		t.Fatalf("stale tag rename error = %+v", err)
+	}
+	staleDelete := invokeM2(t, h.gateway, h.principal, gateway.Request{
+		RequestID: "req_stale_tag_delete", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoDeleteTag,
+		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "expected_revision": 99}),
+	})
+	if err := mustGatewayError(t, staleDelete, gateway.CodeRevisionConflict); err.CurrentRevision == nil || *err.CurrentRevision != 1 {
+		t.Fatalf("stale tag delete error = %+v", err)
 	}
 
 	invalidSort := invokeM2(t, h.gateway, h.principal, gateway.Request{
@@ -898,8 +918,8 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
 		t.Fatalf("read latest migration version: %v", err)
 	}
-	if latest != 3 {
-		t.Fatalf("latest migration version = %d, want 3", latest)
+	if latest != 4 {
+		t.Fatalf("latest migration version = %d, want 4", latest)
 	}
 }
 
@@ -964,8 +984,8 @@ func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadMigrations() error = %v", err)
 	}
-	if len(migrations) < 2 {
-		t.Fatalf("embedded migrations = %d, want at least 2", len(migrations))
+	if len(migrations) < 4 {
+		t.Fatalf("embedded migrations = %d, want at least 4", len(migrations))
 	}
 	if err := migrateSet(ctx, db, migrations[:1], time.Now); err != nil {
 		t.Fatalf("migrateSet(M1) error = %v", err)
@@ -986,8 +1006,8 @@ func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
-		t.Fatalf("migration versions after upgrade = %v, want [1 2 3]", versions)
+	if len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4]", versions)
 	}
 	for _, table := range []string{"capability_idempotency", "capability_audit_logs", "ui_event_consumers"} {
 		if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table); got != 1 {
@@ -1035,8 +1055,8 @@ func TestM3MigrationUpgradesEarlyM2Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
-		t.Fatalf("upgrade versions = %v, want [1 2 3]", versions)
+	if len(versions) != 4 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 {
+		t.Fatalf("upgrade versions = %v, want [1 2 3 4]", versions)
 	}
 	columns := map[string]bool{}
 	columnRows, err := db.Reader().QueryContext(ctx, `PRAGMA table_info(ui_event_consumers)`)
@@ -1055,6 +1075,59 @@ func TestM3MigrationUpgradesEarlyM2Database(t *testing.T) {
 	}
 	if !columns["last_sequence"] || columns["last_occurred_at_ms"] || columns["last_event_id"] {
 		t.Fatalf("ui_event_consumers columns = %v, want last_sequence-only cursor state", columns)
+	}
+}
+
+func TestTagRevisionMigrationBackfillsExistingTags(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "tag-revision-upgrade.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer db.Close()
+	migrations, err := loadMigrations()
+	if err != nil {
+		t.Fatalf("loadMigrations() error = %v", err)
+	}
+	if len(migrations) < 4 {
+		t.Fatalf("embedded migrations = %d, want at least 4", len(migrations))
+	}
+	if err := migrateSet(ctx, db, migrations[:3], time.Now); err != nil {
+		t.Fatalf("migrateSet(pre-revision) error = %v", err)
+	}
+
+	clock := newTestClock()
+	ids := platform.NewULIDGeneratorWith(clock.Now, rand.Reader)
+	principal, err := identity.NewBootstrapper(NewIdentityStore(db), ids, clock).Run(ctx)
+	if err != nil {
+		t.Fatalf("bootstrap pre-revision database: %v", err)
+	}
+	tagID, err := ids.NewID()
+	if err != nil {
+		t.Fatalf("generate tag ID: %v", err)
+	}
+	nowMs := platform.UnixMillis(clock.Now())
+	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO tags (id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			tagID.String(), principal.WorkspaceID().String(), "Legacy", "legacy", nowMs, nowMs,
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("insert pre-revision tag: %v", err)
+	}
+
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatalf("Migrate() upgrade error = %v", err)
+	}
+	var revision platform.Revision
+	if err := db.Reader().QueryRowContext(ctx, `SELECT revision FROM tags WHERE id = ?`, tagID.String()).Scan(&revision); err != nil {
+		t.Fatalf("read backfilled tag revision: %v", err)
+	}
+	if revision != platform.InitialRevision {
+		t.Fatalf("backfilled tag revision = %d, want %d", revision, platform.InitialRevision)
 	}
 }
 

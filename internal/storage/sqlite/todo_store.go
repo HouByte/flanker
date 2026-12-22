@@ -618,17 +618,19 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 			WorkspaceID:   workspaceID,
 			Name:          spec.Name,
 			NormalizedKey: spec.NormalizedKey,
+			Revision:      platform.InitialRevision,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO tags (id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO tags (id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			tag.ID.String(),
 			workspaceID.String(),
 			tag.Name,
 			tag.NormalizedKey,
+			tag.Revision,
 			platform.UnixMillis(now),
 			platform.UnixMillis(now),
 		); err != nil {
@@ -645,7 +647,7 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 func findTagByKeyTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, key string) (todo.Tag, error) {
 	tag, err := scanTag(tx.QueryRowContext(
 		ctx,
-		`SELECT id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms
+		`SELECT id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms
 		 FROM tags WHERE workspace_id = ? AND normalized_key = ?`,
 		workspaceID.String(),
 		key,

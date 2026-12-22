@@ -239,8 +239,7 @@ describe("WailsWorkbenchClient", () => {
     expect(request?.workspace_id).toBe(session.workspace.id);
     expect(request?.idempotency_key).toBe("idem-client-1");
     expect(request?.input).toEqual({ title: "Ship M2" });
-    const syncRequest = harness.requests.find((item) => item.capability === "system.events.sync");
-    expect(syncRequest?.input).not.toHaveProperty("consumer_id");
+    expect(harness.requests.some((item) => item.capability === "system.events.sync")).toBe(false);
   });
 
   it("maps gateway error envelopes to typed errors and safe toast messages", async () => {
@@ -459,6 +458,7 @@ describe("WailsWorkbenchClient", () => {
               workspace_id: session.workspace.id,
               name: "desktop",
               normalized_key: "desktop",
+              revision: 1,
               created_at_ms: 1000,
               updated_at_ms: 1000,
             },
@@ -476,6 +476,66 @@ describe("WailsWorkbenchClient", () => {
 
     const tags = await client.searchTags({ q: "desk" });
     expect(tags.map((tag) => tag.name)).toEqual(["desktop"]);
+  });
+
+  it("sends tag revisions for rename, merge, and delete", async () => {
+    const tagID = "01ARZ3NDEKTSV4RRFFQ69G5FB0";
+    const targetID = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
+    const tag = {
+      id: tagID,
+      workspace_id: session.workspace.id,
+      name: "desktop",
+      normalized_key: "desktop",
+      revision: 2,
+      created_at_ms: 1000,
+      updated_at_ms: 1100,
+    };
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.rename_tag") {
+        return envelope(request.request_id, tag);
+      }
+      if (request.capability === "todo.merge_tags") {
+        return envelope(request.request_id, {
+          target: { ...tag, id: targetID, revision: 4 },
+          merged_source_ids: [tagID],
+          affected_todo_ids: [],
+        });
+      }
+      if (request.capability === "todo.delete_tag") {
+        return envelope(request.request_id, { tag_id: targetID, deleted: true });
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    await client.session();
+
+    await client.renameTag({ tag_id: tagID, expected_revision: 2, name: "Desktop" });
+    await client.mergeTags({
+      source_ids: [tagID],
+      source_revisions: { [tagID]: 2 },
+      target_id: targetID,
+      target_revision: 3,
+    });
+    await client.deleteTag({ tag_id: targetID, expected_revision: 4 });
+
+    expect(harness.requests.find((item) => item.capability === "todo.rename_tag")?.input).toEqual({
+      tag_id: tagID,
+      expected_revision: 2,
+      name: "Desktop",
+    });
+    expect(harness.requests.find((item) => item.capability === "todo.merge_tags")?.input).toEqual({
+      source_ids: [tagID],
+      source_revisions: { [tagID]: 2 },
+      target_id: targetID,
+      target_revision: 3,
+    });
+    expect(harness.requests.find((item) => item.capability === "todo.delete_tag")?.input).toEqual({
+      tag_id: targetID,
+      expected_revision: 4,
+    });
   });
 
   it("does not become ready when event sync fails and retries on the next session", async () => {
@@ -497,6 +557,7 @@ describe("WailsWorkbenchClient", () => {
       maxAttempts: 1,
       retryDelayMs: 0,
     });
+    client.subscribe(() => undefined);
 
     await expect(client.session()).rejects.toMatchObject({ code: "bridge_unavailable" });
     expect(client.connectionState.status).toBe("offline");
@@ -507,18 +568,13 @@ describe("WailsWorkbenchClient", () => {
     expect(syncAttempts).toBe(2);
   });
 
-  it("buffers sync events without subscribers and flushes before the authoritative sync ack", async () => {
-    const reminder = reminderBatch("event-buffered-reminder", "cursor-buffered-reminder");
-    const pages = [
-      syncPage([reminder], "cursor-buffered-reminder"),
-      syncPage([reminder], "cursor-buffered-reminder"),
-    ];
-    let syncIndex = 0;
+  it("does not subscribe, sync, or buffer events until the first subscriber arrives", async () => {
+    const reminder = reminderBatch("event-first-subscriber", "cursor-first-subscriber");
     const ackCalls: SentRequest[] = [];
     const harness = createHarness(
       (request) => envelope(request.request_id, session),
       {
-        sync: (request) => envelope(request.request_id, pages[syncIndex++] ?? emptySyncPage()),
+        sync: (request) => envelope(request.request_id, syncPage([reminder], reminder.cursor)),
         ack: (request) => {
           ackCalls.push(request);
           return ackSuccess(request);
@@ -528,19 +584,68 @@ describe("WailsWorkbenchClient", () => {
     const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
     await client.session();
     expect(client.connectionState.status).toBe("ready");
-    expect(syncIndex).toBe(1);
+    expect(harness.subscribe).not.toHaveBeenCalled();
+    expect(harness.requests.some((item) => item.capability === "system.events.sync")).toBe(false);
+    expect(ackCalls).toHaveLength(0);
+
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [reminder], cursor: reminder.cursor });
+    await Promise.resolve();
     expect(ackCalls).toHaveLength(0);
 
     const received: EventBatch[] = [];
-    client.subscribe((batch) => received.push(batch));
-    expect(received).toEqual([reminder]);
-
+    const unsubscribe = client.subscribe((batch) => received.push(batch));
+    expect(harness.subscribe).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(received).toEqual([reminder]));
     await vi.waitFor(() => expect(ackCalls).toHaveLength(1));
-    expect(syncIndex).toBe(2);
-    expect(ackCalls[0]?.input).toEqual({ cursor: "cursor-buffered-reminder" });
-    expect(received).toHaveLength(1);
+    expect(ackCalls[0]?.input).toEqual({ cursor: reminder.cursor });
     expect(harness.requests.find((item) => item.capability === "system.events.sync")?.input)
       .not.toHaveProperty("consumer_id");
+
+    unsubscribe();
+    const secondReminder = reminderBatch("event-after-unsubscribe", "cursor-after-unsubscribe");
+    harness.emit(WORKBENCH_EVENT_NAME, { batches: [secondReminder], cursor: secondReminder.cursor });
+    await Promise.resolve();
+    expect(received).toEqual([reminder]);
+    expect(ackCalls).toHaveLength(1);
+  });
+
+  it("stops paged event sync when the last subscriber unsubscribes", async () => {
+    let syncCalls = 0;
+    let releaseFirstSync!: (response: string) => void;
+    const firstSyncResponse = new Promise<string>((resolve) => {
+      releaseFirstSync = resolve;
+    });
+    const ackCalls: SentRequest[] = [];
+    const harness = createHarness(
+      (request) => envelope(request.request_id, session),
+      {
+        sync: (request) => {
+          syncCalls += 1;
+          if (syncCalls === 1) {
+            return firstSyncResponse;
+          }
+          return envelope(request.request_id, emptySyncPage());
+        },
+        ack: (request) => {
+          ackCalls.push(request);
+          return ackSuccess(request);
+        },
+      },
+    );
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    await client.session();
+
+    const batch = reminderBatch("event-unsubscribed-sync", "cursor-unsubscribed-sync");
+    const unsubscribe = client.subscribe(() => undefined);
+    await vi.waitFor(() => expect(syncCalls).toBe(1));
+    const syncRequest = harness.requests.find((item) => item.capability === "system.events.sync");
+    unsubscribe();
+    releaseFirstSync(envelope(syncRequest?.request_id ?? "", syncPage([batch], batch.cursor, true)));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(syncCalls).toBe(1);
+    expect(ackCalls).toHaveLength(0);
   });
 
   it("acks realtime overlap only through a continuous sync interval", async () => {
@@ -779,6 +884,89 @@ describe("WailsWorkbenchClient", () => {
     client.subscribe((batch) => received.push(batch));
     await Promise.resolve();
     expect(received).toEqual([]);
+  });
+
+  it("restores ready state when an AbortSignal cancels an in-flight retry request", async () => {
+    let listAttempts = 0;
+    let retryStarted!: () => void;
+    const retryStartedPromise = new Promise<void>((resolve) => {
+      retryStarted = resolve;
+    });
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.list") {
+        listAttempts += 1;
+        if (listAttempts === 1) {
+          throw new Error("bridge connection dropped");
+        }
+        retryStarted();
+        return new Promise<string>(() => undefined);
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 3,
+      retryDelayMs: 0,
+    });
+    await client.session();
+
+    const controller = new AbortController();
+    const pending = client.listTodos({}, { signal: controller.signal });
+    await retryStartedPromise;
+    const listRequest = harness.requests.find((item) => item.capability === "todo.list");
+    await vi.waitFor(() => expect(client.connectionState.status).toBe("reconnecting"));
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+    expect(client.connectionState.status).toBe("ready");
+    expect(harness.cancel).toHaveBeenCalledWith(listRequest?.request_id);
+  });
+
+  it("ignores a late public request failure after reconnect", async () => {
+    let sessionCalls = 0;
+    let listAttempts = 0;
+    let retryStarted!: () => void;
+    let rejectRetry!: (error: Error) => void;
+    const retryStartedPromise = new Promise<void>((resolve) => {
+      retryStarted = resolve;
+    });
+    const retryPromise = new Promise<string>((_resolve, reject) => {
+      rejectRetry = reject;
+    });
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        sessionCalls += 1;
+        return envelope(request.request_id, sessionCalls === 1 ? session : alternateSession);
+      }
+      if (request.capability === "todo.list") {
+        listAttempts += 1;
+        if (listAttempts === 1) {
+          throw new Error("bridge connection dropped");
+        }
+        retryStarted();
+        return retryPromise;
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({
+      bridge: harness.bridge,
+      maxAttempts: 2,
+      retryDelayMs: 0,
+    });
+    await client.session();
+
+    const pending = client.listTodos();
+    await retryStartedPromise;
+    await vi.waitFor(() => expect(client.connectionState.status).toBe("reconnecting"));
+    await client.reconnect();
+    expect(client.connectionState).toEqual({ status: "ready", session: alternateSession });
+
+    rejectRetry(new Error("old bridge failure"));
+    await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+    expect(client.connectionState).toEqual({ status: "ready", session: alternateSession });
   });
 
   it("restores ready state when an AbortSignal cancels during retry backoff", async () => {
