@@ -40,7 +40,7 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 
 脚本在当前真实 WebView 中检查：
 
-必需检查集合如下，共 17 项：
+必需检查集合如下，共 18 项：
 
 1. `connection_ready`：本地核心连接就绪。
 2. `composition_guard`：中文输入组合期间按 Enter 不创建 Todo。
@@ -48,7 +48,7 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 4. `tag_filter`：用真实 `#冒烟` 标签筛选 Todo、验证结果并清除筛选。
 5. `drag_pointer_selection`：验证 WebView 的 pointer、drag 和文本 Selection/Range 事件链路（产品暂时没有拖拽排序，但事件链不能静默跳过）。
 6. `nav_collapse_persistence`：全局导航收起状态持久化。
-7. `pane_collapse_persistence`：项目与会话栏收起状态在视图切换后保持。
+7. `settings_pane_persistence`：设置分类栏收起/展开状态跨关闭与重开设置保持，并校验当前可用导航只包含「待办」、设置分类只包含「常规」。
 8. `shortcut_meta_k`：`⌘K` 打开命令面板。
 9. `shortcut_ctrl_k`：`Ctrl+K` 打开命令面板。
 10. `shortcut_meta_comma`：`⌘,` 打开设置。
@@ -58,7 +58,8 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 14. `scrolling`：创建足够条目后滚动 Todo 工作区，确认滚动位置改变。
 15. `window_resize`：`WindowSetSize(390, 700)` 必须存在并生效，确认窗口缩到 390px、导航为窄屏状态、rail 宽度不超过 61px；缺失 API 直接失败。
 16. `responsive_390_no_overflow`：390px 下页面无水平溢出且 rail 宽度受约束。
-17. `preferences_restored`：脚本开始前保存 `flanker.workbench.preferences.v1` 原始值，结束或失败后恢复并校验。
+17. `settings_pane_escape`：390px 窄屏下设置分类栏以覆盖层打开，`Esc` 关闭面板并移除遮罩。
+18. `preferences_restored`：脚本开始前保存 `flanker.workbench.preferences.v1` 原始值，结束或失败后恢复并校验。
 
 测试用临时数据目录可能包含新建 Todo，但不会写入生产 Workspace。
 

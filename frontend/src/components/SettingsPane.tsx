@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { ConnectionState, Session } from "../workbench/client";
 import {
-  SETTINGS_CATEGORIES,
+  AVAILABLE_SETTINGS_CATEGORIES,
   getSettingsCategory,
   type SettingsCategory,
 } from "../app/navigation";
@@ -87,7 +87,12 @@ export function SettingsPane({
 
       <nav className="settings-nav" aria-label="设置分类导航">
         {SETTINGS_GROUPS.map((group) => {
-          const categories = SETTINGS_CATEGORIES.filter((item) => item.group === group);
+          const categories = AVAILABLE_SETTINGS_CATEGORIES.filter(
+            (item) => item.group === group,
+          );
+          if (categories.length === 0) {
+            return null;
+          }
           return (
             <div key={group} className="settings-group">
               <div className="settings-group-label">{group}</div>

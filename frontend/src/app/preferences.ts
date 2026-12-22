@@ -1,6 +1,8 @@
 import {
-  isSettingsCategory,
-  isWorkbenchView,
+  DEFAULT_SETTINGS_CATEGORY_ID,
+  DEFAULT_WORKBENCH_VIEW_ID,
+  isAvailableSettingsCategory,
+  isAvailableWorkbenchView,
   type SettingsCategory,
   type WorkbenchView,
 } from "./navigation";
@@ -20,9 +22,9 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   navCollapsed: false,
   conversationCollapsed: false,
   settingsCollapsed: false,
-  activeView: "console",
-  selectedSettingsCategory: "general",
-  previousWorkbenchView: "console",
+  activeView: DEFAULT_WORKBENCH_VIEW_ID,
+  selectedSettingsCategory: DEFAULT_SETTINGS_CATEGORY_ID,
+  previousWorkbenchView: DEFAULT_WORKBENCH_VIEW_ID,
 };
 
 function resolveStorage(storage?: Storage): Storage | null {
@@ -72,13 +74,15 @@ export function loadPreferences(storage?: Storage): WorkbenchPreferences {
         parsed.settingsCollapsed,
         DEFAULT_PREFERENCES.settingsCollapsed,
       ),
-      activeView: isWorkbenchView(parsed.activeView)
+      activeView: isAvailableWorkbenchView(parsed.activeView)
         ? parsed.activeView
         : DEFAULT_PREFERENCES.activeView,
-      selectedSettingsCategory: isSettingsCategory(parsed.selectedSettingsCategory)
+      selectedSettingsCategory: isAvailableSettingsCategory(
+        parsed.selectedSettingsCategory,
+      )
         ? parsed.selectedSettingsCategory
         : DEFAULT_PREFERENCES.selectedSettingsCategory,
-      previousWorkbenchView: isWorkbenchView(parsed.previousWorkbenchView)
+      previousWorkbenchView: isAvailableWorkbenchView(parsed.previousWorkbenchView)
         ? parsed.previousWorkbenchView
         : DEFAULT_PREFERENCES.previousWorkbenchView,
     };

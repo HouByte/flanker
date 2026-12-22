@@ -139,8 +139,8 @@ func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 	if opts.MinWidth > 720 {
 		t.Fatalf("MinWidth = %d, narrow overlays require <= 720", opts.MinWidth)
 	}
-	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 242 || opts.BackgroundColour.G != 242 || opts.BackgroundColour.B != 247 {
-		t.Fatalf("BackgroundColour = %+v, want neutral light 242/242/247", opts.BackgroundColour)
+	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 244 || opts.BackgroundColour.G != 244 || opts.BackgroundColour.B != 241 {
+		t.Fatalf("BackgroundColour = %+v, want warm neutral light 244/244/241", opts.BackgroundColour)
 	}
 }
 
@@ -160,7 +160,11 @@ func TestWebViewSmokeIsOptInAndReportsChecks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wait() error = %v", err)
 	}
-	if !report.OK || len(report.Checks) != len(webViewSmokeRequiredChecks) || !report.Checks["composition_guard"] {
+	if !report.OK ||
+		len(report.Checks) != len(webViewSmokeRequiredChecks) ||
+		!report.Checks["composition_guard"] ||
+		!report.Checks["settings_pane_persistence"] ||
+		!report.Checks["settings_pane_escape"] {
 		t.Fatalf("report = %+v", report)
 	}
 }

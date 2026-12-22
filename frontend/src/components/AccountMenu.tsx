@@ -15,7 +15,6 @@ interface AccountMenuProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenSettings: () => void;
-  onShowHelp: () => void;
   onTooltipRequest?: (label: string | null, target?: HTMLElement) => void;
 }
 
@@ -25,7 +24,6 @@ export function AccountMenu({
   open,
   onOpenChange,
   onOpenSettings,
-  onShowHelp,
   onTooltipRequest,
 }: AccountMenuProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -204,18 +202,6 @@ export function AccountMenu({
             <Icon name="settings" size={14} />
             <span>设置</span>
             <kbd>{shortcutLabel(",")}</kbd>
-          </button>
-          <button
-            className="account-menu-item"
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onOpenChange(false);
-              onShowHelp();
-            }}
-          >
-            <Icon name="help" size={14} />
-            <span>帮助</span>
           </button>
         </div>
       )}

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  AVAILABLE_SETTINGS_CATEGORIES,
+  AVAILABLE_WORKBENCH_VIEWS,
+} from "./navigation";
+import {
   DEFAULT_PREFERENCES,
   PREFERENCES_STORAGE_KEY,
   loadPreferences,
@@ -8,11 +12,21 @@ import {
 } from "./preferences";
 
 describe("workbench preferences", () => {
-  it("returns defaults when no saved value exists", () => {
+  it("returns todos and general as defaults when no saved value exists", () => {
     expect(loadPreferences()).toEqual(DEFAULT_PREFERENCES);
+    expect(DEFAULT_PREFERENCES.activeView).toBe("todos");
+    expect(DEFAULT_PREFERENCES.previousWorkbenchView).toBe("todos");
+    expect(DEFAULT_PREFERENCES.selectedSettingsCategory).toBe("general");
   });
 
-  it("validates each saved field and falls back independently", () => {
+  it("exposes only implemented views and settings", () => {
+    expect(AVAILABLE_WORKBENCH_VIEWS.map((view) => view.id)).toEqual(["todos"]);
+    expect(AVAILABLE_SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
+      "general",
+    ]);
+  });
+
+  it("validates each saved field and falls back unavailable entries", () => {
     window.localStorage.setItem(
       PREFERENCES_STORAGE_KEY,
       JSON.stringify({
@@ -29,8 +43,31 @@ describe("workbench preferences", () => {
       navCollapsed: false,
       conversationCollapsed: true,
       settingsCollapsed: false,
-      activeView: "console",
-      selectedSettingsCategory: "models",
+      activeView: "todos",
+      selectedSettingsCategory: "general",
+      previousWorkbenchView: "todos",
+    });
+  });
+
+  it("migrates old persisted views and categories without losing collapse flags", () => {
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        navCollapsed: true,
+        conversationCollapsed: true,
+        settingsCollapsed: true,
+        activeView: "conversation",
+        selectedSettingsCategory: "models",
+        previousWorkbenchView: "knowledge",
+      }),
+    );
+
+    expect(loadPreferences()).toEqual({
+      navCollapsed: true,
+      conversationCollapsed: true,
+      settingsCollapsed: true,
+      activeView: "todos",
+      selectedSettingsCategory: "general",
       previousWorkbenchView: "todos",
     });
   });
@@ -54,14 +91,14 @@ describe("workbench preferences", () => {
     ).not.toThrow();
   });
 
-  it("round-trips typed preferences", () => {
+  it("round-trips available preferences and collapse flags", () => {
     const preferences: WorkbenchPreferences = {
       navCollapsed: true,
       conversationCollapsed: true,
       settingsCollapsed: true,
-      activeView: "conversation",
-      selectedSettingsCategory: "security",
-      previousWorkbenchView: "knowledge",
+      activeView: "todos",
+      selectedSettingsCategory: "general",
+      previousWorkbenchView: "todos",
     };
 
     savePreferences(preferences);

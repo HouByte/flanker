@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ConnectionState, Session } from "../workbench/client";
-import { WORKBENCH_VIEWS, type WorkbenchView } from "../app/navigation";
+import { AVAILABLE_WORKBENCH_VIEWS, type WorkbenchView } from "../app/navigation";
 import { connectionLabel, connectionTone } from "../app/format";
 import { AccountMenu } from "./AccountMenu";
 import { Icon } from "./Icons";
@@ -19,7 +19,6 @@ interface GlobalRailProps {
   onToggleNav: () => void;
   onSelectView: (view: WorkbenchView) => void;
   onOpenSettings: () => void;
-  onShowHelp: () => void;
 }
 
 interface RailTooltipState {
@@ -42,7 +41,6 @@ export function GlobalRail({
   onToggleNav,
   onSelectView,
   onOpenSettings,
-  onShowHelp,
 }: GlobalRailProps) {
   const [tooltip, setTooltip] = useState<RailTooltipState | null>(null);
   const compact = navCollapsed || forceCompact;
@@ -104,7 +102,7 @@ export function GlobalRail({
 
       <nav id={navId} className="rail-nav" aria-label="主导航">
         <div className="rail-group-label">工作台</div>
-        {WORKBENCH_VIEWS.map((view) => {
+        {AVAILABLE_WORKBENCH_VIEWS.map((view) => {
           const current = !settingsOpen && activeView === view.id;
           const todoCount = view.id === "todos" ? todoIncompleteCount : null;
           const descriptionId =
@@ -163,7 +161,6 @@ export function GlobalRail({
           open={accountMenuOpen}
           onOpenChange={onAccountMenuOpenChange}
           onOpenSettings={onOpenSettings}
-          onShowHelp={onShowHelp}
           onTooltipRequest={handleTooltipRequest}
         />
       </div>

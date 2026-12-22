@@ -285,7 +285,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		Height:           720,
 		MinWidth:         390,
 		MinHeight:        560,
-		BackgroundColour: &options.RGBA{R: 242, G: 242, B: 247, A: 1},
+		BackgroundColour: &options.RGBA{R: 244, G: 244, B: 241, A: 1},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

@@ -34,7 +34,7 @@ var webViewSmokeRequiredChecks = []string{
 	"tag_filter",
 	"drag_pointer_selection",
 	"nav_collapse_persistence",
-	"pane_collapse_persistence",
+	"settings_pane_persistence",
 	"shortcut_meta_k",
 	"shortcut_ctrl_k",
 	"shortcut_meta_comma",
@@ -44,6 +44,7 @@ var webViewSmokeRequiredChecks = []string{
 	"scrolling",
 	"window_resize",
 	"responsive_390_no_overflow",
+	"settings_pane_escape",
 	"preferences_restored",
 }
 

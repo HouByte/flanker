@@ -166,6 +166,23 @@ void (async () => {
     return button;
   }
 
+  async function openSettingsFromAccountMenu(label = "account menu for settings") {
+    clickButton("账户与设置");
+    const menu = await waitFor(
+      () => document.querySelector("#account-menu"),
+      3000,
+      label,
+    );
+    const settingsItem = Array.from(menu.querySelectorAll('[role="menuitem"]')).find(
+      (item) => (item.textContent || "").includes("设置"),
+    );
+    if (!settingsItem) {
+      throw new Error("settings item not found in account menu");
+    }
+    settingsItem.click();
+    await waitFor(() => document.querySelector(".settings-view"), 3000, "settings view");
+  }
+
   function rowByTitle(title) {
     return Array.from(document.querySelectorAll(".todo-row")).find((row) =>
       (row.querySelector(".todo-row-title")?.textContent || "").includes(title),
@@ -392,28 +409,62 @@ void (async () => {
       "navigation collapse state was not persisted",
     );
 
-    navButton("对话").click();
-    await waitFor(() => document.querySelector("#conversation-pane"), 5000, "conversation pane");
-    let pane = document.querySelector("#conversation-pane");
-    if (pane.hidden) {
-      clickButton("展开项目与会话栏");
-      await waitFor(() => !document.querySelector("#conversation-pane").hidden, 3000, "conversation pane expansion");
-    }
-    clickButton("收起项目与会话栏");
-    await waitFor(() => document.querySelector("#conversation-pane").hidden, 3000, "conversation pane collapse");
+    await openSettingsFromAccountMenu();
+    const settingsPane = await waitFor(
+      () => {
+        const pane = document.querySelector("#settings-pane");
+        return pane && !pane.hidden ? pane : null;
+      },
+      3000,
+      "settings pane visible",
+    );
+    const visibleNav = Array.from(document.querySelectorAll(".rail-nav-item")).map(
+      (item) => item.getAttribute("aria-label") || "",
+    );
+    const visibleSettings = Array.from(
+      settingsPane.querySelectorAll(".settings-nav-item"),
+    ).map((item) => (item.textContent || "").trim());
+    const incrementalVisibility =
+      visibleNav.length === 1 &&
+      visibleNav[0] === "待办" &&
+      visibleSettings.length === 1 &&
+      visibleSettings[0] === "常规";
+    clickButton("收起设置分类栏");
+    await waitFor(
+      () =>
+        document.querySelector("#settings-pane")?.hidden &&
+        readPreferences().settingsCollapsed === true,
+      3000,
+      "settings pane collapse",
+    );
     navButton("待办").click();
-    await waitFor(() => document.querySelector("#todo-view-title"), 5000, "Todo view after pane collapse");
-    navButton("对话").click();
-    await waitFor(() => document.querySelector("#conversation-pane"), 5000, "conversation pane after view switch");
-    const paneCollapsed =
-      document.querySelector("#conversation-pane").hidden &&
-      readPreferences().conversationCollapsed === true &&
-      workbench().classList.contains("nav-collapsed");
-    requireCheck("pane_collapse_persistence", paneCollapsed, "pane collapse did not survive a view switch");
-
+    await waitFor(() => document.querySelector("#todo-view-title"), 3000, "Todo view after settings collapse");
+    await openSettingsFromAccountMenu("account menu for reopened settings");
+    const collapsedPane = await waitFor(
+      () => document.querySelector("#settings-pane"),
+      3000,
+      "settings pane after reopen",
+    );
+    const settingsPanePersisted =
+      collapsedPane.hidden === true &&
+      readPreferences().settingsCollapsed === true &&
+      Boolean(buttonByLabel("展开设置分类栏"));
+    clickButton("展开设置分类栏");
+    await waitFor(
+      () =>
+        document.querySelector("#settings-pane")?.hidden === false &&
+        readPreferences().settingsCollapsed === false,
+      3000,
+      "settings pane expansion after reopen",
+    );
     navButton("待办").click();
-    await waitFor(() => document.querySelector("#todo-view-title"), 5000, "Todo view for shortcuts");
-    progress("pane-and-collapse-checks-passed");
+    await waitFor(() => document.querySelector("#todo-view-title"), 3000, "Todo view for shortcuts");
+    requireCheck(
+      "settings_pane_persistence",
+      incrementalVisibility && settingsPanePersisted,
+      "settings pane collapse or available navigation visibility did not persist",
+    );
+    progress("settings-pane-check-passed");
 
     progress("shortcut-meta-k-trigger");
     window.dispatchEvent(keyEvent("k", { code: "KeyK", metaKey: true }));
@@ -527,6 +578,33 @@ void (async () => {
       "responsive_390_no_overflow",
       noHorizontalOverflow && railRect.width <= 61,
       `390px layout overflowed: viewport=${window.innerWidth} scroll=${document.documentElement.scrollWidth} rail=${railRect.width}`,
+    );
+
+    window.dispatchEvent(keyEvent(",", { code: "Comma", metaKey: true }));
+    await waitFor(
+      () => {
+        const pane = document.querySelector("#settings-pane");
+        return document.querySelector(".settings-view") && pane && !pane.hidden;
+      },
+      3000,
+      "narrow settings pane",
+    );
+    await microtasks(4);
+    const narrowSettingsOpened =
+      document.querySelector("#settings-pane")?.hidden === false &&
+      Boolean(document.querySelector(".pane-scrim"));
+    window.dispatchEvent(keyEvent("Escape", { code: "Escape" }));
+    await waitFor(
+      () =>
+        document.querySelector("#settings-pane")?.hidden === true &&
+        !document.querySelector(".pane-scrim"),
+      3000,
+      "settings pane escape",
+    );
+    requireCheck(
+      "settings_pane_escape",
+      narrowSettingsOpened,
+      "narrow settings pane did not open or close with Escape",
     );
   } catch (error) {
     report.ok = false;

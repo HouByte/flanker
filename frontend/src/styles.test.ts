@@ -13,12 +13,35 @@ function zIndexValues(selector: string): number[] {
 }
 
 describe("workbench visual tokens", () => {
-  it("uses system-following semantic tokens and reduced-motion fallback", () => {
+  it("uses warm-neutral light tokens and keeps dark tokens unchanged", () => {
     expect(css).toContain("color-scheme: light dark;");
-    expect(css).toMatch(/--bg:\s*#f2f2f7;/i);
+    expect(css).toContain("--bg: #f4f4f1;");
+    expect(css).toContain("--surface: #fcfcfb;");
+    expect(css).toContain("--surface-2: #f0f0ec;");
+    expect(css).toContain("--surface-3: #e7e7e2;");
+    expect(css).toContain("--border: #dfdfda;");
+    expect(css).toContain("--border-2: #ccccc6;");
+    expect(css).toContain("--separator: rgba(67, 67, 62, 0.15);");
+    expect(css).toContain("--text: #1c1c1e;");
+    expect(css).toContain("--text-2: rgba(60, 60, 67, 0.64);");
+    expect(css).toContain("--text-3: rgba(60, 60, 67, 0.4);");
+    expect(css).toContain("--action: #007aff;");
+    expect(css).toContain("--action-strong: #0069de;");
+    expect(css).toContain("--action-soft: rgba(0, 122, 255, 0.1);");
+    expect(css).toContain("--action-line: rgba(0, 122, 255, 0.28);");
+    expect(css).toContain("--success: #248a3d;");
+    expect(css).toContain("--warning: #b25000;");
+    expect(css).toContain("--danger: #d70015;");
+    expect(css).toContain("--fill: rgba(118, 118, 124, 0.11);");
+    expect(css).toContain("--fill-2: rgba(118, 118, 124, 0.07);");
+    expect(css).toContain("--fill-3: rgba(118, 118, 124, 0.18);");
+    expect(css).toContain("--material: rgba(251, 251, 250, 0.84);");
+    expect(css).toContain("--bg: #000000;");
+    expect(css).toContain("--success: #30d158;");
+    expect(css).toContain("--warning: #ff9f0a;");
+    expect(css).toContain("--danger: #ff453a;");
     expect(css).toMatch(/@media \(prefers-color-scheme: dark\)/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
-    expect(css).toContain("--action: #007aff;");
     expect(css).toContain("--content: 1180px;");
     expect(css).toContain("--radius-control: 10px;");
     expect(css).toContain("--radius-card: 14px;");
@@ -117,7 +140,7 @@ describe("workbench visual tokens", () => {
   it("declares system-following document metadata", () => {
     expect(indexHtml).toContain('<meta name="color-scheme" content="light dark" />');
     expect(indexHtml).toContain(
-      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F7" />',
+      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F4F4F1" />',
     );
     expect(indexHtml).toContain(
       '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />',

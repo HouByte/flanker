@@ -668,7 +668,7 @@ async function renderTodoApp(harness: ReturnType<typeof createHarness>, width = 
       settingsCollapsed: false,
       activeView: "todos",
       selectedSettingsCategory: "general",
-      previousWorkbenchView: "console",
+      previousWorkbenchView: "todos",
     }),
   );
   render(<App client={harness.client} />);

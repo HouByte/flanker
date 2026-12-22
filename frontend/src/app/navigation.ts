@@ -6,40 +6,50 @@ export const WORKBENCH_VIEWS = [
     label: "主控台",
     description: "工作台总览与本地连接状态",
     icon: "console",
+    available: false,
   },
   {
     id: "todos",
     label: "待办",
     description: "管理需要完成和验收的事项",
     icon: "todo",
+    available: true,
   },
   {
     id: "conversation",
     label: "对话",
     description: "项目会话与上下文",
     icon: "conversation",
+    available: false,
   },
   {
     id: "knowledge",
     label: "知识库",
     description: "导入文档、检索与引用",
     icon: "knowledge",
+    available: false,
   },
   {
     id: "routines",
     label: "例程",
     description: "按计划运行的本地任务",
     icon: "routine",
+    available: false,
   },
 ] as const satisfies ReadonlyArray<{
   id: string;
   label: string;
   description: string;
   icon: IconName;
+  available: boolean;
 }>;
 
 export type WorkbenchView = (typeof WORKBENCH_VIEWS)[number]["id"];
 export type WorkbenchViewMeta = (typeof WORKBENCH_VIEWS)[number];
+
+export const AVAILABLE_WORKBENCH_VIEWS = WORKBENCH_VIEWS.filter(
+  (view) => view.available,
+);
 
 export const SETTINGS_CATEGORIES = [
   {
@@ -48,6 +58,7 @@ export const SETTINGS_CATEGORIES = [
     group: "工作空间",
     icon: "settings",
     description: "应用默认行为、外观与本地工作空间信息",
+    available: true,
   },
   {
     id: "models",
@@ -55,6 +66,7 @@ export const SETTINGS_CATEGORIES = [
     group: "工作空间",
     icon: "cpu",
     description: "模型提供方、路由与降级策略将在后续版本接入。",
+    available: false,
   },
   {
     id: "skills",
@@ -62,6 +74,7 @@ export const SETTINGS_CATEGORIES = [
     group: "能力",
     icon: "bolt",
     description: "技能启用与工具配置将在后续版本接入。",
+    available: false,
   },
   {
     id: "connectors",
@@ -69,6 +82,7 @@ export const SETTINGS_CATEGORIES = [
     group: "能力",
     icon: "link",
     description: "MCP 服务、平台连接器与 Webhook 配置将在后续版本接入。",
+    available: false,
   },
   {
     id: "usage",
@@ -76,6 +90,7 @@ export const SETTINGS_CATEGORIES = [
     group: "能力",
     icon: "chart",
     description: "模型用量与预算控制将在后续版本接入。",
+    available: false,
   },
   {
     id: "security",
@@ -83,6 +98,7 @@ export const SETTINGS_CATEGORIES = [
     group: "治理",
     icon: "shield",
     description: "用户、角色、审批与访问边界配置将在后续版本接入。",
+    available: false,
   },
   {
     id: "data",
@@ -90,6 +106,7 @@ export const SETTINGS_CATEGORIES = [
     group: "治理",
     icon: "database",
     description: "本地存储、备份与恢复设置将在后续版本接入。",
+    available: false,
   },
 ] as const satisfies ReadonlyArray<{
   id: string;
@@ -97,23 +114,71 @@ export const SETTINGS_CATEGORIES = [
   group: "工作空间" | "能力" | "治理";
   icon: IconName;
   description: string;
+  available: boolean;
 }>;
 
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number]["id"];
 export type SettingsCategoryMeta = (typeof SETTINGS_CATEGORIES)[number];
 
+export const AVAILABLE_SETTINGS_CATEGORIES = SETTINGS_CATEGORIES.filter(
+  (category) => category.available,
+);
+
+function firstAvailable<T>(items: readonly T[], label: string): T {
+  const first = items[0];
+  if (!first) {
+    throw new Error(`at least one ${label} must be available`);
+  }
+  return first;
+}
+
+export const DEFAULT_WORKBENCH_VIEW_ID: WorkbenchView = firstAvailable(
+  AVAILABLE_WORKBENCH_VIEWS,
+  "workbench view",
+).id;
+
+export const DEFAULT_SETTINGS_CATEGORY_ID: SettingsCategory = firstAvailable(
+  AVAILABLE_SETTINGS_CATEGORIES,
+  "settings category",
+).id;
+
 export function isWorkbenchView(value: unknown): value is WorkbenchView {
   return typeof value === "string" && WORKBENCH_VIEWS.some((item) => item.id === value);
 }
 
+export function isAvailableWorkbenchView(value: unknown): value is WorkbenchView {
+  return (
+    typeof value === "string" &&
+    AVAILABLE_WORKBENCH_VIEWS.some((item) => item.id === value)
+  );
+}
+
 export function isSettingsCategory(value: unknown): value is SettingsCategory {
-  return typeof value === "string" && SETTINGS_CATEGORIES.some((item) => item.id === value);
+  return (
+    typeof value === "string" &&
+    SETTINGS_CATEGORIES.some((item) => item.id === value)
+  );
+}
+
+export function isAvailableSettingsCategory(
+  value: unknown,
+): value is SettingsCategory {
+  return (
+    typeof value === "string" &&
+    AVAILABLE_SETTINGS_CATEGORIES.some((item) => item.id === value)
+  );
 }
 
 export function getWorkbenchView(id: WorkbenchView): WorkbenchViewMeta {
-  return WORKBENCH_VIEWS.find((item) => item.id === id) ?? WORKBENCH_VIEWS[0];
+  return (
+    AVAILABLE_WORKBENCH_VIEWS.find((item) => item.id === id) ??
+    firstAvailable(AVAILABLE_WORKBENCH_VIEWS, "workbench view")
+  );
 }
 
 export function getSettingsCategory(id: SettingsCategory): SettingsCategoryMeta {
-  return SETTINGS_CATEGORIES.find((item) => item.id === id) ?? SETTINGS_CATEGORIES[0];
+  return (
+    AVAILABLE_SETTINGS_CATEGORIES.find((item) => item.id === id) ??
+    firstAvailable(AVAILABLE_SETTINGS_CATEGORIES, "settings category")
+  );
 }
