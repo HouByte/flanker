@@ -5,7 +5,8 @@
 ## 本地数据
 
 - 默认数据目录由 `os.UserConfigDir()` 推导，`FLANKER_DATA_DIR` 可覆盖并规范化为绝对路径。
-- 启动时数据目录创建或收紧为 `0700`；SQLite 数据库文件以 `0600` 创建；备份文件为 `0600`；回滚目录为 `0700`。
+- Unix 上启动时数据目录创建或收紧为 `0700`；SQLite 数据库文件以 `0600` 创建；备份文件为 `0600`；回滚目录为 `0700`；恢复 journal 为 `0600` 并同步目录。
+- Windows 上 Go 的 POSIX mode bits 不等于 NTFS ACL。默认数据目录位于 `%AppData%`/用户配置目录并继承每用户 ACL；自定义 `FLANKER_DATA_DIR`、备份输出目录和回滚目录必须放在用户私有目录。启动日志和 `flanker-backup` 在 Windows 会明确打印该限制，不宣称已设置当前用户/SYSTEM DACL。
 - 数据库启用 WAL、外键、busy timeout 和 FTS5 trigram；迁移 SQL 内嵌在二进制中并校验 SHA-256，跨平台换行符统一为 LF。
 - Go 核心是业务事实和权限的唯一所有者。桌面 Wails、REST、SSE 和 MCP 均通过能力网关调用能力，不直接读写领域表。
 - 当前首版只预置一个默认 Workspace 和本地 Owner；请求中的 Workspace 必须与认证主体绑定，跨 Workspace 资源统一表现为不存在。
@@ -30,8 +31,9 @@
 
 - 在线创建备份使用 SQLite `VACUUM INTO` 一致性快照，不依赖复制运行中的主文件。
 - 恢复必须先停止桌面端和独立服务；CLI 会明确打印离线要求。恢复器不会假装支持热替换正在运行的数据库。
-- 恢复前校验容器、SHA-256、SQLite 完整性、必需 schema；较新的 schema 被拒绝。
-- 恢复保留回滚目录，失败时恢复原数据库；成功后才删除旧 WAL/SHM 并安装新库。
+- 恢复前校验容器、SHA-256、SQLite 完整性、必需列/索引/外键和 schema；较新的 schema 被拒绝。
+- 恢复在任何 rename 前写入持久化 journal；崩溃后 `Core.Open` / `Restore` 入口先回滚旧数据库，旧数据不可定位时拒绝继续，不会静默创建空库。
+- 恢复保留回滚目录，失败时恢复原数据库；成功后才删除旧 WAL/SHM、安装新库并移除 journal。
 - 备份包含完整 Todo 内容和 Outbox/审计元数据，即使不包含认证 Token，也应按用户数据保护。不要把备份放到共享目录或不受控云同步目录。
 - 不支持把数据库放在 NFS、SMB 或其他网络文件系统上；SQLite WAL 和文件锁语义不保证。
 
@@ -40,7 +42,8 @@
 - `go.mod`、`go.sum`、`frontend/package-lock.json` 与根 `package-lock.json` 是依赖快照；构建使用锁文件安装。
 - 发布命令固定 Wails CLI 版本、使用 `-trimpath` 和空 build ID；独立服务使用 `CGO_ENABLED=0` 以保持跨平台纯 Go 构建。
 - 发布检查在 Linux/macOS/Windows 分别运行原生测试与构建；健康门禁见 [release.md](release.md)。
-- `docs/drafts/` 是本地草稿，不应提交；`.gitignore` 必须继续忽略该目录及本地数据库、WAL/SHM、备份、构建产物和密钥文件。
+- 发布脚本和发布门禁要求 Git 工作区干净（包括未跟踪但未忽略文件），否则拒绝打包/发布。
+- `docs/drafts/` 是本地草稿，不应提交；`.gitignore` 必须继续忽略该目录及本地数据库、WAL/SHM、备份、构建产物和密钥文件。秘密扫描扫描 tracked 与未跟踪未忽略文件，并对扫描工具错误失败关闭。
 
 ## 当前首版不包含
 

@@ -14,6 +14,7 @@ native_path() {
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+./scripts/require-clean-release.sh "$ROOT"
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ]; then
@@ -28,6 +29,12 @@ COMMIT_DATE="$(git show -s --format=%cI HEAD 2>/dev/null || printf 'unknown')"
 GO_VERSION="$(go version | awk '{print $3}')"
 NODE_VERSION="$(node --version)"
 DIST="$ROOT/dist"
+
+clear_dist() {
+  if [ -d "$DIST" ]; then
+    rm -rf "$DIST"
+  fi
+}
 
 prepare_wails() {
   if command -v wails >/dev/null 2>&1; then
@@ -246,15 +253,32 @@ package_windows() {
 
 case "$TARGET" in
   server)
+    clear_dist
     package_server
     ;;
   macos)
+    if [ "$(uname -s)" != "Darwin" ]; then
+      echo "macOS Wails packages must be built on macOS; use the macOS CI desktop job" >&2
+      exit 1
+    fi
+    clear_dist
     package_macos
     ;;
   windows)
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*) ;;
+      *)
+        if [ "${FLANKER_WAILS_CROSS:-0}" != "1" ]; then
+          echo "Windows Wails packages must be built on Windows; the native Windows CI desktop job builds this artifact" >&2
+          exit 1
+        fi
+        ;;
+    esac
+    clear_dist
     package_windows
     ;;
   all)
+    clear_dist
     package_server
     case "$(uname -s)" in
       Darwin)
@@ -273,3 +297,5 @@ case "$TARGET" in
     exit 2
     ;;
 esac
+
+node scripts/verify-release-artifacts.mjs --write dist

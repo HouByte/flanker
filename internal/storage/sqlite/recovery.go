@@ -30,6 +30,99 @@ var requiredSchemaTablesByVersion = map[int][]string{
 	3: {"ui_event_consumers"},
 }
 
+type requiredColumnSet struct {
+	minVersion int
+	table      string
+	columns    []string
+}
+
+var requiredSchemaColumns = []requiredColumnSet{
+	{minVersion: 1, table: "workspaces", columns: []string{"id", "name", "slug", "status", "default_timezone", "settings", "revision", "created_at_ms", "updated_at_ms"}},
+	{minVersion: 1, table: "users", columns: []string{"id", "display_name", "primary_email", "email_key", "timezone", "locale", "status", "revision", "created_at_ms", "updated_at_ms", "deleted_at_ms"}},
+	{minVersion: 1, table: "workspace_members", columns: []string{"workspace_id", "user_id", "role", "status", "joined_at_ms", "updated_at_ms"}},
+	{minVersion: 1, table: "todos", columns: []string{
+		"id", "workspace_id", "owner_user_id", "title", "note", "next_action", "acceptance_criteria",
+		"status", "status_reason", "priority", "due_kind", "due_day", "due_at_ms", "remind_at_ms",
+		"source_type", "source_id", "created_by_type", "created_by_id", "revision", "created_at_ms",
+		"updated_at_ms", "closed_at_ms", "deleted_at_ms",
+	}},
+	{minVersion: 1, table: "tags", columns: []string{"id", "workspace_id", "name", "normalized_key", "created_at_ms", "updated_at_ms"}},
+	{minVersion: 4, table: "tags", columns: []string{"revision"}},
+	{minVersion: 1, table: "todo_tags", columns: []string{"workspace_id", "todo_id", "tag_id", "created_at_ms"}},
+	{minVersion: 1, table: "todo_links", columns: []string{"id", "workspace_id", "todo_id", "relation", "target_type", "target_id", "target_revision", "label_snapshot", "created_by_type", "created_by_id", "created_at_ms"}},
+	{minVersion: 1, table: "todo_activities", columns: []string{"id", "workspace_id", "todo_id", "kind", "actor_type", "actor_id", "body", "data", "created_at_ms"}},
+	{minVersion: 1, table: "outbox_events", columns: []string{"id", "workspace_id", "topic", "aggregate_type", "aggregate_id", "payload", "event_version", "status", "attempts", "occurred_at_ms", "available_at_ms", "published_at_ms", "created_at_ms", "updated_at_ms"}},
+	{minVersion: 5, table: "outbox_events", columns: []string{"sequence"}},
+	{minVersion: 1, table: "todo_reminders", columns: []string{"id", "workspace_id", "todo_id", "remind_at_ms", "status", "fired_at_ms", "outbox_event_id", "created_at_ms", "updated_at_ms"}},
+	{minVersion: 1, table: "todo_fts", columns: []string{"workspace_id", "todo_id", "title", "note", "next_action", "acceptance_criteria", "tags"}},
+	{minVersion: 2, table: "capability_idempotency", columns: []string{"workspace_id", "principal_hash", "capability", "key_hash", "request_hash", "result_json", "created_at_ms", "updated_at_ms", "expires_at_ms"}},
+	{minVersion: 2, table: "capability_audit_logs", columns: []string{"id", "workspace_id", "request_id", "capability", "target_type", "target_id", "actor_type", "actor_id", "outcome", "error_code", "replayed", "duration_ms", "created_at_ms"}},
+	{minVersion: 3, table: "ui_event_consumers", columns: []string{"workspace_id", "consumer_id", "last_sequence", "updated_at_ms"}},
+}
+
+type requiredIndex struct {
+	minVersion int
+	name       string
+}
+
+var requiredSchemaIndexes = []requiredIndex{
+	{minVersion: 1, name: "ix_workspaces_status"},
+	{minVersion: 1, name: "ux_users_email_key"},
+	{minVersion: 1, name: "ix_users_status"},
+	{minVersion: 1, name: "ix_workspace_members_user"},
+	{minVersion: 1, name: "ix_workspace_members_role"},
+	{minVersion: 1, name: "ix_todos_due"},
+	{minVersion: 1, name: "ix_todos_due_day"},
+	{minVersion: 1, name: "ix_todos_owner"},
+	{minVersion: 1, name: "ix_todos_updated"},
+	{minVersion: 1, name: "ix_todos_active_updated"},
+	{minVersion: 1, name: "ix_todos_source"},
+	{minVersion: 1, name: "ix_todos_remind"},
+	{minVersion: 1, name: "ix_tags_workspace_name"},
+	{minVersion: 1, name: "ix_todo_tags_lookup"},
+	{minVersion: 1, name: "ix_todo_tags_todo"},
+	{minVersion: 1, name: "ix_todo_links_todo"},
+	{minVersion: 1, name: "ix_todo_links_target"},
+	{minVersion: 1, name: "ix_todo_activities_todo"},
+	{minVersion: 1, name: "ix_todo_activities_actor"},
+	{minVersion: 1, name: "ix_outbox_pending"},
+	{minVersion: 1, name: "ix_outbox_workspace_topic"},
+	{minVersion: 1, name: "ix_todo_reminders_due"},
+	{minVersion: 1, name: "ix_todo_reminders_todo"},
+	{minVersion: 2, name: "ix_capability_idempotency_expires"},
+	{minVersion: 2, name: "ix_capability_audit_workspace_created"},
+	{minVersion: 2, name: "ix_capability_audit_request"},
+	{minVersion: 2, name: "ix_capability_audit_outcome"},
+	{minVersion: 3, name: "ix_ui_event_consumers_updated"},
+	{minVersion: 5, name: "ux_outbox_workspace_sequence"},
+	{minVersion: 5, name: "ux_outbox_global_sequence"},
+	{minVersion: 5, name: "ix_outbox_pending_workspace_sequence"},
+}
+
+type requiredForeignKey struct {
+	minVersion      int
+	table           string
+	referencedTable string
+}
+
+var requiredSchemaForeignKeys = []requiredForeignKey{
+	{minVersion: 1, table: "workspace_members", referencedTable: "workspaces"},
+	{minVersion: 1, table: "workspace_members", referencedTable: "users"},
+	{minVersion: 1, table: "todos", referencedTable: "workspaces"},
+	{minVersion: 1, table: "todos", referencedTable: "workspace_members"},
+	{minVersion: 1, table: "tags", referencedTable: "workspaces"},
+	{minVersion: 1, table: "todo_tags", referencedTable: "todos"},
+	{minVersion: 1, table: "todo_tags", referencedTable: "tags"},
+	{minVersion: 1, table: "todo_links", referencedTable: "todos"},
+	{minVersion: 1, table: "todo_activities", referencedTable: "todos"},
+	{minVersion: 1, table: "outbox_events", referencedTable: "workspaces"},
+	{minVersion: 1, table: "todo_reminders", referencedTable: "todos"},
+	{minVersion: 1, table: "todo_reminders", referencedTable: "outbox_events"},
+	{minVersion: 2, table: "capability_idempotency", referencedTable: "workspaces"},
+	{minVersion: 2, table: "capability_audit_logs", referencedTable: "workspaces"},
+	{minVersion: 3, table: "ui_event_consumers", referencedTable: "workspaces"},
+}
+
 // LatestMigrationVersion returns the highest schema version embedded in the binary.
 func LatestMigrationVersion() (int, error) {
 	migrations, err := loadMigrations()
@@ -146,22 +239,42 @@ func ValidateRequiredSchema(ctx context.Context, db *DB, version int) error {
 			}
 		}
 	}
-	if version >= 4 {
-		ok, err := columnExistsDB(ctx, db.sql, "tags", "revision")
-		if err != nil {
-			return err
+	for _, set := range requiredSchemaColumns {
+		if version < set.minVersion {
+			continue
 		}
-		if !ok {
-			return errors.New("required column tags.revision is missing")
+		for _, column := range set.columns {
+			ok, err := columnExistsDB(ctx, db.sql, set.table, column)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("required column %s.%s is missing", set.table, column)
+			}
 		}
 	}
-	if version >= 5 {
-		ok, err := columnExistsDB(ctx, db.sql, "outbox_events", "sequence")
+	for _, required := range requiredSchemaIndexes {
+		if version < required.minVersion {
+			continue
+		}
+		ok, err := indexExistsDB(ctx, db.sql, required.name)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return errors.New("required column outbox_events.sequence is missing")
+			return fmt.Errorf("required index %q is missing", required.name)
+		}
+	}
+	for _, required := range requiredSchemaForeignKeys {
+		if version < required.minVersion {
+			continue
+		}
+		ok, err := foreignKeyExistsDB(ctx, db.sql, required.table, required.referencedTable)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("required foreign key %s -> %s is missing", required.table, required.referencedTable)
 		}
 	}
 	return validateMigrationHistory(ctx, db, version)
@@ -263,6 +376,44 @@ func tableExistsDB(ctx context.Context, db *sql.DB, name string) (bool, error) {
 		return false, fault.Wrap(err, "check required table presence")
 	}
 	return count > 0, nil
+}
+
+func indexExistsDB(ctx context.Context, db *sql.DB, name string) (bool, error) {
+	var count int
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`,
+		name,
+	).Scan(&count); err != nil {
+		return false, fault.Wrap(err, "check required index presence")
+	}
+	return count > 0, nil
+}
+
+func foreignKeyExistsDB(ctx context.Context, db *sql.DB, table, referencedTable string) (bool, error) {
+	rows, err := db.QueryContext(ctx, `PRAGMA foreign_key_list(`+quoteIdentifier(table)+`)`)
+	if err != nil {
+		return false, fault.Wrap(err, "inspect required foreign keys")
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id, seq           int
+			referenced, from  string
+			to, onUpdate, del sql.NullString
+			match             string
+		)
+		if err := rows.Scan(&id, &seq, &referenced, &from, &to, &onUpdate, &del, &match); err != nil {
+			return false, fault.Wrap(err, "scan foreign key metadata")
+		}
+		if referenced == referencedTable {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fault.Wrap(err, "iterate foreign key metadata")
+	}
+	return false, nil
 }
 
 func columnExistsDB(ctx context.Context, db *sql.DB, table, column string) (bool, error) {

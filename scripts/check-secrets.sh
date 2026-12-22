@@ -4,6 +4,14 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/flanker-secret-scan.XXXXXX")"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+FILES="$TMP_DIR/files"
+MATCHES="$TMP_DIR/matches"
+GREP_ERROR="$TMP_DIR/grep.err"
+GREP_BIN="${FLANKER_GREP_BIN:-grep}"
+
+git -c core.quotepath=false ls-files --cached --others --exclude-standard > "$FILES"
 fail=0
 
 report_match() {
@@ -11,30 +19,87 @@ report_match() {
   fail=1
 }
 
-# High-confidence credential formats are forbidden in every tracked file,
-# including tests, fixtures, generated code, and documentation.
-high_confidence='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-(proj-)?[A-Za-z0-9_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Authorization:[[:space:]]*Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{24,}|FLANKER_API_TOKEN=[A-Za-z0-9._~+/=-]{24,}'
-if matches="$(git grep -I -nE "$high_confidence" 2>/dev/null)"; then
-  report_match "high-confidence credential pattern found:"
-  printf '%s\n' "$matches" >&2
-fi
+scan_pattern() {
+  pattern="$1"
+  label="$2"
+  skip_tests="${3:-0}"
+  allow_test_token="${4:-0}"
+  : > "$MATCHES"
+  found=0
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ -f "$file" ] || continue
+    if [ "$skip_tests" = "1" ]; then
+      case "$file" in
+        *_test.go) continue ;;
+      esac
+    fi
+    set +e
+    output="$("$GREP_BIN" -I -nE -- "$pattern" "$file" 2>"$GREP_ERROR")"
+    rc=$?
+    set -e
+    case "$rc" in
+      0)
+        while IFS= read -r line; do
+          if [ "$allow_test_token" = "1" ]; then
+            case "$line" in
+              *-test-token) continue ;;
+            esac
+          fi
+          printf '%s:%s\n' "$file" "$line" >> "$MATCHES"
+          found=1
+        done <<EOF
+$output
+EOF
+        ;;
+      1)
+        ;;
+      *)
+        echo "secret scan: $label grep failed closed for $file (exit $rc)" >&2
+        cat "$GREP_ERROR" >&2
+        return 2
+        ;;
+    esac
+  done < "$FILES"
+  if [ "$found" -eq 1 ]; then
+    report_match "$label pattern found:"
+    cat "$MATCHES" >&2
+    return 0
+  fi
+  return 1
+}
 
-# Flanker-looking long tokens are only allowed in explicit test files and
-# values marked as test tokens. Source, scripts, config, and docs must not
-# contain a raw token literal.
-if matches="$(git grep -I -nE 'flanker-[A-Za-z0-9_-]{20,}' -- ':!*_test.go' 2>/dev/null)"; then
-  filtered="$(printf '%s\n' "$matches" | grep -v -- '-test-token' || true)"
-  if [ -n "$filtered" ]; then
-    report_match "raw Flanker token literal found outside test fixtures:"
-    printf '%s\n' "$filtered" >&2
+high_confidence='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-(proj-)?[A-Za-z0-9_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Authorization:[[:space:]]*Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{24,}|FLANKER_API_TOKEN=[A-Za-z0-9._~+/=-]{24,}'
+if scan_pattern "$high_confidence" "high-confidence credential" 0 0; then
+  :
+else
+  rc=$?
+  if [ "$rc" -ne 1 ]; then
+    exit "$rc"
   fi
 fi
 
-secret_files="$(git ls-files | grep -E '(^|/)(\.env(\..+)?|.*\.(pem|key|p12|pfx))$' | grep -vE '(^|/)\.env\.example$' || true)"
-if [ -n "$secret_files" ]; then
-  report_match "secret-bearing files must not be tracked:"
-  printf '%s\n' "$secret_files" >&2
+token_pattern='flanker-[A-Za-z0-9_-]{20,}'
+if scan_pattern "$token_pattern" "raw Flanker token outside test fixtures" 1 1; then
+  :
+else
+  rc=$?
+  if [ "$rc" -ne 1 ]; then
+    exit "$rc"
+  fi
 fi
+
+while IFS= read -r file; do
+  [ -n "$file" ] || continue
+  base="$(basename "$file")"
+  case "$base" in
+    .env|.env.*|*.pem|*.key|*.p12|*.pfx)
+      if [ "$file" != ".env.example" ]; then
+        report_match "secret-bearing file must not be part of the release tree: $file"
+      fi
+      ;;
+  esac
+done < "$FILES"
 
 tracked_drafts="$(git ls-files docs/drafts || true)"
 if [ -n "$tracked_drafts" ]; then

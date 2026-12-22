@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/HouByte/flanker/internal/fault"
@@ -41,10 +42,14 @@ func Load() (Config, error) {
 	return Config{DataDir: dataDir, LogLevel: level}, nil
 }
 
-// EnsureDataDir creates the application data directory with owner-only permissions.
+// EnsureDataDir creates the application data directory. On Unix it tightens the
+// directory to 0700. Windows relies on the ACL inherited from a user-private profile.
 func (c Config) EnsureDataDir() error {
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return fault.Wrap(err, "create data directory")
+	}
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	if err := os.Chmod(c.DataDir, 0o700); err != nil {
 		return fault.Wrap(err, "tighten data directory permissions")

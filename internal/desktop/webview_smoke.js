@@ -1,8 +1,35 @@
 void (async () => {
   const EVENT_NAME = "flanker:webview-smoke";
   const PROGRESS_EVENT = "flanker:webview-smoke-progress";
+  const PREFERENCE_STORAGE_KEY = "flanker.workbench.preferences.v1";
   const checks = {};
   const report = { ok: false, checks, error: "" };
+
+  let preferenceSnapshot = { available: false, existed: false, raw: null };
+  try {
+    if (window.localStorage) {
+      const raw = window.localStorage.getItem(PREFERENCE_STORAGE_KEY);
+      preferenceSnapshot = { available: true, existed: raw !== null, raw };
+    }
+  } catch (error) {
+    preferenceSnapshot = { available: false, existed: false, raw: null };
+  }
+
+  function restorePreferences() {
+    if (!preferenceSnapshot.available) {
+      return false;
+    }
+    try {
+      if (preferenceSnapshot.existed) {
+        window.localStorage.setItem(PREFERENCE_STORAGE_KEY, preferenceSnapshot.raw);
+        return window.localStorage.getItem(PREFERENCE_STORAGE_KEY) === preferenceSnapshot.raw;
+      }
+      window.localStorage.removeItem(PREFERENCE_STORAGE_KEY);
+      return window.localStorage.getItem(PREFERENCE_STORAGE_KEY) === null;
+    } catch (error) {
+      return false;
+    }
+  }
 
   function progress(step) {
     try {
@@ -234,6 +261,124 @@ void (async () => {
     }, 10000, "Unicode quick-created Todo");
     checks.quick_create_unicode = true;
 
+    setNativeInputValue(quickInput, "未标记事项");
+    await microtasks();
+    quickInput.dispatchEvent(keyEvent("Enter", { code: "Enter", isComposing: false, keyCode: 13 }));
+    await waitFor(
+      () => rowByTitle("未标记事项") && quickInput.value === "",
+      10000,
+      "untagged Todo for filter verification",
+    );
+
+    const findTagFilter = () =>
+      Array.from(document.querySelectorAll(".todo-filter-tag")).find((button) =>
+        (button.textContent || "").includes("#冒烟"),
+      );
+    const tagFilter = await waitFor(findTagFilter, 5000, "tag filter button");
+    tagFilter.click();
+    await waitFor(
+      () => {
+        const current = findTagFilter();
+        return (
+          current &&
+          current.getAttribute("aria-pressed") === "true" &&
+          rowByTitle("中文待办") &&
+          !rowByTitle("未标记事项") &&
+          (document.querySelector(".todo-active-filter")?.textContent || "").includes("#冒烟")
+        );
+      },
+      5000,
+      "tag filter result",
+    );
+    clickButton("清除筛选");
+    await waitFor(
+      () => rowByTitle("中文待办") && rowByTitle("未标记事项") && !document.querySelector(".todo-active-filter"),
+      5000,
+      "tag filter clear",
+    );
+    checks.tag_filter = true;
+    progress("tag-filter-check-passed");
+
+    const dragRow = rowByTitle("中文待办");
+    const dragTitle = dragRow?.querySelector(".todo-row-title");
+    const dragEvents = new Set();
+    const dragTypes = [
+      "pointerdown",
+      "pointermove",
+      "pointerup",
+      "dragstart",
+      "dragover",
+      "drop",
+      "dragend",
+    ];
+    if (dragRow && dragTitle) {
+      const listeners = dragTypes.map((type) => {
+        const handler = () => dragEvents.add(type);
+        dragRow.addEventListener(type, handler);
+        return [type, handler];
+      });
+      const pointerEvent = (type) => {
+        if (typeof PointerEvent === "function") {
+          try {
+            return new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 1,
+              pointerType: "mouse",
+            });
+          } catch (error) {
+            // Fall back to a basic event when synthetic pointer construction is unsupported.
+          }
+        }
+        return new MouseEvent(type, { bubbles: true, cancelable: true });
+      };
+      const dragEvent = (type) => {
+        if (typeof DragEvent === "function") {
+          try {
+            return new DragEvent(type, { bubbles: true, cancelable: true });
+          } catch (error) {
+            // Fall back to a basic event when synthetic drag construction is unsupported.
+          }
+        }
+        return new Event(type, { bubbles: true, cancelable: true });
+      };
+      dragRow.dispatchEvent(pointerEvent("pointerdown"));
+      dragRow.dispatchEvent(pointerEvent("pointermove"));
+      dragRow.dispatchEvent(pointerEvent("pointerup"));
+      dragRow.dispatchEvent(dragEvent("dragstart"));
+      dragRow.dispatchEvent(dragEvent("dragover"));
+      dragRow.dispatchEvent(dragEvent("drop"));
+      dragRow.dispatchEvent(dragEvent("dragend"));
+      for (const [type, handler] of listeners) {
+        dragRow.removeEventListener(type, handler);
+      }
+    }
+    let selectedText = "";
+    try {
+      if (dragTitle) {
+        const range = document.createRange();
+        range.selectNodeContents(dragTitle);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        selectedText = selection.toString();
+        selection.removeAllRanges();
+      }
+    } catch (error) {
+      selectedText = "";
+    }
+    requireCheck(
+      "drag_pointer_selection",
+      Boolean(
+        dragRow &&
+          dragTitle &&
+          dragTypes.every((type) => dragEvents.has(type)) &&
+          selectedText.includes("中文待办"),
+      ),
+      "pointer, drag, or text selection event chain did not complete",
+    );
+    progress("drag-selection-check-passed");
+
     const workbench = () => document.querySelector(".workbench");
     if (workbench().classList.contains("nav-collapsed")) {
       clickButton("展开全局导航");
@@ -359,28 +504,48 @@ void (async () => {
     );
 
     progress("scroll-check-passed");
-    if (window.runtime && typeof window.runtime.WindowSetSize === "function") {
-      window.runtime.WindowSetSize(390, 700);
-      await waitFor(() => window.innerWidth <= 390, 5000, "narrow window resize");
-      await waitFor(() => workbench().classList.contains("is-narrow"), 5000, "narrow workbench class");
-      await microtasks(4);
+    checks.window_resize = false;
+    checks.responsive_390_no_overflow = false;
+    if (!window.runtime || typeof window.runtime.WindowSetSize !== "function") {
+      throw new Error("WindowSetSize is unavailable; 390px resize cannot be verified");
     }
+    window.runtime.WindowSetSize(390, 700);
+    await waitFor(() => window.innerWidth <= 390, 5000, "narrow window resize");
+    await waitFor(() => workbench().classList.contains("is-narrow"), 5000, "narrow workbench class");
+    await microtasks(4);
     const railRect = document.querySelector(".global-rail").getBoundingClientRect();
+    const resizedTo390 = window.innerWidth <= 390 && workbench().classList.contains("is-narrow");
     const noHorizontalOverflow =
       document.documentElement.scrollWidth <= window.innerWidth + 1 &&
       document.body.scrollWidth <= window.innerWidth + 1;
+    requireCheck(
+      "window_resize",
+      resizedTo390 && railRect.width <= 61,
+      `390px resize failed: viewport=${window.innerWidth} rail=${railRect.width}`,
+    );
     requireCheck(
       "responsive_390_no_overflow",
       noHorizontalOverflow && railRect.width <= 61,
       `390px layout overflowed: viewport=${window.innerWidth} scroll=${document.documentElement.scrollWidth} rail=${railRect.width}`,
     );
-
-    report.ok = Object.values(checks).every(Boolean);
-    report.error = report.ok ? "" : "one or more webview checks failed";
   } catch (error) {
     report.ok = false;
     report.error = String(error && error.message ? error.message : error).slice(0, 2000);
     progress("failed: " + report.error);
+  } finally {
+    checks.preferences_restored = restorePreferences();
+    if (!checks.preferences_restored) {
+      report.ok = false;
+      if (!report.error) {
+        report.error = "failed to restore the original workbench preferences";
+      }
+    }
+    if (!report.error) {
+      report.ok = Object.values(checks).every(Boolean);
+      if (!report.ok) {
+        report.error = "one or more webview checks failed";
+      }
+    }
   }
   emitReport();
 })();

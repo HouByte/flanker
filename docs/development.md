@@ -184,8 +184,8 @@ make openapi-check
 
 桌面应用按以下顺序组合本地核心：
 
-1. `internal/config` 解析 `FLANKER_DATA_DIR` 与 `FLANKER_LOG_LEVEL`，并将数据目录收紧为仅当前用户可访问（`0700`）。
-2. `internal/storage/sqlite` 打开数据库（新建文件权限为 `0600`，启用 WAL、外键与 FTS5），并执行编译进二进制的版本化迁移。迁移按版本排序、校验 SHA-256 并在单个写事务中执行；CRLF 会规范化为 LF 后再计算校验和。
+1. `internal/config` 解析 `FLANKER_DATA_DIR` 与 `FLANKER_LOG_LEVEL`；Unix 上将数据目录收紧为 `0700`，Windows 依赖用户配置目录继承的每用户 ACL 并输出边界提示。
+2. `internal/storage/sqlite` 打开数据库（Unix 新建文件权限为 `0600`，Windows 依赖目录 ACL；启用 WAL、外键与 FTS5），并执行编译进二进制的版本化迁移。迁移按版本排序、校验 SHA-256 并在单个写事务中执行；CRLF 会规范化为 LF 后再计算校验和。
 3. `internal/identity` 幂等创建或加载默认 Workspace、本地用户与 Owner 成员关系，返回桌面本地 `Principal`。
 4. `internal/todo` 提供 Todo、标签与链接用例；`internal/capability` 和 `internal/gateway` 统一处理 Scope、Actor、幂等、版本冲突、审计与能力发现。
 5. `internal/core` 启动 Outbox Dispatcher 与 Reminder Scheduler，将提醒和领域事件合并为事件批次并持久化消费游标。
@@ -203,7 +203,7 @@ go run ./cmd/flanker-backup verify /path/to/backup.flanker-backup
 go run ./cmd/flanker-backup restore --data-dir "$FLANKER_DATA_DIR" /path/to/backup.flanker-backup
 ```
 
-备份通过 passive WAL checkpoint 与 `VACUUM INTO` 生成一致性 SQLite 快照，并封装为带 SHA-256 和 schema 元数据的 `.flanker-backup` 文件，权限为 `0600`。恢复会在私有暂存目录中校验、迁移，重建 FTS 与提醒投影，保存回滚目录后再原子替换；失败时自动回滚。恢复必须离线执行，桌面端和独立服务不得运行。详细格式、失败处理和演练步骤见 [backup-restore.md](backup-restore.md)。
+备份通过 passive WAL checkpoint 与 `VACUUM INTO` 生成一致性 SQLite 快照，并封装为带 SHA-256 和 schema 元数据的 `.flanker-backup` 文件，Unix 上权限为 `0600`（Windows 依赖私有目录 ACL）。`verify` 在临时副本上执行与恢复相同的迁移、schema/列/索引/外键检查、FTS 重建和提醒投影重建。恢复会在私有暂存目录中校验、保存回滚目录、写入 0600 恢复 journal 后再原子替换；失败或崩溃后 `Core.Open`/`Restore` 入口优先恢复旧数据。恢复必须离线执行，桌面端和独立服务不得运行。详细格式、失败处理和演练步骤见 [backup-restore.md](backup-restore.md)。
 
 ## WebView 烟测
 
@@ -213,7 +213,7 @@ WebView 烟测是显式 opt-in 的 Wails 应用内脚本：
 make webview-smoke
 ```
 
-脚本只在 `FLANKER_WEBVIEW_SMOKE=1` 时注入；它使用临时 `FLANKER_DATA_DIR`，通过真实 WKWebView/WebView2 执行中文输入组合保护、Quick Create、快捷键、侧栏/面板收起持久化、模态框与命令面板 `Esc`、滚动和 390px 窄屏无水平溢出的检查，并通过 Wails 事件把结果返回 Go。超时或任一检查失败会让进程非零退出。测试细节、CI 诊断与人工烟测清单见 [webview-smoke.md](webview-smoke.md)。
+脚本只在 `FLANKER_WEBVIEW_SMOKE=1` 时注入；它使用临时 `FLANKER_DATA_DIR` 与临时 WebView profile，通过真实 WKWebView/WebView2 执行中文输入组合保护、Quick Create、真实标签筛选、pointer/drag/selection 事件链、快捷键、侧栏/面板收起持久化、模态框与命令面板 `Esc`、滚动和 390px 缩放无水平溢出的检查，并在结束或失败时恢复原 localStorage 偏好。Go 侧要求 17 项必需检查全部存在且为 true；watchdog 在 OnStartup 启动，脚本有外部超时和临时 profile/data 清理。测试细节、CI 诊断与人工烟测清单见 [webview-smoke.md](webview-smoke.md)。
 
 ## 发布与安全
 
@@ -224,7 +224,7 @@ make package-windows  # Windows Wails app（仅原生 Windows）
 make release-check    # 检查、race、服务冒烟、主机打包与真实 WebView 烟测
 ```
 
-发布脚本位于 `scripts/package-release.sh`，产物写入 `dist/`（不提交），包括二进制/应用、`RELEASE.json`、`SHA256SUMS`，macOS 在可用时生成 `.zip`。`scripts/check-secrets.sh` 与 `internal/releasecheck` 扫描仓库、生成文件、日志、错误响应和备份中的原始测试 Token/幂等键；`scripts/smoke-server.sh` 启动真实独立服务并验证日志、响应、数据库和备份不泄漏敏感值。完整发布流程与 CI 任务见 [release.md](release.md)；存储权限、认证、备份和日志边界见 [security-operations.md](security-operations.md)。
+发布脚本位于 `scripts/package-release.sh`，默认拒绝任何不干净的 Git 工作区；产物写入 `dist/`（不提交），包括二进制/应用、`RELEASE.json`、逐目标及根 `SHA256SUMS`，macOS 在可用时生成 `.zip`。`scripts/verify-release-artifacts.mjs` 校验每个文件哈希与版本/commit；`scripts/check-secrets.sh` 与 `internal/releasecheck` 扫描仓库、未跟踪未忽略文件、生成文件、日志、错误响应和备份中的原始测试 Token/幂等键；`scripts/smoke-server.sh` 扫描临时服务目录中的全部文件（含 `server.stdout`）并 fail-closed。完整发布流程与 CI 任务见 [release.md](release.md)；存储权限、认证、备份和日志边界见 [security-operations.md](security-operations.md)。
 
 ## 检查
 
@@ -238,13 +238,14 @@ make check
 2. `go vet ./...`
 3. `go test ./...`（含备份恢复、迁移、并发竞争、三端一致性、releasecheck 和恢复测试）
 4. 技能同步脚本自测
-5. 仓库秘密扫描（`scripts/check-secrets.sh`）
-6. 前端 `oxlint`
-7. 前端 TypeScript 类型检查
-8. 前端 Vitest 测试（含 IME composition guard、键盘 Todo 流程、390px CSS 与架构边界）
-9. 前端生产构建
-10. OpenAPI 3.1 契约校验
-11. OpenAPI 路径/Scope 一致性、幂等契约与生成客户端漂移检查
+5. 仓库秘密扫描（`scripts/check-secrets.sh`，覆盖未跟踪未忽略文件并 fail-closed）
+6. 发布脚本测试（工作区清洁门禁、未跟踪秘密扫描、`dist/SHA256SUMS` 与 `RELEASE.json` 校验器）
+7. 前端 `oxlint`
+8. 前端 TypeScript 类型检查
+9. 前端 Vitest 测试（含 IME composition guard、键盘 Todo 流程、390px CSS 与架构边界）
+10. 前端生产构建
+11. OpenAPI 3.1 契约校验
+12. OpenAPI 路径/Scope 一致性、幂等契约与生成客户端漂移检查
 
 也可以单独运行：
 
@@ -256,6 +257,7 @@ make test
 make race
 make skills-test
 make secret-scan
+make release-scripts-test
 make smoke-server
 make webview-smoke
 make release-check
@@ -288,7 +290,7 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 | `FLANKER_WEBVIEW_SMOKE` | 未设置 | 仅设为 `1` 时启用临时数据目录的 WebView 烟测 |
 | `FLANKER_WEBVIEW_SMOKE_TIMEOUT` | `90` 秒 | WebView 烟测超时，支持秒整数或 Go 时间长度 |
 
-默认数据目录由 `os.UserConfigDir()` 推导：macOS 为 `~/Library/Application Support/flanker`，Windows 为 `%AppData%\flanker`，Linux 为 `$XDG_CONFIG_HOME/flanker` 或 `~/.config/flanker`。启动时以仅当前用户可访问的权限创建或收紧该目录。日志以 JSON 写入标准错误输出。
+默认数据目录由 `os.UserConfigDir()` 推导：macOS 为 `~/Library/Application Support/flanker`，Windows 为 `%AppData%\flanker`，Linux 为 `$XDG_CONFIG_HOME/flanker` 或 `~/.config/flanker`。Unix 启动时收紧目录为 `0700`、数据库/备份为 `0600`；Windows 依赖用户配置目录继承的每用户 ACL，自定义目录必须位于用户私有位置（Windows 会输出提示，不设置额外 NTFS DACL）。日志以 JSON 写入标准错误输出。
 
 ## 目录边界
 
@@ -328,11 +330,11 @@ scripts/                 技能同步、MCP Inspector、秘密扫描、服务烟
 
 `.github/workflows/ci.yml` 在提交和合并请求上执行：
 
-- Ubuntu Go 格式、静态检查、单元/集成测试、race、秘密扫描、脚本语法与独立服务冒烟
+- Ubuntu Go 格式、静态检查、单元/集成测试、race、秘密扫描、发布脚本/产物校验器测试、脚本语法与独立服务冒烟
 - Windows 纯 Go 内部包、`cmd/flanker-server` 与 `cmd/flanker-backup` 测试（`CGO_ENABLED=0`）
 - 前端 lint、类型检查、Vitest（含 IME、键盘流程、390px、焦点、reduced-motion）与生产构建
-- macOS Wails 桌面构建、绑定漂移检查、WKWebView 真实烟测与桌面产物上传
-- Windows Wails 原生桌面构建、绑定漂移检查、WebView2 真实烟测与桌面产物上传
+- macOS 原生 Wails 桌面构建、清洁工作区门禁、绑定漂移检查、dist/SHA256SUMS 与 RELEASE.json 校验、从 dist app 运行 WKWebView 真实烟测与产物上传
+- Windows 原生 Wails 桌面构建、清洁工作区门禁、绑定漂移检查、dist/SHA256SUMS 与 RELEASE.json 校验、从 dist exe 运行 WebView2 真实烟测与产物上传
 - macOS 技能同步脚本语法、目录替换测试与符号链接校验
 - OpenAPI 3.1 契约校验与生成客户端漂移检查
 

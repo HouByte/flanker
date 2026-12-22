@@ -29,11 +29,11 @@ SERVER_BIN="${1:-}"
 BACKUP_BIN="${2:-}"
 if [ -z "$SERVER_BIN" ]; then
   SERVER_BIN="$TMP_ROOT/flanker-server"
-  go build -trimpath -o "$SERVER_BIN" ./cmd/flanker-server
+  go build -trimpath -o "$(native_path "$SERVER_BIN")" ./cmd/flanker-server
 fi
 if [ -z "$BACKUP_BIN" ]; then
   BACKUP_BIN="$TMP_ROOT/flanker-backup"
-  go build -trimpath -o "$BACKUP_BIN" ./cmd/flanker-backup
+  go build -trimpath -o "$(native_path "$BACKUP_BIN")" ./cmd/flanker-backup
 fi
 
 if [ ! -x "$SERVER_BIN" ]; then
@@ -152,14 +152,19 @@ case "$(uname -s)" in
     ;;
 esac
 
-find "$TMP_ROOT" -type f \( \
-  -name '*.json' -o -name '*.log' -o -name '*.out' -o -name '*.err' -o \
-  -name '*.flanker-backup' -o -name 'flanker.db' -o -name 'flanker.db-wal' -o -name 'flanker.db-shm' \
-\) -print | while IFS= read -r file; do
-  if grep -aFq "$TOKEN" "$file" || grep -aFq "$IDEM" "$file"; then
-    echo "server smoke: raw token or idempotency key leaked into $(basename "$file")" >&2
-    exit 1
-  fi
+find "$TMP_ROOT" -type f -print | while IFS= read -r file; do
+  for secret in "$TOKEN" "$IDEM"; do
+    if grep -aFq "$secret" "$file"; then
+      echo "server smoke: raw token or idempotency key leaked into $file" >&2
+      exit 1
+    else
+      rc=$?
+      if [ "$rc" -ne 1 ]; then
+        echo "server smoke: secret scan failed closed for $file (grep exit $rc)" >&2
+        exit 1
+      fi
+    fi
+  done
 done
 
 echo "server smoke: ok"

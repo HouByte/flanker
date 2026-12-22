@@ -31,7 +31,7 @@ make package-windows
 make package-all
 ```
 
-脚本为 `scripts/package-release.sh`，不接受未知目标。macOS 使用 `wails build -clean -trimpath`；Windows 使用 `wails build -clean -trimpath -webview2 embed`，两个桌面目标都会校验 `frontend/wailsjs` 无生成漂移。Windows 桌面应用不在 macOS/Linux 上伪装成已打包产物：脚本会立即失败并提示使用原生 Windows CI 任务。
+脚本为 `scripts/package-release.sh`，不接受未知目标；每次调用会先清空 `dist/` 再构建，避免把旧提交产物混入校验。`make package-all` 在同一 `dist/` 中依次生成独立服务和当前主机的桌面产物，并最后统一生成根 `dist/SHA256SUMS`。所有发布目标在清除和重建 `dist/` 前运行 `scripts/require-clean-release.sh`：工作区只要存在已修改、未跟踪或未忽略文件就默认拒绝，避免把未提交源码编译进标记为 HEAD 的产物。需要开发态临时构建请使用 `make build`/`make dev` 等非发布命令，不要绕过发布门禁。macOS 使用 `wails build -clean -trimpath`；Windows 使用 `wails build -clean -trimpath -webview2 embed`，两个桌面目标都会校验 `frontend/wailsjs` 无生成漂移。Windows 桌面应用不在 macOS/Linux 上伪装成已打包产物：脚本会立即失败并提示使用原生 Windows CI 任务。
 
 独立服务通过 `CGO_ENABLED=0` 构建 `darwin/arm64`、`darwin/amd64`、`windows/amd64` 和 `linux/amd64`，使用 `-trimpath -buildvcs=true -ldflags "-s -w -buildid="`。相同源码、提交、工具链和锁文件可按相同命令重复构建；构建后 `go version -m` 会验证模块路径。
 
@@ -46,6 +46,7 @@ dist/
     linux-amd64/flanker-server
     <target>/RELEASE.json
     <target>/SHA256SUMS
+  SHA256SUMS                          # 聚合全部目标 artifact/archive/RELEASE.json
   flanker-<version>-macos-<arch>/
     flanker.app/
     RELEASE.json
@@ -57,7 +58,7 @@ dist/
     SHA256SUMS
 ```
 
-`RELEASE.json` 记录版本、组件、目标 OS/架构、产物文件名、SHA-256、提交短/长 SHA、提交时间和 Go/Node 版本。`SHA256SUMS` 可用于发布校验。`dist/` 不提交到版本控制。
+`RELEASE.json` 记录版本、组件、目标 OS/架构、产物文件名、SHA-256、提交短/长 SHA、提交时间和 Go/Node 版本。每个目标目录和 `dist/` 根都有 `SHA256SUMS`；`scripts/verify-release-artifacts.mjs` 会校验每一条哈希、`RELEASE.json` 中的 artifact/archive 哈希、版本和当前 HEAD commit。打包脚本成功后自动运行该校验，`check-release` 也会再次校验。`dist/` 不提交到版本控制。
 
 ## 发布门禁
 
@@ -65,7 +66,7 @@ dist/
 make release-check
 ```
 
-`scripts/check-release.sh` 在 macOS/Windows 上执行：
+发布门禁要求 clean git worktree；请先提交本次源码，再运行该命令。`scripts/check-release.sh` 在 macOS/Windows 上执行：
 
 1. 仓库秘密扫描。
 2. `make check`（格式、vet、Go 测试、技能脚本、前端 lint/typecheck/Vitest/build、OpenAPI lint 与生成漂移）。
@@ -73,7 +74,8 @@ make release-check
 4. 独立服务真实进程冒烟（`scripts/smoke-server.sh`）。
 5. 独立服务多平台打包与当前主机产物冒烟。
 6. 当前主机 Wails 桌面打包、绑定漂移检查。
-7. 当前主机真实 WebView 烟测（`scripts/webview-smoke.sh`）。
+7. 用 `scripts/verify-release-artifacts.mjs` 校验 `dist/SHA256SUMS` 与每个 `RELEASE.json`。
+8. 以 `FLANKER_WEBVIEW_APP_BIN` 指向 dist 中实际打包的 app 二进制运行真实 WebView 烟测（`scripts/webview-smoke.sh`），而不是只测 `build/bin` 的临时产物。
 
 Linux 上运行该门禁只验证独立服务和通用检查；桌面构建与真实 WebView 烟测需要在 macOS 或 Windows 主机/CI 上执行。`make check` 可独立运行；`make smoke-server` 与 `make webview-smoke` 也可单独运行。
 
@@ -84,8 +86,8 @@ Linux 上运行该门禁只验证独立服务和通用检查；桌面构建与�
 - Ubuntu Go：格式、vet、测试、race、秘密扫描、脚本语法与独立服务冒烟。
 - Windows 纯 Go：全部内部包、`cmd/flanker-server` 和 `cmd/flanker-backup` 测试，不依赖 CGO。
 - Frontend：lint、typecheck、Vitest、生产构建。
-- Desktop macOS：原生 Wails 构建、绑定漂移检查、WKWebView 真实烟测与产物上传。
-- Desktop Windows：原生 Wails 构建、绑定漂移检查、WebView2 真实烟测与产物上传。
+- Desktop macOS：原生 Wails 构建、绑定漂移检查、dist 产物校验、从打包 app 运行 WKWebView 真实烟测与产物上传。
+- Desktop Windows：原生 Wails 构建、绑定漂移检查、dist 产物校验、从打包 exe 运行 WebView2 真实烟测与产物上传。
 - OpenAPI：Redocly 校验与生成客户端漂移检查。
 
 macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交互式 WebView，对应 job 会以可诊断日志和非零退出码失败。
@@ -94,9 +96,9 @@ macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交�
 
 - `FLANKER_API_TOKEN` 只从环境读取，服务只保存 SHA-256 哈希，不写入日志、错误响应、数据库或备份。
 - MCP 工具和 REST 错误响应使用稳定错误码，不返回 token、Authorization 头、堆栈、SQL 或内部路径。
-- `scripts/check-secrets.sh` 扫描 tracked 文件中的高置信度凭据模式、未标记的长 Flanker Token、被误提交的 `.env`/密钥文件，以及被误跟踪的 `docs/drafts/`。
+- `scripts/check-secrets.sh` 扫描 tracked + `--others --exclude-standard` 的未跟踪/未忽略源文件，区分 `grep` 退出 0（命中）、1（无命中）、其他（失败关闭）；覆盖高置信度凭据、未标记的长 Flanker Token、被误纳入的 `.env`/密钥文件和被误跟踪的 `docs/drafts/`。
 - `internal/releasecheck` 集成测试使用运行时 sentinel 验证日志、错误体、成功响应、认证存储 `%#v`、备份文件、OpenAPI 生成文件和稳定文档中不出现原始测试 Token 或幂等键。
-- `scripts/smoke-server.sh` 启动真实服务进程，检查成功/错误响应、日志、数据库和备份均不包含原始 Token/幂等键。
+- `scripts/smoke-server.sh` 启动真实服务进程，扫描临时目录内全部文件（包括 `server.stdout`、日志、响应、数据库、备份和 rollback 目录），按 grep 0/1/其他退出码规则确认原始 Token/幂等键不泄漏且扫描失败会关闭失败。
 - `scripts/smoke-server.sh` 与备份命令不启用 shell tracing，避免把认证参数打印到 CI 日志。
 
 更多运行安全边界见 [security-operations.md](security-operations.md)。

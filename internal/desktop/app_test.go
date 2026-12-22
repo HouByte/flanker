@@ -3,9 +3,15 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HouByte/flanker/internal/config"
 	"github.com/HouByte/flanker/internal/eventstream"
@@ -140,6 +146,7 @@ func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 
 func TestWebViewSmokeIsOptInAndReportsChecks(t *testing.T) {
 	t.Setenv(webViewSmokeEnv, "")
+	t.Setenv(webViewSmokeProfileEnv, "")
 	if smoke := newWebViewSmokeFromEnv(nil); smoke != nil {
 		t.Fatal("webview smoke enabled without explicit opt-in")
 	}
@@ -148,20 +155,137 @@ func TestWebViewSmokeIsOptInAndReportsChecks(t *testing.T) {
 	if smoke == nil {
 		t.Fatal("webview smoke was not enabled")
 	}
-	smoke.complete(&webViewSmokeReport{
-		OK: true,
-		Checks: map[string]bool{
-			"composition_guard": true,
-			"scrolling":         true,
-		},
-	}, nil)
+	smoke.complete(validWebViewSmokeReport(), nil)
 	report, err := smoke.wait()
 	if err != nil {
 		t.Fatalf("wait() error = %v", err)
 	}
-	if !report.OK || len(report.Checks) != 2 || !report.Checks["composition_guard"] {
+	if !report.OK || len(report.Checks) != len(webViewSmokeRequiredChecks) || !report.Checks["composition_guard"] {
 		t.Fatalf("report = %+v", report)
 	}
+}
+
+func TestWebViewSmokeReportRequiresEveryCheckAndTrueOK(t *testing.T) {
+	tests := []struct {
+		name   string
+		report *webViewSmokeReport
+		want   string
+	}{
+		{name: "nil report", report: nil, want: "missing"},
+		{name: "empty report", report: &webViewSmokeReport{OK: true, Checks: map[string]bool{}}, want: "no checks"},
+		{name: "ok false", report: func() *webViewSmokeReport {
+			report := validWebViewSmokeReport()
+			report.OK = false
+			return report
+		}(), want: "ok flag"},
+		{name: "missing required check", report: func() *webViewSmokeReport {
+			report := validWebViewSmokeReport()
+			delete(report.Checks, "tag_filter")
+			return report
+		}(), want: "missing required check"},
+		{name: "required check false", report: func() *webViewSmokeReport {
+			report := validWebViewSmokeReport()
+			report.Checks["drag_pointer_selection"] = false
+			return report
+		}(), want: "failed"},
+		{name: "extra check false", report: func() *webViewSmokeReport {
+			report := validWebViewSmokeReport()
+			report.Checks["unexpected_extra"] = false
+			return report
+		}(), want: "unexpected_extra"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateWebViewSmokeReport(tt.report)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("validateWebViewSmokeReport() error = %v, want substring %q", err, tt.want)
+			}
+		})
+	}
+	if err := validateWebViewSmokeReport(validWebViewSmokeReport()); err != nil {
+		t.Fatalf("valid report rejected: %v", err)
+	}
+}
+
+func TestAppStartupArmsSmokeWatchdog(t *testing.T) {
+	smoke := &webViewSmoke{
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		timeout: time.Hour,
+		done:    make(chan struct{}),
+	}
+	app := newApp(nil, nil)
+	app.smoke = smoke
+	app.startup(context.Background())
+	smoke.mu.Lock()
+	armed := smoke.armed
+	smoke.mu.Unlock()
+	if !armed {
+		t.Fatal("App.startup did not arm the WebView smoke watchdog")
+	}
+	smoke.complete(nil, errors.New("test cleanup"))
+}
+
+func TestWebViewSmokeWatchdogQuitsBeforePageReady(t *testing.T) {
+	smoke := &webViewSmoke{
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		timeout: 20 * time.Millisecond,
+		done:    make(chan struct{}),
+	}
+	quit := make(chan struct{}, 1)
+	smoke.armWatchdog(context.Background(), func(context.Context) { quit <- struct{}{} })
+	select {
+	case <-quit:
+	case <-time.After(time.Second):
+		t.Fatal("watchdog did not quit when page ready never arrived")
+	}
+	select {
+	case <-smoke.done:
+	case <-time.After(time.Second):
+		t.Fatal("watchdog did not complete the smoke report")
+	}
+	if _, err := smoke.wait(); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("wait() error = %v, want timeout", err)
+	}
+}
+
+func TestWebViewSmokeOwnsAndCleansTemporaryProfile(t *testing.T) {
+	t.Setenv(webViewSmokeProfileEnv, "")
+	smoke := &webViewSmoke{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), profileDir: ""}
+	if err := smoke.prepareProfile(); err != nil {
+		t.Fatalf("prepareProfile() error = %v", err)
+	}
+	profile := smoke.profileDir
+	if profile == "" {
+		t.Fatal("profile directory was not allocated")
+	}
+	if _, err := os.Stat(profile); err != nil {
+		t.Fatalf("stat temporary profile: %v", err)
+	}
+	if err := smoke.cleanupProfile(); err != nil {
+		t.Fatalf("cleanupProfile() error = %v", err)
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Fatalf("temporary profile still exists: %v", err)
+	}
+}
+
+func TestDesktopWindowUsesSmokeProfileForWindowsWebView(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "webview-profile")
+	opts := desktopWindowOptions(&App{smoke: &webViewSmoke{profileDir: profile}}, nil)
+	if opts.Windows == nil || opts.Windows.WebviewUserDataPath != profile {
+		t.Fatalf("Windows options = %+v, want WebviewUserDataPath %q", opts.Windows, profile)
+	}
+	if normal := desktopWindowOptions(&App{}, nil); normal.Windows != nil {
+		t.Fatalf("normal window unexpectedly set Windows profile: %+v", normal.Windows)
+	}
+}
+
+func validWebViewSmokeReport() *webViewSmokeReport {
+	checks := make(map[string]bool, len(webViewSmokeRequiredChecks))
+	for _, name := range webViewSmokeRequiredChecks {
+		checks[name] = true
+	}
+	return &webViewSmokeReport{OK: true, Checks: checks}
 }
 
 func TestDesktopWindowWiresDomReadySmokeHook(t *testing.T) {

@@ -399,8 +399,8 @@ func TestRestoreRollsBackInstalledReplacementOnFailure(t *testing.T) {
 	shutdownCore(t, stateCore)
 
 	injected := errors.New("injected post-install failure")
-	if _, err := restore(ctx, backupPath, dbPath, RestoreOptions{Clock: clock}, func() error {
-		return injected
+	if _, err := restore(ctx, backupPath, dbPath, RestoreOptions{Clock: clock}, restoreHooks{
+		afterInstall: func() error { return injected },
 	}); !errors.Is(err, injected) {
 		t.Fatalf("restore() error = %v, want injected failure", err)
 	}
@@ -739,4 +739,307 @@ func reminderRows(t *testing.T, ctx context.Context, db *sqlite.DB) []string {
 		result = append(result, row)
 	}
 	return result
+}
+
+func TestRestoreCrashRecoveryAtEveryRenameBoundary(t *testing.T) {
+	cases := []struct {
+		name  string
+		hooks func() restoreHooks
+		crash bool
+	}{
+		{
+			name: "before moving old files",
+			hooks: func() restoreHooks {
+				return restoreHooks{beforeMoveOld: func() error { return errSimulatedRestoreCrash }}
+			},
+			crash: true,
+		},
+		{
+			name: "after moving main database file",
+			hooks: func() restoreHooks {
+				return restoreHooks{afterMoveOldFile: func(string) error { return errSimulatedRestoreCrash }}
+			},
+			crash: true,
+		},
+		{
+			name: "after moving all old files",
+			hooks: func() restoreHooks {
+				return restoreHooks{afterMoveOld: func() error { return errSimulatedRestoreCrash }}
+			},
+			crash: true,
+		},
+		{
+			name: "before installing new database",
+			hooks: func() restoreHooks {
+				return restoreHooks{beforeInstall: func() error { return errSimulatedRestoreCrash }}
+			},
+			crash: true,
+		},
+		{
+			name: "after installing new database",
+			hooks: func() restoreHooks {
+				return restoreHooks{afterInstall: func() error { return errSimulatedRestoreCrash }}
+			},
+			crash: true,
+		},
+		{
+			name: "crash at verification boundary",
+			hooks: func() restoreHooks {
+				return restoreHooks{beforeVerify: func() error { return errSimulatedRestoreCrash }}
+			},
+			crash: true,
+		},
+		{
+			name: "verification failure after install",
+			hooks: func() restoreHooks {
+				return restoreHooks{beforeVerify: func() error { return errors.New("injected verification failure") }}
+			},
+			crash: false,
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			fixture := newRestoreCrashFixture(t)
+			_, err := restore(ctx, fixture.backupPath, fixture.dbPath, RestoreOptions{Clock: fixture.clock}, tt.hooks())
+			if err == nil {
+				t.Fatal("restore() succeeded, want injected failure")
+			}
+			if tt.crash && !errors.Is(err, errSimulatedRestoreCrash) {
+				t.Fatalf("restore() error = %v, want simulated crash", err)
+			}
+			if !tt.crash && !strings.Contains(err.Error(), "injected verification failure") {
+				t.Fatalf("restore() error = %v, want verification failure", err)
+			}
+
+			journalPath := sqlite.RestoreJournalPath(fixture.dbPath)
+			_, journalErr := os.Stat(journalPath)
+			if tt.crash {
+				if journalErr != nil {
+					t.Fatalf("crash left no recovery journal: %v", journalErr)
+				}
+				if runtime.GOOS != "windows" {
+					info, statErr := os.Stat(journalPath)
+					if statErr != nil || info.Mode().Perm() != 0o600 {
+						t.Fatalf("journal permissions = %v, err=%v", info, statErr)
+					}
+				}
+			} else {
+				if !errors.Is(journalErr, os.ErrNotExist) {
+					t.Fatalf("journal remained after in-process recovery: err=%v", journalErr)
+				}
+			}
+
+			// Core.Open is the restart path: it must recover the journal before SQLite can create a new file.
+			recovered, openErr := core.Open(ctx, config.Config{DataDir: fixture.dataDir}, core.Options{Clock: fixture.clock})
+			if openErr != nil {
+				t.Fatalf("core.Open() recovery error = %v", openErr)
+			}
+			assertCoreTodoTitle(t, recovered, "备份后变化")
+			shutdownCore(t, recovered)
+
+			if _, statErr := os.Stat(journalPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("recovery journal still exists after Core.Open: %v", statErr)
+			}
+			integrityDB, err := sqlite.Open(ctx, fixture.dbPath)
+			if err != nil {
+				t.Fatalf("open recovered database: %v", err)
+			}
+			if err := sqlite.CheckIntegrity(ctx, integrityDB); err != nil {
+				_ = integrityDB.Close()
+				t.Fatalf("recovered database integrity: %v", err)
+			}
+			_ = integrityDB.Close()
+		})
+	}
+}
+
+func TestRestoreEntryRecoversPendingJournalBeforeRestoring(t *testing.T) {
+	ctx := context.Background()
+	fixture := newRestoreCrashFixture(t)
+	if _, err := restore(ctx, fixture.backupPath, fixture.dbPath, RestoreOptions{Clock: fixture.clock}, restoreHooks{
+		afterInstall: func() error { return errSimulatedRestoreCrash },
+	}); !errors.Is(err, errSimulatedRestoreCrash) {
+		t.Fatalf("simulated restore error = %v", err)
+	}
+	if _, err := os.Stat(sqlite.RestoreJournalPath(fixture.dbPath)); err != nil {
+		t.Fatalf("expected pending journal: %v", err)
+	}
+
+	result, err := Restore(ctx, fixture.backupPath, fixture.dbPath, RestoreOptions{Clock: fixture.clock})
+	if err != nil {
+		t.Fatalf("Restore() after pending journal error = %v", err)
+	}
+	if result.SchemaVersion < 1 {
+		t.Fatalf("restored schema version = %d", result.SchemaVersion)
+	}
+	if _, err := os.Stat(sqlite.RestoreJournalPath(fixture.dbPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal remains after second restore: %v", err)
+	}
+	restored, err := core.Open(ctx, config.Config{DataDir: fixture.dataDir}, core.Options{Clock: fixture.clock})
+	if err != nil {
+		t.Fatalf("core.Open() after second restore: %v", err)
+	}
+	assertCoreTodoTitle(t, restored, "当前目标")
+	shutdownCore(t, restored)
+}
+
+func TestRestoreJournalRecordsTargetRollbackAndStage(t *testing.T) {
+	ctx := context.Background()
+	fixture := newRestoreCrashFixture(t)
+	var captured sqlite.RestoreJournal
+	_, err := restore(ctx, fixture.backupPath, fixture.dbPath, RestoreOptions{Clock: fixture.clock}, restoreHooks{
+		beforeMoveOld: func() error {
+			journal, found, readErr := sqlite.ReadRestoreJournal(ctx, fixture.dbPath)
+			if readErr != nil {
+				return readErr
+			}
+			if !found {
+				return errors.New("restore journal was not written before moving old files")
+			}
+			captured = journal
+			return errSimulatedRestoreCrash
+		},
+	})
+	if !errors.Is(err, errSimulatedRestoreCrash) {
+		t.Fatalf("restore() error = %v, want simulated crash", err)
+	}
+	if captured.Phase != "prepared" || captured.TargetName != filepath.Base(fixture.dbPath) || !captured.HadTarget || !strings.HasPrefix(captured.StageDir, ".flanker-restore-") || !strings.HasPrefix(captured.RollbackDir, filepath.Base(fixture.dbPath)+".rollback-") {
+		t.Fatalf("captured journal = %+v", captured)
+	}
+	if _, err := sqlite.RecoverPendingRestore(ctx, fixture.dbPath); err != nil {
+		t.Fatalf("RecoverPendingRestore() error = %v", err)
+	}
+}
+
+func TestVerifyRejectsMissingRequiredColumnWithValidChecksum(t *testing.T) {
+	ctx := context.Background()
+	clock := fixedClock{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)}
+	dataDir := filepath.Join(t.TempDir(), "source-data")
+	local, err := core.Open(ctx, config.Config{DataDir: dataDir}, core.Options{Clock: clock})
+	if err != nil {
+		t.Fatalf("core.Open() error = %v", err)
+	}
+	invokeCapability(t, local, todo.CapabilityTodoCreate, "verify-column-create", map[string]any{"title": "列校验"})
+	shutdownCore(t, local)
+
+	dbPath := filepath.Join(dataDir, "flanker.db")
+	mutatedPath := filepath.Join(t.TempDir(), "mutated.sqlite")
+	copyFile(t, dbPath, mutatedPath)
+	mutated, err := sqlite.Open(ctx, mutatedPath)
+	if err != nil {
+		t.Fatalf("open mutated database: %v", err)
+	}
+	if err := mutated.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE todos DROP COLUMN note`)
+		return err
+	}); err != nil {
+		_ = mutated.Close()
+		t.Fatalf("drop todos.note: %v", err)
+	}
+	if err := sqlite.Checkpoint(ctx, mutated); err != nil {
+		_ = mutated.Close()
+		t.Fatalf("checkpoint mutated database: %v", err)
+	}
+	if err := mutated.Close(); err != nil {
+		t.Fatalf("close mutated database: %v", err)
+	}
+	latestVersion, err := sqlite.LatestMigrationVersion()
+	if err != nil {
+		t.Fatalf("LatestMigrationVersion() error = %v", err)
+	}
+	backupPath := filepath.Join(t.TempDir(), "missing-column.flanker-backup")
+	writeContainerFromDatabase(t, mutatedPath, backupPath, latestVersion)
+
+	if _, err := Verify(ctx, backupPath); !errors.Is(err, ErrInvalidBackup) {
+		t.Fatalf("Verify() error = %v, want ErrInvalidBackup", err)
+	}
+	targetPath := filepath.Join(t.TempDir(), "target", "flanker.db")
+	if _, err := Restore(ctx, backupPath, targetPath, RestoreOptions{Clock: clock}); !errors.Is(err, ErrInvalidBackup) {
+		t.Fatalf("Restore() error = %v, want ErrInvalidBackup", err)
+	}
+	if _, err := os.Stat(targetPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Restore() created target after invalid backup: %v", err)
+	}
+}
+
+type restoreCrashFixture struct {
+	dataDir    string
+	dbPath     string
+	backupPath string
+	clock      fixedClock
+}
+
+func newRestoreCrashFixture(t *testing.T) restoreCrashFixture {
+	t.Helper()
+	ctx := context.Background()
+	clock := fixedClock{now: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	local, err := core.Open(ctx, config.Config{DataDir: dataDir}, core.Options{Clock: clock})
+	if err != nil {
+		t.Fatalf("core.Open() error = %v", err)
+	}
+	created := decodeDTO[todo.TodoDTO](t, invokeCapability(t, local, todo.CapabilityTodoCreate, "crash-fixture-create", map[string]any{
+		"title": "当前目标",
+	}))
+	shutdownCore(t, local)
+
+	dbPath := filepath.Join(dataDir, "flanker.db")
+	backupPath := filepath.Join(t.TempDir(), "crash-fixture.flanker-backup")
+	if _, err := Create(ctx, dbPath, backupPath, CreateOptions{Clock: clock}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	current, err := core.Open(ctx, config.Config{DataDir: dataDir}, core.Options{Clock: clock})
+	if err != nil {
+		t.Fatalf("reopen core for current state: %v", err)
+	}
+	invokeCapability(t, current, todo.CapabilityTodoUpdate, "crash-fixture-update", map[string]any{
+		"todo_id":           created.ID,
+		"expected_revision": 1,
+		"title":             "备份后变化",
+	})
+	shutdownCore(t, current)
+	return restoreCrashFixture{dataDir: dataDir, dbPath: dbPath, backupPath: backupPath, clock: clock}
+}
+
+func assertCoreTodoTitle(t *testing.T, local *core.Core, want string) {
+	t.Helper()
+	page := decodeDTO[todo.TodoPageDTO](t, invokeCapability(t, local, todo.CapabilityTodoList, "", map[string]any{}))
+	if len(page.Items) != 1 || page.Items[0].Title != want {
+		t.Fatalf("Todo page = %+v, want one item titled %q", page, want)
+	}
+}
+
+func copyFile(t *testing.T, source, destination string) {
+	t.Helper()
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatalf("read %s: %v", source, err)
+	}
+	if err := os.WriteFile(destination, data, 0o600); err != nil {
+		t.Fatalf("write %s: %v", destination, err)
+	}
+}
+
+func TestCoreOpenRefusesToIgnoreCorruptRestoreJournal(t *testing.T) {
+	ctx := context.Background()
+	fixture := newRestoreCrashFixture(t)
+	journalPath := sqlite.RestoreJournalPath(fixture.dbPath)
+	if err := os.WriteFile(journalPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatalf("write corrupt journal: %v", err)
+	}
+	if _, err := core.Open(ctx, config.Config{DataDir: fixture.dataDir}, core.Options{Clock: fixture.clock}); err == nil {
+		t.Fatal("core.Open() ignored a corrupt restore journal")
+	}
+	if err := os.Remove(journalPath); err != nil {
+		t.Fatalf("remove corrupt journal: %v", err)
+	}
+	recovered, err := core.Open(ctx, config.Config{DataDir: fixture.dataDir}, core.Options{Clock: fixture.clock})
+	if err != nil {
+		t.Fatalf("core.Open() after journal removal: %v", err)
+	}
+	assertCoreTodoTitle(t, recovered, "备份后变化")
+	shutdownCore(t, recovered)
 }

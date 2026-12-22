@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runCreate(args []string, stdout, stderr io.Writer) int {
+	warnWindowsDirectoryACL(stderr)
 	flags := flag.NewFlagSet("create", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Flanker data directory (defaults to FLANKER_DATA_DIR or OS user config)")
@@ -114,6 +116,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 }
 
 func runRestore(args []string, stdout, stderr io.Writer) int {
+	warnWindowsDirectoryACL(stderr)
 	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Flanker data directory (defaults to FLANKER_DATA_DIR or OS user config)")
@@ -175,6 +178,12 @@ func ensurePrivateDirectory(path string) error {
 		return err
 	}
 	return os.Chmod(path, 0o700)
+}
+
+func warnWindowsDirectoryACL(writer io.Writer) {
+	if runtime.GOOS == "windows" {
+		fmt.Fprintln(writer, "flanker-backup: Windows mode bits are not enforced; keep database and backup directories inside a user-private folder")
+	}
 }
 
 func writeUsage(writer io.Writer) {

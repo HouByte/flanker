@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: setup fmt fmt-check vet test race skills-test secret-scan frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build smoke-server webview-smoke release-check package-server package-macos package-windows package-all
+.PHONY: setup fmt fmt-check vet test race skills-test secret-scan release-scripts-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build smoke-server webview-smoke release-check package-server package-macos package-windows package-all
 
 setup:
 	go mod download
@@ -33,6 +33,10 @@ skills-test:
 secret-scan:
 	./scripts/check-secrets.sh
 
+release-scripts-test:
+	./scripts/test-release-scripts.sh
+	node --test scripts/test-release-artifacts.mjs
+
 frontend-lint:
 	npm --prefix frontend run lint
 
@@ -57,7 +61,7 @@ openapi-check:
 server:
 	go run ./cmd/flanker-server
 
-check: fmt-check vet test skills-test secret-scan frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-check
+check: fmt-check vet test skills-test secret-scan release-scripts-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-check
 
 dev:
 	wails dev

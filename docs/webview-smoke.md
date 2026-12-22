@@ -11,9 +11,10 @@ make webview-smoke
 该命令在 macOS 或 Windows 上构建 Wails 应用，然后在真实 WKWebView/WebView2 中运行烟测。脚本会：
 
 - 设置 `FLANKER_WEBVIEW_SMOKE=1`。
-- 设置 `FLANKER_DATA_DIR` 为权限 `0700` 的临时目录。
-- 运行结束后检查临时数据库已创建且权限为 `0600`。
-- 根据应用进程退出码判断通过或失败；失败时退出非零。
+- 设置 `FLANKER_DATA_DIR` 为临时目录（Unix 上检查/收紧为 `0700`；Windows 依赖临时用户目录 ACL）。
+- 设置 `FLANKER_WEBVIEW_PROFILE_DIR` 为临时 WebView profile 目录；Windows 使用 `WebviewUserDataPath` 指向该目录，退出后清理。
+- 运行结束后确认临时数据库已创建（Unix 上检查 `0600`），并明确清理临时 profile 和 data 目录。
+- 根据应用进程退出码判断通过或失败；失败时退出非零。脚本另有外部超时和进程终止清理，CI job 设置 `timeout-minutes`。
 
 可单独运行已构建应用：
 
@@ -24,12 +25,13 @@ FLANKER_WEBVIEW_SMOKE=1 FLANKER_WEBVIEW_SMOKE_TIMEOUT=90 \
   ./build/bin/flanker.app/Contents/MacOS/flanker
 ```
 
-Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受秒整数或 Go 时长（如 `90s`），默认 `90s`。可用 `FLANKER_WEBVIEW_APP_BIN` 指定已打包的应用可执行文件，并配合 `FLANKER_WEBVIEW_SMOKE_SKIP_BUILD=1` 直接验证发布产物。
+Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受秒整数或 Go 时长（如 `90s`），默认 `90s`；脚本层 `FLANKER_WEBVIEW_SMOKE_EXTERNAL_TIMEOUT` 默认 `150` 秒，在应用无法自行退出时终止并清理进程。可用 `FLANKER_WEBVIEW_APP_BIN` 指定已打包的应用可执行文件，并配合 `FLANKER_WEBVIEW_SMOKE_SKIP_BUILD=1` 直接验证 dist 发布产物。
 
 ## Go 与前端边界
 
 - Go 侧在 Wails `OnDomReady` 时注册 `flanker:webview-smoke` 事件并注入内嵌脚本；脚本通过 `window.runtime.EventsEmit` 把 JSON 结果送回 Go。
-- Go 侧验证报告包含全部检查且结果为真，然后结束进程；超时、解码失败或任一检查失败都会让 `desktop.Run` 返回错误，主程序以非零退出。
+- Go 侧要求 `report.ok=true`、全部必需检查 key 存在且为 true；缺项、空报告、额外 false、报告失败或 `ok` 为 false 都会拒绝，超时、解码失败或任一检查失败都会让 `desktop.Run` 返回错误，主程序以非零退出。
+- Watchdog 在 `OnStartup` 立即启动，即使页面 ready 事件没有到达也会超时退出；脚本在 WebView 外还有独立外部超时。
 - 正常启动不注入脚本、不注册烟测监听、不创建烟测数据。
 - 烟测数据是临时数据库中的真实 Todo；它不写在 React 组件里，也不进入生产数据目录。
 - 组件仍不直接调用 `window.go` 或 `window.runtime`；运行时绑定只出现在 Wails 适配层和 Go 注入的烟测脚本中。
@@ -38,14 +40,25 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 
 脚本在当前真实 WebView 中检查：
 
-1. 本地核心连接就绪。
-2. 中文输入组合期间按 Enter 不创建 Todo（IME composition guard）。
-3. 组合结束后用 Quick Create 创建中文 Todo 和 `#标签`，并清空输入。
-4. 收起全局导航、收起项目与会话栏，并在视图切换后保持持久化状态。
-5. `⌘K` / `Ctrl+K` 打开命令面板，`Esc` 关闭；`⌘,` / `Ctrl+,` 打开设置。
-6. 标签管理模态对话框打开、接收焦点，并由 `Esc` 关闭。
-7. 创建足够条目后滚动 Todo 工作区，确认滚动位置改变。
-8. 将窗口缩到 390px，确认窄屏模式和页面无水平溢出。
+必需检查集合如下，共 17 项：
+
+1. `connection_ready`：本地核心连接就绪。
+2. `composition_guard`：中文输入组合期间按 Enter 不创建 Todo。
+3. `quick_create_unicode`：组合结束后 Quick Create 创建中文 Todo 和 `#标签`，并清空输入。
+4. `tag_filter`：用真实 `#冒烟` 标签筛选 Todo、验证结果并清除筛选。
+5. `drag_pointer_selection`：验证 WebView 的 pointer、drag 和文本 Selection/Range 事件链路（产品暂时没有拖拽排序，但事件链不能静默跳过）。
+6. `nav_collapse_persistence`：全局导航收起状态持久化。
+7. `pane_collapse_persistence`：项目与会话栏收起状态在视图切换后保持。
+8. `shortcut_meta_k`：`⌘K` 打开命令面板。
+9. `shortcut_ctrl_k`：`Ctrl+K` 打开命令面板。
+10. `shortcut_meta_comma`：`⌘,` 打开设置。
+11. `shortcut_ctrl_comma`：`Ctrl+,` 打开设置。
+12. `command_palette_escape`：命令面板由 `Esc` 关闭。
+13. `dialog_escape`：标签管理模态对话框接收焦点并由 `Esc` 关闭。
+14. `scrolling`：创建足够条目后滚动 Todo 工作区，确认滚动位置改变。
+15. `window_resize`：`WindowSetSize(390, 700)` 必须存在并生效，确认窗口缩到 390px、导航为窄屏状态、rail 宽度不超过 61px；缺失 API 直接失败。
+16. `responsive_390_no_overflow`：390px 下页面无水平溢出且 rail 宽度受约束。
+17. `preferences_restored`：脚本开始前保存 `flanker.workbench.preferences.v1` 原始值，结束或失败后恢复并校验。
 
 测试用临时数据目录可能包含新建 Todo，但不会写入生产 Workspace。
 
@@ -63,9 +76,11 @@ CI 在 `macos-latest` 和 `windows-latest` 分别执行原生 Wails 构建与冒
 
 以下项目无法由脚本稳定模拟，发布前需在目标系统手动确认：
 
-- 使用真实系统输入法输入中文，确认候选词选择、上屏、退格和组合期间 Enter 行为正常。
-- 用鼠标/触控板拖动选择文本、拖拽选区、滚动惯性，以及高 DPI 缩放下的文字与控件命中。
+自动烟测用合成 DOM 事件验证事件链，不等同于人工系统手势；以下项目仍需在目标系统确认：
+
+- 使用真实系统输入法（中文 IME）输入，确认候选词选择、上屏、退格和组合期间 Enter 行为正常。
+- 用真实鼠标/触控板进行拖动、文本选择、拖拽选区和滚动惯性，以及高 DPI 缩放下的文字与控件命中；脚本的合成 pointer/drag/selection 事件不替代这些系统手势。
 - 在系统浅色/深色外观之间切换，确认界面实时跟随且无残留暗色/亮色表面。
 - 开启系统“减少动态效果”，确认过渡和其他动效降级，界面无阻塞。
 - 使用键盘 Tab/Shift+Tab 走完 Todo 创建、检查器、完成、撤销、标签弹窗和命令面板，确认焦点可见、焦点不丢失。
-- 检查 macOS 菜单栏/关闭按钮与 Windows 窗口最小宽度 390px 下的实际布局。
+- 在真实 Windows WebView2 和 macOS WKWebView 窗口上确认 390px 最小宽度、标题栏/关闭按钮和临时 profile 清理；真实 Windows 实机行为不能仅由 macOS 本地烟测替代。

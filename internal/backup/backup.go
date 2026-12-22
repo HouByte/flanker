@@ -36,7 +36,24 @@ var (
 	ErrInvalidBackup = errors.New("invalid backup")
 	// ErrBackupExists means Create refused to overwrite an existing destination.
 	ErrBackupExists = errors.New("backup destination already exists")
+
+	errSimulatedRestoreCrash = errors.New("simulated restore crash")
 )
+
+type restoreHooks struct {
+	beforeMoveOld    func() error
+	afterMoveOldFile func(string) error
+	afterMoveOld     func() error
+	beforeInstall    func() error
+	afterInstall     func() error
+	beforeVerify     func() error
+	afterVerify      func() error
+}
+
+type databasePreflight struct {
+	SchemaVersion int
+	Migrated      bool
+}
 
 // Metadata describes one embedded SQLite snapshot without exposing source paths.
 type Metadata struct {
@@ -101,6 +118,9 @@ func Create(ctx context.Context, sourcePath, destinationPath string, options Cre
 	sourceAbs, err := filepath.Abs(sourcePath)
 	if err != nil {
 		return CreateResult{}, fault.Wrap(err, "resolve source database path")
+	}
+	if _, err := sqlite.RecoverPendingRestore(ctx, sourceAbs); err != nil {
+		return CreateResult{}, fault.Wrap(err, "recover interrupted database restore before backup")
 	}
 	destinationAbs, err := filepath.Abs(destinationPath)
 	if err != nil {
@@ -183,7 +203,7 @@ func Create(ctx context.Context, sourcePath, destinationPath string, options Cre
 	return CreateResult{Path: destinationAbs, Metadata: metadata}, nil
 }
 
-// Verify checks the container, checksum, SQLite integrity, and schema compatibility without modifying the backup.
+// Verify checks the container, checksum, SQLite integrity, schema compatibility, and derived projections.
 func Verify(ctx context.Context, backupPath string) (Verification, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -207,8 +227,22 @@ func Verify(ctx context.Context, backupPath string) (Verification, error) {
 	if err != nil {
 		return Verification{}, err
 	}
-	if err := validateExistingSnapshot(ctx, snapshotPath, metadata); err != nil {
-		return Verification{}, err
+	db, err := sqlite.Open(ctx, snapshotPath)
+	if err != nil {
+		return Verification{}, fault.Wrap(err, "open backup snapshot for verification")
+	}
+	preflightErr := func() error {
+		if _, err := preflightRestoredDatabase(ctx, db, metadata, platform.NewULIDGenerator(), time.Now()); err != nil {
+			return err
+		}
+		return sqlite.Checkpoint(ctx, db)
+	}()
+	closeErr := db.Close()
+	if preflightErr != nil {
+		return Verification{}, preflightErr
+	}
+	if closeErr != nil {
+		return Verification{}, fault.Wrap(closeErr, "close verified backup snapshot")
 	}
 	return Verification{Path: absolute, Metadata: metadata, Integrity: "ok"}, nil
 }
@@ -216,10 +250,15 @@ func Verify(ctx context.Context, backupPath string) (Verification, error) {
 // Restore atomically replaces dbPath with a backup after validating, migrating, and rebuilding derived projections.
 // The caller must stop the desktop app and standalone server before invoking Restore.
 func Restore(ctx context.Context, backupPath, dbPath string, options RestoreOptions) (RestoreResult, error) {
-	return restore(ctx, backupPath, dbPath, options, nil)
+	return restore(ctx, backupPath, dbPath, options, restoreHooks{})
 }
 
-func restore(ctx context.Context, backupPath, dbPath string, options RestoreOptions, postInstallHook func() error) (RestoreResult, error) {
+func restore(
+	ctx context.Context,
+	backupPath, dbPath string,
+	options RestoreOptions,
+	hooks restoreHooks,
+) (result RestoreResult, retErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -246,6 +285,9 @@ func restore(ctx context.Context, backupPath, dbPath string, options RestoreOpti
 	}
 	if backupAbs == targetAbs {
 		return RestoreResult{}, errors.New("backup and target database paths must differ")
+	}
+	if _, err := sqlite.RecoverPendingRestore(ctx, targetAbs); err != nil {
+		return RestoreResult{}, fault.Wrap(err, "recover previous interrupted database restore")
 	}
 	parent := filepath.Dir(targetAbs)
 	if err := os.MkdirAll(parent, 0o700); err != nil {
@@ -280,55 +322,17 @@ func restore(ctx context.Context, backupPath, dbPath string, options RestoreOpti
 	if err != nil {
 		return RestoreResult{}, fault.Wrap(err, "open staging database")
 	}
-	closeStage := func() error {
-		if err := sqlite.Checkpoint(ctx, stageDB); err != nil {
-			_ = stageDB.Close()
-			return fault.Wrap(err, "checkpoint restored database")
-		}
-		return stageDB.Close()
-	}
-	if err := sqlite.CheckIntegrity(ctx, stageDB); err != nil {
-		_ = stageDB.Close()
-		return RestoreResult{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
-	actualVersion, err := sqlite.DatabaseSchemaVersion(ctx, stageDB)
+	preflight, err := preflightRestoredDatabase(ctx, stageDB, metadata, options.IDs, options.Clock.Now())
 	if err != nil {
 		_ = stageDB.Close()
 		return RestoreResult{}, err
 	}
-	if actualVersion != metadata.SchemaVersion {
+	if err := sqlite.Checkpoint(ctx, stageDB); err != nil {
 		_ = stageDB.Close()
-		return RestoreResult{}, fmt.Errorf("%w: metadata schema %d does not match database schema %d", ErrInvalidBackup, metadata.SchemaVersion, actualVersion)
+		return RestoreResult{}, fault.Wrap(err, "checkpoint restored database")
 	}
-	if err := sqlite.ValidateRequiredSchema(ctx, stageDB, actualVersion); err != nil {
-		_ = stageDB.Close()
-		return RestoreResult{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
-	}
-
-	migrated := false
-	restoredVersion := actualVersion
-	if actualVersion < latestVersion {
-		if err := sqlite.Migrate(ctx, stageDB); err != nil {
-			_ = stageDB.Close()
-			return RestoreResult{}, fault.Wrap(err, "migrate restored database")
-		}
-		migrated = true
-		restoredVersion = latestVersion
-	}
-	if err := sqlite.NewTodoStore(stageDB, options.IDs).RebuildSearch(ctx, nil); err != nil {
-		_ = stageDB.Close()
-		return RestoreResult{}, fault.Wrap(err, "rebuild restored Todo search projection")
-	}
-	if _, err := sqlite.NewReminderStore(stageDB, options.IDs).Rebuild(ctx, options.Clock.Now()); err != nil {
-		_ = stageDB.Close()
-		return RestoreResult{}, fault.Wrap(err, "rebuild restored reminder projection")
-	}
-	if err := sqlite.CheckIntegrity(ctx, stageDB); err != nil {
-		_ = stageDB.Close()
-		return RestoreResult{}, fault.Wrap(err, "verify restored database")
-	}
-	if err := closeStage(); err != nil {
-		return RestoreResult{}, err
+	if err := stageDB.Close(); err != nil {
+		return RestoreResult{}, fault.Wrap(err, "close restored database stage")
 	}
 	if err := removeSQLiteSidecars(stagePath); err != nil {
 		return RestoreResult{}, fault.Wrap(err, "remove staging SQLite sidecars")
@@ -340,20 +344,25 @@ func restore(ctx context.Context, backupPath, dbPath string, options RestoreOpti
 		return RestoreResult{}, err
 	}
 
-	backupVerification := Verification{Path: backupAbs, Metadata: metadata, Integrity: "ok"}
-	result := RestoreResult{
-		Backup:           backupVerification,
-		SchemaVersion:    restoredVersion,
-		Migrated:         migrated,
+	result = RestoreResult{
+		Backup: Verification{
+			Path:      backupAbs,
+			Metadata:  metadata,
+			Integrity: "ok",
+		},
+		SchemaVersion:    preflight.SchemaVersion,
+		Migrated:         preflight.Migrated,
 		RebuiltSearch:    true,
 		RebuiltReminders: true,
 	}
 
-	var (
-		rollbackDir   string
-		movedOLDFiles []string
-	)
-	if _, statErr := os.Stat(targetAbs); statErr == nil {
+	_, statErr := os.Stat(targetAbs)
+	hadTarget := statErr == nil
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return RestoreResult{}, fault.Wrap(statErr, "inspect target database")
+	}
+	rollbackDir := ""
+	if hadTarget {
 		rollbackDir, err = uniqueRollbackDir(targetAbs, options.Clock.Now())
 		if err != nil {
 			return RestoreResult{}, err
@@ -364,72 +373,193 @@ func restore(ctx context.Context, backupPath, dbPath string, options RestoreOpti
 		rollbackBackup := filepath.Join(rollbackDir, "current.flanker-backup")
 		if _, backupErr := Create(ctx, targetAbs, rollbackBackup, CreateOptions{Clock: options.Clock}); backupErr == nil {
 			result.RollbackBackup = rollbackBackup
-		} else if !errors.Is(backupErr, ErrBackupExists) {
-			// A corrupt active database still gets raw rollback files below.
-			_ = backupErr
-		}
-		movedOLDFiles, err = moveExistingDatabaseFiles(targetAbs, rollbackDir)
-		if err != nil {
-			return RestoreResult{}, err
 		}
 		result.RollbackDir = rollbackDir
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return RestoreResult{}, fault.Wrap(statErr, "inspect target database")
 	}
 
+	journal := sqlite.RestoreJournal{
+		RollbackDir: filepath.Base(rollbackDir),
+		StageDir:    filepath.Base(stageDir),
+		StageFile:   filepath.Base(stagePath),
+		HadTarget:   hadTarget,
+		CreatedAtMs: platform.UnixMillis(platform.NormalizeTime(options.Clock.Now())),
+	}
+	if !hadTarget {
+		journal.RollbackDir = ""
+	}
+	if err := sqlite.WriteRestoreJournal(ctx, targetAbs, journal); err != nil {
+		return RestoreResult{}, fault.Wrap(err, "write restore journal")
+	}
+	journalWritten := true
+	defer func() {
+		if retErr == nil || !journalWritten || errors.Is(retErr, errSimulatedRestoreCrash) {
+			return
+		}
+		if _, recoveryErr := sqlite.RecoverPendingRestore(context.WithoutCancel(ctx), targetAbs); recoveryErr != nil {
+			retErr = errors.Join(retErr, fault.Wrap(recoveryErr, "recover failed database restore"))
+		}
+	}()
+
+	if err := callRestoreHook(hooks.beforeMoveOld); err != nil {
+		return result, err
+	}
+	if hadTarget {
+		if err := moveDatabaseFilesToRollback(targetAbs, rollbackDir, hooks.afterMoveOldFile); err != nil {
+			return result, err
+		}
+		if err := syncDir(rollbackDir); err != nil {
+			return result, err
+		}
+		if err := syncDir(parent); err != nil {
+			return result, err
+		}
+	}
+	if err := callRestoreHook(hooks.afterMoveOld); err != nil {
+		return result, err
+	}
 	if err := removeSQLiteSidecars(targetAbs); err != nil {
-		restoreErr := restoreMovedFiles(targetAbs, rollbackDir, movedOLDFiles)
-		return RestoreResult{}, errors.Join(fault.Wrap(err, "remove stale SQLite sidecars"), restoreErr)
+		return result, fault.Wrap(err, "remove stale SQLite sidecars")
+	}
+	if err := callRestoreHook(hooks.beforeInstall); err != nil {
+		return result, err
 	}
 	if err := os.Rename(stagePath, targetAbs); err != nil {
-		restoreErr := restoreMovedFiles(targetAbs, rollbackDir, movedOLDFiles)
-		return RestoreResult{}, errors.Join(fault.Wrap(err, "install restored database"), restoreErr)
+		return result, fault.Wrap(err, "install restored database")
 	}
-	if postInstallHook != nil {
-		if hookErr := postInstallHook(); hookErr != nil {
-			_ = removeSQLiteSidecars(targetAbs)
-			_ = os.Remove(targetAbs)
-			restoreErr := restoreMovedFiles(targetAbs, rollbackDir, movedOLDFiles)
-			return RestoreResult{}, errors.Join(hookErr, restoreErr)
-		}
+	if err := syncDir(parent); err != nil {
+		return result, err
+	}
+	if err := callRestoreHook(hooks.afterInstall); err != nil {
+		return result, err
+	}
+	if err := callRestoreHook(hooks.beforeVerify); err != nil {
+		return result, err
+	}
+	if err := verifyInstalledDatabase(ctx, targetAbs, preflight.SchemaVersion); err != nil {
+		return result, fault.Wrap(err, "verify installed database")
+	}
+	if err := callRestoreHook(hooks.afterVerify); err != nil {
+		return result, err
+	}
+	if err := sqlite.RemoveRestoreJournal(ctx, targetAbs); err != nil {
+		return result, fault.Wrap(err, "remove restore journal")
+	}
+	journalWritten = false
+	return result, nil
+}
+
+func preflightRestoredDatabase(
+	ctx context.Context,
+	db *sqlite.DB,
+	metadata Metadata,
+	ids platform.Generator,
+	now time.Time,
+) (databasePreflight, error) {
+	if ids == nil {
+		ids = platform.NewULIDGenerator()
+	}
+	if err := sqlite.CheckIntegrity(ctx, db); err != nil {
+		return databasePreflight{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+	}
+	actualVersion, err := sqlite.DatabaseSchemaVersion(ctx, db)
+	if err != nil {
+		return databasePreflight{}, err
+	}
+	if actualVersion != metadata.SchemaVersion {
+		return databasePreflight{}, fmt.Errorf("%w: metadata schema %d does not match database schema %d", ErrInvalidBackup, metadata.SchemaVersion, actualVersion)
+	}
+	latestVersion, err := sqlite.LatestMigrationVersion()
+	if err != nil {
+		return databasePreflight{}, err
+	}
+	if actualVersion > latestVersion {
+		return databasePreflight{}, fmt.Errorf("%w: database schema %d is newer than binary %d", platform.ErrDatabaseNewer, actualVersion, latestVersion)
+	}
+	if err := sqlite.ValidateRequiredSchema(ctx, db, actualVersion); err != nil {
+		return databasePreflight{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
 
-	verifyDB, verifyErr := sqlite.Open(ctx, targetAbs)
-	if verifyErr == nil {
-		verifyErr = sqlite.CheckIntegrity(ctx, verifyDB)
+	migrated := false
+	restoredVersion := actualVersion
+	if actualVersion < latestVersion {
+		if err := sqlite.Migrate(ctx, db); err != nil {
+			return databasePreflight{}, fault.Wrap(err, "migrate backup database")
+		}
+		migrated = true
+		restoredVersion = latestVersion
+		if err := sqlite.ValidateRequiredSchema(ctx, db, restoredVersion); err != nil {
+			return databasePreflight{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+		}
 	}
+	if err := sqlite.NewTodoStore(db, ids).RebuildSearch(ctx, nil); err != nil {
+		return databasePreflight{}, fmt.Errorf("%w: rebuild search projection: %v", ErrInvalidBackup, err)
+	}
+	if _, err := sqlite.NewReminderStore(db, ids).Rebuild(ctx, now); err != nil {
+		return databasePreflight{}, fmt.Errorf("%w: rebuild reminder projection: %v", ErrInvalidBackup, err)
+	}
+	if err := sqlite.CheckIntegrity(ctx, db); err != nil {
+		return databasePreflight{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
+	}
+	return databasePreflight{SchemaVersion: restoredVersion, Migrated: migrated}, nil
+}
+
+func verifyInstalledDatabase(ctx context.Context, dbPath string, expectedVersion int) error {
+	db, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	verifyErr := sqlite.CheckIntegrity(ctx, db)
 	if verifyErr == nil {
-		var installedVersion int
-		installedVersion, verifyErr = sqlite.DatabaseSchemaVersion(ctx, verifyDB)
-		if verifyErr == nil && installedVersion != restoredVersion {
-			verifyErr = fmt.Errorf("installed schema version = %d, want %d", installedVersion, restoredVersion)
+		var version int
+		version, verifyErr = sqlite.DatabaseSchemaVersion(ctx, db)
+		if verifyErr == nil && version != expectedVersion {
+			verifyErr = fmt.Errorf("installed schema version = %d, want %d", version, expectedVersion)
 		}
 		if verifyErr == nil {
-			verifyErr = sqlite.ValidateRequiredSchema(ctx, verifyDB, installedVersion)
+			verifyErr = sqlite.ValidateRequiredSchema(ctx, db, version)
 		}
 		if verifyErr == nil {
-			verifyErr = sqlite.Checkpoint(ctx, verifyDB)
+			verifyErr = sqlite.Checkpoint(ctx, db)
 		}
 	}
-	if verifyDB != nil {
-		if closeErr := verifyDB.Close(); verifyErr == nil {
-			verifyErr = closeErr
-		}
-	}
+	closeErr := db.Close()
 	if verifyErr != nil {
-		_ = removeSQLiteSidecars(targetAbs)
-		_ = os.Remove(targetAbs)
-		restoreErr := restoreMovedFiles(targetAbs, rollbackDir, movedOLDFiles)
-		return RestoreResult{}, errors.Join(fault.Wrap(verifyErr, "verify installed database"), restoreErr)
+		return verifyErr
 	}
-	_ = removeSQLiteSidecars(targetAbs)
-	if err := syncDir(parent); err != nil {
-		_ = removeSQLiteSidecars(targetAbs)
-		_ = os.Remove(targetAbs)
-		restoreErr := restoreMovedFiles(targetAbs, rollbackDir, movedOLDFiles)
-		return RestoreResult{}, errors.Join(fault.Wrap(err, "sync restored database directory"), restoreErr)
+	return closeErr
+}
+
+func callRestoreHook(hook func() error) error {
+	if hook == nil {
+		return nil
 	}
-	return result, nil
+	return hook()
+}
+
+func moveDatabaseFilesToRollback(targetPath, rollbackDir string, afterFile func(string) error) error {
+	for _, name := range []string{filepath.Base(targetPath), filepath.Base(targetPath) + "-wal", filepath.Base(targetPath) + "-shm"} {
+		source := filepath.Join(filepath.Dir(targetPath), name)
+		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return fault.Wrap(err, "inspect database file for rollback")
+		}
+		if err := os.Rename(source, filepath.Join(rollbackDir, name)); err != nil {
+			return fault.Wrap(err, "move database file to rollback directory")
+		}
+		if err := syncDir(rollbackDir); err != nil {
+			return err
+		}
+		if err := syncDir(filepath.Dir(targetPath)); err != nil {
+			return err
+		}
+		if afterFile != nil {
+			if err := afterFile(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func validateSnapshot(ctx context.Context, snapshotPath string) (int, error) {
@@ -458,17 +588,6 @@ func validateSnapshot(ctx context.Context, snapshotPath string) (int, error) {
 		return 0, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 	}
 	return version, nil
-}
-
-func validateExistingSnapshot(ctx context.Context, snapshotPath string, metadata Metadata) error {
-	version, err := validateSnapshot(ctx, snapshotPath)
-	if err != nil {
-		return err
-	}
-	if version != metadata.SchemaVersion {
-		return fmt.Errorf("%w: metadata schema %d does not match database schema %d", ErrInvalidBackup, metadata.SchemaVersion, version)
-	}
-	return nil
 }
 
 func writeContainer(destination string, metadata Metadata, snapshotPath string) error {
@@ -644,39 +763,6 @@ func uniqueRollbackDir(targetPath string, now time.Time) (string, error) {
 		candidate = fmt.Sprintf("%s-%d", base, index)
 	}
 	return "", errors.New("unable to allocate a unique rollback directory")
-}
-
-func moveExistingDatabaseFiles(targetPath, rollbackDir string) ([]string, error) {
-	var moved []string
-	for _, source := range []string{targetPath, targetPath + "-wal", targetPath + "-shm"} {
-		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return moved, fault.Wrap(err, "inspect database file for rollback")
-		}
-		destination := filepath.Join(rollbackDir, filepath.Base(source))
-		if err := os.Rename(source, destination); err != nil {
-			restoreErr := restoreMovedFiles(targetPath, rollbackDir, moved)
-			return nil, errors.Join(fault.Wrap(err, "move database file to rollback directory"), restoreErr)
-		}
-		moved = append(moved, filepath.Base(source))
-	}
-	return moved, nil
-}
-
-func restoreMovedFiles(targetPath, rollbackDir string, moved []string) error {
-	var errs []error
-	for _, name := range moved {
-		source := filepath.Join(rollbackDir, name)
-		destination := filepath.Join(filepath.Dir(targetPath), name)
-		if err := os.Rename(source, destination); err != nil {
-			errs = append(errs, fault.Wrap(err, "restore rollback file "+name))
-		}
-	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	}
-	return nil
 }
 
 func removeSQLiteSidecars(path string) error {

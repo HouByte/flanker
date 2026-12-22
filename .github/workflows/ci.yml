@@ -11,6 +11,7 @@ jobs:
   go:
     name: Go (Linux)
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -39,14 +40,20 @@ jobs:
           bash -n scripts/check-secrets.sh
           bash -n scripts/check-release.sh
           bash -n scripts/package-release.sh
+          bash -n scripts/require-clean-release.sh
           bash -n scripts/smoke-server.sh
+          bash -n scripts/test-release-scripts.sh
           bash -n scripts/webview-smoke.sh
+          node --check scripts/verify-release-artifacts.mjs
+          node --check scripts/test-release-artifacts.mjs
+          make release-scripts-test
       - name: Server smoke
         run: ./scripts/smoke-server.sh
 
   windows:
     name: Go (Windows)
     runs-on: windows-latest
+    timeout-minutes: 20
     env:
       CGO_ENABLED: "0"
     steps:
@@ -64,6 +71,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -85,6 +93,7 @@ jobs:
   desktop-macos:
     name: Desktop macOS
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -110,13 +119,19 @@ jobs:
         run: ./scripts/package-release.sh macos
       - name: Check generated Wails bindings
         run: git diff --exit-code -- frontend/wailsjs
-      - name: Run WKWebView smoke
+      - name: Verify packaged release artifacts
+        run: node scripts/verify-release-artifacts.mjs dist
+      - name: Run WKWebView smoke from packaged app
         env:
           FLANKER_WEBVIEW_SMOKE_SKIP_BUILD: "1"
           FLANKER_WEBVIEW_SMOKE_TIMEOUT: "120"
+          FLANKER_WEBVIEW_SMOKE_EXTERNAL_TIMEOUT: "150"
         run: |
           uname -a
           sw_vers
+          VERSION="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync("wails.json","utf8")).info.productVersion);')"
+          TARGET_ARCH="${FLANKER_TARGET_ARCH:-$(go env GOARCH)}"
+          export FLANKER_WEBVIEW_APP_BIN="$PWD/dist/flanker-$VERSION-macos-$TARGET_ARCH/flanker.app/Contents/MacOS/flanker"
           ./scripts/webview-smoke.sh
       - name: Upload desktop artifact
         uses: actions/upload-artifact@v4
@@ -129,6 +144,7 @@ jobs:
   desktop-windows:
     name: Desktop Windows
     runs-on: windows-latest
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -155,11 +171,18 @@ jobs:
         run: ./scripts/package-release.sh windows
       - name: Check generated Wails bindings
         run: git diff --exit-code -- frontend/wailsjs
-      - name: Run WebView2 smoke
+      - name: Verify packaged release artifacts
+        run: node scripts/verify-release-artifacts.mjs dist
+      - name: Run WebView2 smoke from packaged app
         env:
           FLANKER_WEBVIEW_SMOKE_SKIP_BUILD: "1"
           FLANKER_WEBVIEW_SMOKE_TIMEOUT: "120"
-        run: ./scripts/webview-smoke.sh
+          FLANKER_WEBVIEW_SMOKE_EXTERNAL_TIMEOUT: "150"
+        run: |
+          VERSION="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync("wails.json","utf8")).info.productVersion);')"
+          TARGET_ARCH="${FLANKER_TARGET_ARCH:-amd64}"
+          export FLANKER_WEBVIEW_APP_BIN="$PWD/dist/flanker-$VERSION-windows-$TARGET_ARCH/flanker.exe"
+          ./scripts/webview-smoke.sh
       - name: Upload desktop artifact
         uses: actions/upload-artifact@v4
         with:
@@ -169,6 +192,7 @@ jobs:
   openapi:
     name: OpenAPI
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

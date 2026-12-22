@@ -24,6 +24,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	wailsWindows "github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -138,6 +139,9 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.mu.Unlock()
 
+	if a.smoke != nil {
+		a.smoke.armWatchdog(ctx, runtime.Quit)
+	}
 	if a.logger != nil {
 		a.logger.Info("desktop shell ready")
 	}
@@ -271,6 +275,10 @@ func openDesktopCore(cfg config.Config, logger *slog.Logger) (*core.Core, error)
 }
 
 func desktopWindowOptions(app *App, assets fs.FS) *options.App {
+	var windowsOptions *wailsWindows.Options
+	if app != nil && app.smoke != nil && app.smoke.profileDir != "" {
+		windowsOptions = &wailsWindows.Options{WebviewUserDataPath: app.smoke.profileDir}
+	}
 	return &options.App{
 		Title:            appName,
 		Width:            1120,
@@ -284,6 +292,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		OnStartup:  app.startup,
 		OnDomReady: app.domReady,
 		OnShutdown: app.shutdown,
+		Windows:    windowsOptions,
 		Bind: []interface{}{
 			app,
 		},
@@ -309,6 +318,9 @@ func Run(assets fs.FS) error {
 		app.logger = logger
 		if app.smoke != nil {
 			app.smoke.logger = logger
+			if err := app.smoke.prepareProfile(); err != nil {
+				return fault.Wrap(err, "prepare WebView smoke profile")
+			}
 		}
 		logger.Info("starting desktop application", "version", appVersion, "data_dir", cfg.DataDir)
 
@@ -325,21 +337,25 @@ func Run(assets fs.FS) error {
 		_ = localCore.Shutdown(closeCtx)
 		cancel()
 	}
+	profileErr := app.smoke.cleanupProfile()
 	if runErr != nil {
 		if app.smoke != nil {
 			app.smoke.complete(nil, runErr)
 		}
-		return fault.Wrap(runErr, "run desktop application")
+		return errors.Join(fault.Wrap(runErr, "run desktop application"), profileErr)
 	}
 	if app.smoke != nil {
 		report, smokeErr := app.smoke.wait()
 		if smokeErr != nil {
-			return fault.Wrap(smokeErr, "run WebView smoke")
+			return errors.Join(fault.Wrap(smokeErr, "run WebView smoke"), profileErr)
 		}
 		if !report.OK {
-			return fmt.Errorf("WebView smoke failed: %s", report.Error)
+			return errors.Join(fmt.Errorf("WebView smoke failed: %s", report.Error), profileErr)
 		}
 		app.logger.Info("WebView smoke passed", "checks", len(report.Checks))
+	}
+	if profileErr != nil {
+		return profileErr
 	}
 	return nil
 }

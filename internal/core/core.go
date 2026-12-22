@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	goruntime "runtime"
 	"sync"
 	"time"
 
@@ -96,6 +97,9 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	if options.Logger == nil {
 		options.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	if goruntime.GOOS == "windows" {
+		options.Logger.Warn("Windows storage protection relies on the user-profile ACL; keep the data directory and backups in a user-private folder")
+	}
 	if options.Scopes == nil {
 		options.Scopes = gateway.OwnerScopeResolver{}
 	}
@@ -115,7 +119,19 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		options.ReminderBatchSize = DefaultReminderBatchSize
 	}
 
-	db, err := sqlite.Open(ctx, filepath.Join(cfg.DataDir, "flanker.db"))
+	dbPath := filepath.Join(cfg.DataDir, "flanker.db")
+	recovery, err := sqlite.RecoverPendingRestore(ctx, dbPath)
+	if err != nil {
+		return nil, fault.Wrap(err, "recover interrupted database restore")
+	}
+	if recovery.Recovered {
+		options.Logger.Warn("recovered interrupted database restore",
+			"restored_old", recovery.RestoredOld,
+			"kept_existing", recovery.KeptExisting,
+			"removed_partial", recovery.RemovedPartial,
+			"journal", filepath.Base(recovery.JournalPath))
+	}
+	db, err := sqlite.Open(ctx, dbPath)
 	if err != nil {
 		return nil, fault.Wrap(err, "open local database")
 	}
