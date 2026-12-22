@@ -166,8 +166,8 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 		Capability: "system.capabilities", Input: json.RawMessage(`{}`),
 	})
 	caps := decodeSuccess[gateway.CapabilitiesData](t, capsResponse)
-	if len(caps.Capabilities) != 21 {
-		t.Fatalf("capability count = %d, want 21", len(caps.Capabilities))
+	if len(caps.Capabilities) != 22 {
+		t.Fatalf("capability count = %d, want 22", len(caps.Capabilities))
 	}
 	byName := make(map[string]gateway.DescriptorData, len(caps.Capabilities))
 	names := make([]string, 0, len(caps.Capabilities))
@@ -180,7 +180,8 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 		"session.get", "system.capabilities", gateway.CapabilitySystemEventsSync, gateway.CapabilitySystemEventsAck,
 		todo.CapabilityTodoAddActivity, todo.CapabilityTodoComplete, todo.CapabilityTodoCreate,
 		todo.CapabilityTodoDelete, todo.CapabilityTodoDeleteTag, todo.CapabilityTodoGet,
-		todo.CapabilityTodoLink, todo.CapabilityTodoList, todo.CapabilityTodoListLinks,
+		todo.CapabilityTodoLink, todo.CapabilityTodoList, todo.CapabilityTodoListActivities,
+		todo.CapabilityTodoListLinks,
 		todo.CapabilityTodoMergeTags, todo.CapabilityTodoReopen, todo.CapabilityTodoRenameTag,
 		todo.CapabilityTodoReplaceTags, todo.CapabilityTodoSearchTags, todo.CapabilityTodoUnlink,
 		todo.CapabilityTodoUpdate, todo.CapabilityTodoCreateTag,

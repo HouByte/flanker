@@ -1,0 +1,2390 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { PREFERENCES_STORAGE_KEY } from "../app/preferences";
+import type {
+  AddActivityInput,
+  ConnectionState,
+  CreateTagInput,
+  CreateTodoInput,
+  DeleteTagInput,
+  DeleteTagResult,
+  IdempotentRequestOptions,
+  ListTodoActivitiesInput,
+  ListTodosInput,
+  MergeTagsInput,
+  MergeTagsResult,
+  RenameTagInput,
+  ReplaceTodoTagsInput,
+  Session,
+  Tag,
+  Todo,
+  TodoActivity,
+  TodoDetail,
+  TodoLink,
+  TodoPage,
+  UpdateTodoInput,
+  WorkbenchClient,
+} from "../workbench/client";
+import type { EventBatch } from "../workbench/events";
+import { WorkbenchError } from "../workbench/errors";
+import { todoCacheKey, writeTodoCache } from "./todoCache";
+import { epochDayFromParts } from "./todoPresentation";
+
+const NOW = Date.UTC(2026, 11, 22, 0, 0, 0);
+const WORKSPACE_ID = "ws_test";
+const USER_ID = "user_test";
+
+const session: Session = {
+  workspace: {
+    id: WORKSPACE_ID,
+    name: "测试工作空间",
+    slug: "test",
+    status: "active",
+    default_timezone: "Asia/Shanghai",
+  },
+  user: {
+    id: USER_ID,
+    display_name: "林测试",
+    locale: "zh-CN",
+    timezone: "Asia/Shanghai",
+  },
+  role: "owner",
+  scopes: [
+    "workspace.todo.read",
+    "workspace.todo.write",
+    "workspace.todo.complete",
+    "workspace.tag.read",
+    "workspace.tag.write",
+  ],
+};
+
+function makeTag(overrides: Partial<Tag> & { id: string; name: string }): Tag {
+  const key = overrides.name.normalize("NFKC").toLowerCase();
+  return {
+    id: overrides.id,
+    workspace_id: WORKSPACE_ID,
+    name: overrides.name,
+    normalized_key: overrides.normalized_key ?? key,
+    revision: overrides.revision ?? 1,
+    created_at_ms: overrides.created_at_ms ?? NOW,
+    updated_at_ms: overrides.updated_at_ms ?? NOW,
+  };
+}
+
+function makeTodo(overrides: Partial<Todo> & { id: string }): Todo {
+  return {
+    id: overrides.id,
+    workspace_id: WORKSPACE_ID,
+    owner_user_id: null,
+    title: overrides.title ?? overrides.id,
+    note: overrides.note ?? null,
+    next_action: overrides.next_action ?? null,
+    acceptance_criteria: overrides.acceptance_criteria ?? null,
+    status: overrides.status ?? "open",
+    status_reason: overrides.status_reason ?? null,
+    priority: overrides.priority ?? null,
+    due_kind: overrides.due_kind ?? "none",
+    due_day: overrides.due_day ?? null,
+    due_at_ms: overrides.due_at_ms ?? null,
+    remind_at_ms: overrides.remind_at_ms ?? null,
+    source_type: overrides.source_type ?? "manual",
+    source_id: overrides.source_id ?? null,
+    created_by_type: overrides.created_by_type ?? "user",
+    created_by_id: overrides.created_by_id ?? USER_ID,
+    revision: overrides.revision ?? 1,
+    created_at_ms: overrides.created_at_ms ?? NOW,
+    updated_at_ms: overrides.updated_at_ms ?? NOW,
+    closed_at_ms: overrides.closed_at_ms ?? null,
+    deleted_at_ms: overrides.deleted_at_ms ?? null,
+    tags: overrides.tags ?? [],
+  };
+}
+
+function makeActivity(
+  overrides: Partial<TodoActivity> & { id: string; todo_id: string },
+): TodoActivity {
+  return {
+    id: overrides.id,
+    workspace_id: WORKSPACE_ID,
+    todo_id: overrides.todo_id,
+    kind: overrides.kind ?? "created",
+    actor_type: overrides.actor_type ?? "user",
+    actor_id: overrides.actor_id ?? USER_ID,
+    body: overrides.body ?? null,
+    data: overrides.data ?? null,
+    created_at_ms: overrides.created_at_ms ?? NOW,
+  };
+}
+
+interface HarnessOptions {
+  todos?: Todo[];
+  tags?: Tag[];
+  activities?: Record<string, TodoActivity[]>;
+  links?: Record<string, TodoLink[]>;
+  listError?: WorkbenchError;
+}
+
+function cloneTodo(todo: Todo): Todo {
+  return { ...todo, tags: todo.tags.map((tag) => ({ ...tag })) };
+}
+
+function createHarness(options: HarnessOptions = {}) {
+  let sequence = 0;
+  const state = {
+    todos: (options.todos ?? []).map(cloneTodo),
+    tags: (options.tags ?? []).map((tag) => ({ ...tag })),
+    activities: new Map<string, TodoActivity[]>(
+      Object.entries(options.activities ?? {}).map(([todoId, items]) => [
+        todoId,
+        items.map((item) => ({ ...item })),
+      ]),
+    ),
+    links: new Map<string, TodoLink[]>(
+      Object.entries(options.links ?? {}).map(([todoId, items]) => [
+        todoId,
+        items.map((item) => ({ ...item })),
+      ]),
+    ),
+    listError: options.listError ?? null,
+    connection: { status: "ready", session } as ConnectionState,
+  };
+
+  const eventListeners = new Set<(batch: EventBatch) => void>();
+  const connectionListeners = new Set<(connection: ConnectionState) => void>();
+
+  const nextId = (prefix: string) => {
+    sequence += 1;
+    return `${prefix}_${sequence}`;
+  };
+  const findTodo = (todoId: string): Todo => {
+    const todo = state.todos.find((item) => item.id === todoId);
+    if (!todo) {
+      throw new WorkbenchError("not_found", "Todo not found");
+    }
+    return todo;
+  };
+  const findTag = (tagId: string): Tag => {
+    const tag = state.tags.find((item) => item.id === tagId);
+    if (!tag) {
+      throw new WorkbenchError("not_found", "Tag not found");
+    }
+    return tag;
+  };
+  const ensureTagByName = (rawName: string): Tag => {
+    const name = rawName.normalize("NFKC").trim().replace(/^#+/, "");
+    const key = name.toLowerCase();
+    const existing = state.tags.find((tag) => tag.normalized_key === key);
+    if (existing) {
+      return existing;
+    }
+    const created = makeTag({ id: nextId("tag"), name });
+    state.tags.push(created);
+    return created;
+  };
+  const checkRevision = (todo: Todo, expected: number) => {
+    if (todo.revision !== expected) {
+      throw new WorkbenchError("revision_conflict", "conflict", {
+        currentRevision: todo.revision,
+      });
+    }
+  };
+
+  const defaults = {
+    listTodos: async (input: ListTodosInput = {}): Promise<TodoPage> => {
+      if (state.listError) {
+        throw state.listError;
+      }
+      let items = state.todos.map(cloneTodo);
+      if (input.statuses && input.statuses.length > 0) {
+        items = items.filter((item) => input.statuses?.includes(item.status));
+      }
+      const query = input.q?.trim().toLowerCase();
+      if (query) {
+        items = items.filter((item) => {
+          const haystack = [
+            item.title,
+            item.note ?? "",
+            item.next_action ?? "",
+            item.acceptance_criteria ?? "",
+            item.tags.map((tag) => tag.name).join(" "),
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(query);
+        });
+      }
+      const keySet = (keys: string[]) => new Set(keys);
+      if (input.tags_all?.length) {
+        const wanted = keySet(input.tags_all);
+        items = items.filter((item) =>
+          item.tags.some((tag) => wanted.has(tag.normalized_key)),
+        );
+        if (wanted.size > 1) {
+          items = items.filter((item) =>
+            [...wanted].every((key) => item.tags.some((tag) => tag.normalized_key === key)),
+          );
+        }
+      }
+      if (input.tags_any?.length) {
+        const wanted = keySet(input.tags_any);
+        items = items.filter((item) =>
+          item.tags.some((tag) => wanted.has(tag.normalized_key)),
+        );
+      }
+      if (input.tags_none?.length) {
+        const unwanted = keySet(input.tags_none);
+        items = items.filter(
+          (item) => !item.tags.some((tag) => unwanted.has(tag.normalized_key)),
+        );
+      }
+      const limit = input.limit ?? 50;
+      const offset = input.cursor ? Number(input.cursor) : 0;
+      const pageItems = items.slice(offset, offset + limit);
+      const hasMore = offset + limit < items.length;
+      return {
+        items: pageItems,
+        next_cursor: hasMore ? String(offset + limit) : null,
+        has_more: hasMore,
+      };
+    },
+    getTodo: async ({ todo_id }: { todo_id: string; include_links?: boolean }): Promise<TodoDetail> => {
+      const todo = findTodo(todo_id);
+      return {
+        ...cloneTodo(todo),
+        links: (state.links.get(todo_id) ?? []).map((link) => ({ ...link })),
+      };
+    },
+    createTodo: async (
+      input: CreateTodoInput,
+      _options: IdempotentRequestOptions,
+    ): Promise<Todo> => {
+      await Promise.resolve();
+      const tags = (input.tag_names ?? []).map((name) => ({ ...ensureTagByName(name) }));
+      const created = makeTodo({
+        id: nextId("todo"),
+        title: input.title,
+        status: input.status ?? "open",
+        tags,
+        revision: 1,
+      });
+      state.todos.unshift(created);
+      state.activities.set(created.id, [
+        makeActivity({ id: nextId("activity"), todo_id: created.id, created_at_ms: NOW }),
+      ]);
+      return cloneTodo(created);
+    },
+    updateTodo: async (input: UpdateTodoInput): Promise<Todo> => {
+      const todo = findTodo(input.todo_id);
+      checkRevision(todo, input.expected_revision);
+      const next: Todo = {
+        ...todo,
+        revision: todo.revision + 1,
+        updated_at_ms: Date.now(),
+        tags: todo.tags.map((tag) => ({ ...tag })),
+      };
+      if (input.title !== undefined) next.title = input.title;
+      if (input.note !== undefined) next.note = input.note;
+      if (input.next_action !== undefined) next.next_action = input.next_action;
+      if (input.acceptance_criteria !== undefined) {
+        next.acceptance_criteria = input.acceptance_criteria;
+      }
+      if (input.status !== undefined) next.status = input.status;
+      if (input.priority !== undefined) next.priority = input.priority;
+      if (input.due_kind !== undefined) next.due_kind = input.due_kind;
+      if (input.due_day !== undefined) next.due_day = input.due_day;
+      if (input.due_at_ms !== undefined) next.due_at_ms = input.due_at_ms;
+      if (input.remind_at_ms !== undefined) next.remind_at_ms = input.remind_at_ms;
+      state.todos[state.todos.findIndex((item) => item.id === next.id)] = next;
+      state.activities.set(next.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: next.id,
+          kind: "updated",
+          data: { changed_fields: Object.keys(input).filter((key) => !key.endsWith("_id")) },
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(next.id) ?? []),
+      ]);
+      return cloneTodo(next);
+    },
+    completeTodo: async (
+      {
+        todo_id,
+        expected_revision,
+      }: {
+        todo_id: string;
+        expected_revision: number;
+      },
+      _options?: IdempotentRequestOptions,
+    ): Promise<Todo> => {
+      const todo = findTodo(todo_id);
+      checkRevision(todo, expected_revision);
+      const completed: Todo = {
+        ...todo,
+        status: "done",
+        revision: todo.revision + 1,
+        closed_at_ms: Date.now(),
+        updated_at_ms: Date.now(),
+        tags: todo.tags.map((tag) => ({ ...tag })),
+      };
+      state.todos[state.todos.findIndex((item) => item.id === completed.id)] = completed;
+      state.activities.set(completed.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: completed.id,
+          kind: "completed",
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(completed.id) ?? []),
+      ]);
+      return cloneTodo(completed);
+    },
+    reopenTodo: async (
+      {
+        todo_id,
+        expected_revision,
+      }: {
+        todo_id: string;
+        expected_revision: number;
+      },
+      _options?: IdempotentRequestOptions,
+    ): Promise<Todo> => {
+      const todo = findTodo(todo_id);
+      checkRevision(todo, expected_revision);
+      const reopened: Todo = {
+        ...todo,
+        status: "open",
+        revision: todo.revision + 1,
+        closed_at_ms: null,
+        updated_at_ms: Date.now(),
+        tags: todo.tags.map((tag) => ({ ...tag })),
+      };
+      state.todos[state.todos.findIndex((item) => item.id === reopened.id)] = reopened;
+      state.activities.set(reopened.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: reopened.id,
+          kind: "reopened",
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(reopened.id) ?? []),
+      ]);
+      return cloneTodo(reopened);
+    },
+    replaceTodoTags: async (input: ReplaceTodoTagsInput): Promise<Todo> => {
+      const todo = findTodo(input.todo_id);
+      checkRevision(todo, input.expected_revision);
+      const tags = input.tag_ids.map((id) => ({ ...findTag(id) }));
+      const updated: Todo = {
+        ...todo,
+        tags,
+        revision: todo.revision + 1,
+        updated_at_ms: Date.now(),
+      };
+      state.todos[state.todos.findIndex((item) => item.id === updated.id)] = updated;
+      state.activities.set(updated.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: updated.id,
+          kind: "tags_changed",
+          data: { changed_fields: ["tags"] },
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(updated.id) ?? []),
+      ]);
+      return cloneTodo(updated);
+    },
+    addTodoActivity: async (
+      input: AddActivityInput,
+      _options?: IdempotentRequestOptions,
+    ): Promise<Todo> => {
+      const todo = findTodo(input.todo_id);
+      checkRevision(todo, input.expected_revision);
+      const updated: Todo = {
+        ...todo,
+        revision: todo.revision + 1,
+        updated_at_ms: Date.now(),
+        tags: todo.tags.map((tag) => ({ ...tag })),
+      };
+      state.todos[state.todos.findIndex((item) => item.id === updated.id)] = updated;
+      state.activities.set(updated.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: updated.id,
+          kind: "comment",
+          body: input.body,
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(updated.id) ?? []),
+      ]);
+      return cloneTodo(updated);
+    },
+    listTodoActivities: async (input: ListTodoActivitiesInput): Promise<TodoActivity[]> => {
+      const items = [...(state.activities.get(input.todo_id) ?? [])];
+      return items
+        .sort((left, right) => right.created_at_ms - left.created_at_ms)
+        .slice(0, input.limit ?? 50)
+        .map((item) => ({ ...item }));
+    },
+    searchTags: async (input: { q?: string; limit?: number } = {}): Promise<Tag[]> => {
+      const q = input.q?.normalize("NFKC").trim().toLowerCase() ?? "";
+      return state.tags
+        .filter(
+          (tag) =>
+            !q ||
+            tag.normalized_key.includes(q) ||
+            tag.name.normalize("NFKC").toLowerCase().includes(q),
+        )
+        .slice(0, input.limit ?? 50)
+        .map((tag) => ({ ...tag }));
+    },
+    createTag: async (input: CreateTagInput): Promise<Tag> => ({ ...ensureTagByName(input.name) }),
+    renameTag: async (input: RenameTagInput): Promise<Tag> => {
+      const tag = findTag(input.tag_id);
+      checkRevision(tag as unknown as Todo, input.expected_revision);
+      tag.name = input.name.normalize("NFKC").trim().replace(/^#+/, "");
+      tag.normalized_key = tag.name.toLowerCase();
+      tag.revision += 1;
+      tag.updated_at_ms = Date.now();
+      return { ...tag };
+    },
+    mergeTags: async (input: MergeTagsInput): Promise<MergeTagsResult> => {
+      if (!input.target_id || input.target_revision === undefined) {
+        throw new WorkbenchError("validation_failed", "target is required");
+      }
+      const target = findTag(input.target_id);
+      checkRevision(target as unknown as Todo, input.target_revision);
+      for (const sourceId of input.source_ids) {
+        const source = findTag(sourceId);
+        const expected = input.source_revisions[sourceId];
+        if (expected === undefined) {
+          throw new WorkbenchError("validation_failed", "source revision is required");
+        }
+        checkRevision(source as unknown as Todo, expected);
+      }
+      const sourceSet = new Set(input.source_ids);
+      target.revision += 1;
+      target.updated_at_ms = Date.now();
+      state.tags = state.tags
+        .filter((tag) => !sourceSet.has(tag.id))
+        .map((tag) => (tag.id === target.id ? target : tag));
+      for (const todo of state.todos) {
+        const hadSource = todo.tags.some((tag) => sourceSet.has(tag.id));
+        const hadTarget = todo.tags.some((tag) => tag.id === target.id);
+        if (!hadSource && !hadTarget) {
+          continue;
+        }
+        const nextTags = todo.tags
+          .filter((tag) => !sourceSet.has(tag.id))
+          .map((tag) => (tag.id === target.id ? { ...target } : tag));
+        if (hadSource && !nextTags.some((tag) => tag.id === target.id)) {
+          nextTags.push({ ...target });
+        }
+        todo.tags = nextTags;
+      }
+      return {
+        target: { ...target },
+        merged_source_ids: [...input.source_ids],
+        affected_todo_ids: state.todos
+          .filter((todo) => todo.tags.some((tag) => tag.id === target.id))
+          .map((todo) => todo.id),
+      };
+    },
+    deleteTag: async (input: DeleteTagInput): Promise<DeleteTagResult> => {
+      const tag = findTag(input.tag_id);
+      checkRevision(tag as unknown as Todo, input.expected_revision);
+      state.tags = state.tags.filter((item) => item.id !== input.tag_id);
+      for (const todo of state.todos) {
+        todo.tags = todo.tags.filter((item) => item.id !== input.tag_id);
+      }
+      return { tag_id: input.tag_id, deleted: true };
+    },
+  };
+
+  const listTodos = vi.fn(defaults.listTodos);
+  const getTodo = vi.fn(defaults.getTodo);
+  const createTodo = vi.fn(defaults.createTodo);
+  const updateTodo = vi.fn(defaults.updateTodo);
+  const completeTodo = vi.fn(defaults.completeTodo);
+  const reopenTodo = vi.fn(defaults.reopenTodo);
+  const replaceTodoTags = vi.fn(defaults.replaceTodoTags);
+  const addTodoActivity = vi.fn(defaults.addTodoActivity);
+  const listTodoActivities = vi.fn(defaults.listTodoActivities);
+  const searchTags = vi.fn(defaults.searchTags);
+  const createTag = vi.fn(defaults.createTag);
+  const renameTag = vi.fn(defaults.renameTag);
+  const mergeTags = vi.fn(defaults.mergeTags);
+  const deleteTag = vi.fn(defaults.deleteTag);
+
+  const client = {
+    get connectionState() {
+      return state.connection;
+    },
+    info: vi.fn(async () => ({ name: "FLANKER", version: "0.1.0" })),
+    session: vi.fn(async () => session),
+    capabilities: vi.fn(async () => []),
+    reconnect: vi.fn(async () => session),
+    subscribe: vi.fn((listener: (batch: EventBatch) => void) => {
+      eventListeners.add(listener);
+      return () => eventListeners.delete(listener);
+    }),
+    subscribeConnection: vi.fn((listener: (connection: ConnectionState) => void) => {
+      connectionListeners.add(listener);
+      listener(state.connection);
+      return () => connectionListeners.delete(listener);
+    }),
+    listTodos,
+    getTodo,
+    createTodo,
+    updateTodo,
+    completeTodo,
+    reopenTodo,
+    deleteTodo: vi.fn(),
+    linkTodo: vi.fn(),
+    unlinkTodo: vi.fn(),
+    listTodoLinks: vi.fn(async ({ todo_id }: { todo_id: string }) => [
+      ...(state.links.get(todo_id) ?? []),
+    ]),
+    listTodoActivities,
+    addTodoActivity,
+    searchTags,
+    replaceTodoTags,
+    createTag,
+    renameTag,
+    mergeTags,
+    deleteTag,
+  } as unknown as WorkbenchClient;
+
+  let eventSequence = 0;
+  return {
+    client,
+    state,
+    defaults,
+    mocks: {
+      listTodos,
+      getTodo,
+      createTodo,
+      updateTodo,
+      completeTodo,
+      reopenTodo,
+      replaceTodoTags,
+      addTodoActivity,
+      listTodoActivities,
+      searchTags,
+      createTag,
+      renameTag,
+      mergeTags,
+      deleteTag,
+    },
+    emitBatch(overrides: Partial<EventBatch> & { todo_id?: string }) {
+      eventSequence += 1;
+      const todoId = overrides.todo_id;
+      const batch: EventBatch = {
+        workspace_id: WORKSPACE_ID,
+        aggregate_type: "todo",
+        aggregate_id: todoId ?? "aggregate",
+        todo_id: todoId,
+        topics: ["todo.updated"],
+        occurred_at_ms: Date.now(),
+        emitted_at_ms: Date.now(),
+        event_ids: [`event_${eventSequence}`],
+        cursor: `cursor_${eventSequence}`,
+        ...overrides,
+      };
+      act(() => {
+        for (const listener of eventListeners) {
+          listener(batch);
+        }
+      });
+    },
+    emitConnection(connection: ConnectionState) {
+      state.connection = connection;
+      act(() => {
+        for (const listener of connectionListeners) {
+          listener(connection);
+        }
+      });
+    },
+    apiRequestsWithoutCount() {
+      return listTodos.mock.calls
+        .map(([input]) => input as ListTodosInput | undefined)
+        .filter((input) => !(input && Array.isArray(input.statuses)));
+    },
+  };
+}
+
+function installMatchMedia(width: number) {
+  const original = window.matchMedia;
+  const match = (query: string) => {
+    const max = /max-width:\s*(\d+)px/.exec(query);
+    if (max) {
+      return width <= Number(max[1]);
+    }
+    const min = /min-width:\s*(\d+)px/.exec(query);
+    if (min) {
+      return width >= Number(min[1]);
+    }
+    return false;
+  };
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query: string) => ({
+      matches: match(query),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+  return () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: original,
+    });
+  };
+}
+
+async function flushAsync(rounds = 6) {
+  for (let index = 0; index < rounds; index += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+async function renderTodoApp(harness: ReturnType<typeof createHarness>, width = 1440) {
+  const restoreMatchMedia = installMatchMedia(width);
+  window.localStorage.setItem(
+    PREFERENCES_STORAGE_KEY,
+    JSON.stringify({
+      navCollapsed: false,
+      conversationCollapsed: false,
+      settingsCollapsed: false,
+      activeView: "todos",
+      selectedSettingsCategory: "general",
+      previousWorkbenchView: "console",
+    }),
+  );
+  render(<App client={harness.client} />);
+  await screen.findByRole("heading", { level: 1, name: "待办" });
+  await flushAsync();
+  return { restoreMatchMedia };
+}
+
+async function openTodoForInspection(title: string, expectedRole: "complementary" | "dialog" = "complementary") {
+  fireEvent.click(screen.getByRole("button", { name: `打开待办：${title}` }));
+  await flushAsync();
+  await waitFor(() =>
+    expect(screen.getByRole(expectedRole, { name: "待办检查器" })).toBeInTheDocument(),
+  );
+  await waitFor(() => expect(screen.getByLabelText("标题")).toBeInTheDocument());
+  return screen.getByRole(expectedRole, { name: "待办检查器" });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("Todo workbench", () => {
+  it("shows real incomplete count in the rail badge and Todo header without fake data", async () => {
+    const tags = [makeTag({ id: "tag_design", name: "设计" })];
+    const harness = createHarness({
+      tags,
+      todos: [
+        makeTodo({ id: "todo_open", title: "开放事项", tags: [tags[0] as Tag] }),
+        makeTodo({ id: "todo_waiting", title: "等待事项", status: "waiting" }),
+        makeTodo({ id: "todo_blocked", title: "阻塞事项", status: "blocked" }),
+        makeTodo({ id: "todo_done", title: "完成事项", status: "done", closed_at_ms: NOW }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await waitFor(() => expect(screen.getAllByText("3 项未完成").length).toBe(2));
+      const rail = screen.getByRole("complementary", { name: "全局导航" });
+      expect(rail.querySelector(".rail-badge")?.textContent).toBe("3");
+      expect(
+        harness.mocks.listTodos.mock.calls.some(
+          ([input]) =>
+            Array.isArray((input as ListTodosInput).statuses) &&
+            (input as ListTodosInput).statuses?.join(",") === "open,doing,waiting,blocked",
+        ),
+      ).toBe(true);
+      expect(screen.queryByText("演示待办")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "收起全局导航" }));
+      expect(rail.querySelector(".rail-badge")?.textContent).toBe("3");
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("quick-creates #tags, clears and keeps focus, and reuses the idempotency key after failure", async () => {
+    const harness = createHarness();
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "＃设计 Review #Work #work" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
+      expect(harness.mocks.createTodo.mock.calls[0]?.[0]).toMatchObject({
+        title: "Review",
+        tag_names: ["设计", "Work"],
+      });
+      const firstKey = harness.mocks.createTodo.mock.calls[0]?.[1]?.idempotencyKey;
+      expect(typeof firstKey).toBe("string");
+      await waitFor(() => expect(input.value).toBe(""));
+      expect(input).toHaveFocus();
+      expect(screen.getByText("已创建「Review」")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText("Review")).toBeInTheDocument());
+
+      fireEvent.change(input, { target: { value: "Second entry" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.createTodo.mock.calls[1]?.[1]?.idempotencyKey).not.toBe(firstKey);
+      await waitFor(() => expect(input.value).toBe(""));
+      expect(input).toHaveFocus();
+
+      harness.mocks.createTodo.mockRejectedValueOnce(
+        new WorkbenchError("bridge_unavailable", "offline", { retryable: true }),
+      );
+      fireEvent.change(input, { target: { value: "Fragile retry #ops" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(3));
+      const failedKey = harness.mocks.createTodo.mock.calls[2]?.[1]?.idempotencyKey;
+      await waitFor(() =>
+        expect(screen.getAllByText("无法连接本地服务，请稍后重试").length).toBeGreaterThan(0),
+      );
+      expect(input.value).toBe("Fragile retry #ops");
+      expect(input).toHaveFocus();
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(4));
+      expect(harness.mocks.createTodo.mock.calls[3]?.[1]?.idempotencyKey).toBe(failedKey);
+      await waitFor(() => expect(input.value).toBe(""));
+      expect(input).toHaveFocus();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("debounces search, combines all/any/exclude tag filters, and clears every filter", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计", normalized_key: "design" });
+    const dev = makeTag({ id: "tag_dev", name: "开发", normalized_key: "dev" });
+    const harness = createHarness({
+      tags: [design, dev],
+      todos: [
+        makeTodo({ id: "todo_both", title: "Alpha design", tags: [design, dev] }),
+        makeTodo({ id: "todo_design", title: "Beta design", tags: [design] }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const baseline = harness.apiRequestsWithoutCount().length;
+      vi.useFakeTimers();
+      const search = screen.getByLabelText("搜索待办");
+      fireEvent.change(search, { target: { value: "alpha" } });
+      act(() => {
+        vi.advanceTimersByTime(249);
+      });
+      expect(harness.apiRequestsWithoutCount().length).toBe(baseline);
+      act(() => {
+        vi.advanceTimersByTime(2);
+      });
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toMatchObject({ q: "alpha", limit: 50 });
+
+      vi.useRealTimers();
+      const designButton = screen.getByRole("button", { name: "设计" });
+      const devButton = screen.getByRole("button", { name: "开发" });
+      fireEvent.click(designButton);
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toMatchObject({
+        q: "alpha",
+        tags_all: ["design"],
+      });
+
+      fireEvent.click(devButton);
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toMatchObject({
+        tags_all: ["design", "dev"],
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /标签匹配方式：全部标签/ }));
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toMatchObject({
+        tags_any: ["design", "dev"],
+      });
+
+      fireEvent.click(designButton, { shiftKey: true });
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toMatchObject({
+        tags_any: ["dev"],
+        tags_none: ["design"],
+      });
+
+      fireEvent.click(devButton, { shiftKey: true });
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toMatchObject({
+        tags_none: ["design", "dev"],
+      });
+      expect(harness.apiRequestsWithoutCount().at(-1)).not.toHaveProperty("tags_any");
+
+      fireEvent.click(screen.getAllByRole("button", { name: "清除筛选" })[0] as HTMLElement);
+      await flushAsync();
+      expect(harness.apiRequestsWithoutCount().at(-1)).toEqual({ limit: 50 });
+      expect((search as HTMLInputElement).value).toBe("");
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("does not let a stale aborted search response overwrite the latest query", async () => {
+    const harness = createHarness({ todos: [makeTodo({ id: "todo_a", title: "Current" })] });
+    const pendingResolvers: Array<() => void> = [];
+    harness.mocks.listTodos.mockImplementation((input = {}) => {
+      if (input.q === "old") {
+        return new Promise<TodoPage>((resolve) => {
+          pendingResolvers.push(() =>
+            resolve({
+              items: [makeTodo({ id: "todo_old", title: "Stale result" })],
+              next_cursor: null,
+              has_more: false,
+            }),
+          );
+        });
+      }
+      if (input.q === "new") {
+        return Promise.resolve({
+          items: [makeTodo({ id: "todo_new", title: "Latest result" })],
+          next_cursor: null,
+          has_more: false,
+        });
+      }
+      return harness.defaults.listTodos(input);
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      vi.useFakeTimers();
+      const search = screen.getByLabelText("搜索待办");
+      fireEvent.change(search, { target: { value: "old" } });
+      act(() => {
+        vi.advanceTimersByTime(251);
+      });
+      await flushAsync();
+      fireEvent.change(search, { target: { value: "new" } });
+      act(() => {
+        vi.advanceTimersByTime(251);
+      });
+      await flushAsync();
+      expect(screen.getByText("Latest result")).toBeInTheDocument();
+      pendingResolvers.forEach((resolve) => resolve());
+      await flushAsync();
+      expect(screen.queryByText("Stale result")).not.toBeInTheDocument();
+      expect(screen.getByText("Latest result")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      restoreMatchMedia();
+    }
+  });
+
+  it("groups Todos by calendar day in the workspace timezone and collapses completed items", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const today = epochDayFromParts(2026, 12, 22);
+    const harness = createHarness({
+      todos: [
+        makeTodo({ id: "todo_overdue", title: "Overdue item", due_kind: "date", due_day: today - 1 }),
+        makeTodo({
+          id: "todo_today",
+          title: "Today item",
+          due_kind: "datetime",
+          due_at_ms: Date.UTC(2026, 11, 21, 17, 0, 0),
+        }),
+        makeTodo({ id: "todo_upcoming", title: "Upcoming item", due_kind: "date", due_day: today + 1 }),
+        makeTodo({ id: "todo_waiting", title: "Waiting item", status: "waiting" }),
+        makeTodo({ id: "todo_unscheduled", title: "Unscheduled item" }),
+        makeTodo({ id: "todo_done", title: "Done item", status: "done", closed_at_ms: NOW }),
+        makeTodo({ id: "todo_canceled", title: "Canceled item", status: "canceled", closed_at_ms: NOW }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await waitFor(() => expect(screen.getByText("Overdue item")).toBeInTheDocument());
+      expect(screen.getByRole("heading", { name: /已逾期/ })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /今天/ })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /接下来/ })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /等待与阻塞/ })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: /未排期/ })).toBeInTheDocument();
+      expect(screen.queryByText("Done item")).not.toBeInTheDocument();
+      expect(screen.queryByText("Canceled item")).not.toBeInTheDocument();
+
+      const completedToggle = screen.getByRole("button", { name: /已完成/ });
+      expect(completedToggle).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(completedToggle);
+      expect(completedToggle).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByText("Done item")).toBeInTheDocument();
+      expect(screen.getByText("Canceled item")).toBeInTheDocument();
+      expect(
+        screen.getByRole("checkbox", { name: "重新打开待办：Done item" }),
+      ).toHaveAttribute("aria-checked", "true");
+      expect(
+        screen.getByRole("checkbox", { name: "重新打开已取消的待办：Canceled item" }),
+      ).toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("completes immediately, supports 6s undo with the returned revision, and replaces prior undo", async () => {
+    const first = makeTodo({ id: "todo_first", title: "First task", revision: 3 });
+    const second = makeTodo({ id: "todo_second", title: "Second task", revision: 1 });
+    const harness = createHarness({ todos: [first, second] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：First task" }));
+      await flushAsync();
+      expect(harness.mocks.completeTodo).toHaveBeenCalledWith(
+        { todo_id: "todo_first", expected_revision: 3 },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      );
+      const undoCopy = () =>
+        document.querySelector<HTMLElement>(".todo-undo-copy")?.textContent ?? null;
+      expect(undoCopy()).toBe("已完成「First task」");
+      expect(screen.getByRole("button", { name: "撤销" })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Second task" }));
+      await flushAsync();
+      expect(undoCopy()).toBe("已完成「Second task」");
+
+      act(() => {
+        vi.advanceTimersByTime(5999);
+      });
+      expect(undoCopy()).toBe("已完成「Second task」");
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(undoCopy()).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "重新打开待办：First task" }));
+      await flushAsync();
+      expect(harness.mocks.reopenTodo).toHaveBeenLastCalledWith(
+        { todo_id: "todo_first", expected_revision: 4 },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：First task" }));
+      await flushAsync();
+      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      await flushAsync();
+      expect(harness.mocks.reopenTodo).toHaveBeenLastCalledWith(
+        { todo_id: "todo_first", expected_revision: 6 },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      );
+      expect(screen.getByRole("checkbox", { name: "标记完成：First task" })).toBeInTheDocument();
+      expect(undoCopy()).toBeNull();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("keeps Todo state and retries with the same key when completion fails", async () => {
+    const harness = createHarness({ todos: [makeTodo({ id: "todo_retry", title: "Retry task" })] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      harness.mocks.completeTodo.mockRejectedValueOnce(
+        new WorkbenchError("bridge_unavailable", "offline"),
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Retry task" }));
+      await flushAsync();
+      expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(1);
+      const firstKey = harness.mocks.completeTodo.mock.calls[0]?.[1]?.idempotencyKey;
+      expect(screen.getByRole("checkbox", { name: "标记完成：Retry task" })).toHaveAttribute(
+        "aria-checked",
+        "false",
+      );
+      expect(
+        screen.getAllByText("无法连接本地服务，请稍后重试").length,
+      ).toBeGreaterThan(0);
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await flushAsync();
+      expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(2);
+      expect(harness.mocks.completeTodo.mock.calls[1]?.[1]?.idempotencyKey).toBe(firstKey);
+      expect(screen.getAllByText(/已完成「Retry task」/).length).toBeGreaterThan(0);
+      expect(document.querySelector(".todo-undo-copy")?.textContent).toBe(
+        "已完成「Retry task」",
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+  it("edits Todo fields, saves update then tags, shows real links and timeline, and preserves comments on failure", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const todo = makeTodo({
+      id: "todo_inspect",
+      title: "需要检查的待办",
+      priority: "P2",
+      note: "旧备注",
+      tags: [design],
+      revision: 1,
+    });
+    const link: TodoLink = {
+      id: "link_1",
+      workspace_id: WORKSPACE_ID,
+      todo_id: todo.id,
+      relation: "related",
+      target_type: "knowledge_document",
+      target_id: "doc_42",
+      target_revision: 2,
+      label_snapshot: "设计文档",
+      created_by_type: "user",
+      created_by_id: USER_ID,
+      created_at_ms: NOW,
+    };
+    const harness = createHarness({
+      todos: [todo],
+      tags: [design, dev],
+      links: { [todo.id]: [link] },
+      activities: {
+        [todo.id]: [
+          makeActivity({ id: "act_comment", todo_id: todo.id, kind: "comment", body: "历史评论", created_at_ms: NOW - 1 }),
+          makeActivity({ id: "act_reopen", todo_id: todo.id, kind: "reopened", created_at_ms: NOW - 2 }),
+          makeActivity({ id: "act_done", todo_id: todo.id, kind: "completed", created_at_ms: NOW - 3 }),
+          makeActivity({ id: "act_status", todo_id: todo.id, kind: "status_changed", created_at_ms: NOW - 4 }),
+          makeActivity({ id: "act_created", todo_id: todo.id, kind: "created", created_at_ms: NOW - 5 }),
+        ],
+      },
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("需要检查的待办");
+      expect(within(inspector).getByText("设计文档 · doc_42")).toBeInTheDocument();
+      expect(within(inspector).getAllByText("手动记录").length).toBeGreaterThan(0);
+      expect(within(inspector).queryByText(/添加关联/)).not.toBeInTheDocument();
+      expect(within(inspector).getByText(/· 创建待办 ·/)).toBeInTheDocument();
+      expect(within(inspector).getByText("历史评论")).toBeInTheDocument();
+
+      fireEvent.change(within(inspector).getByLabelText("标题"), {
+        target: { value: "更新后的标题" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("状态"), {
+        target: { value: "doing" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("优先级"), {
+        target: { value: "P0" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("到期"), {
+        target: { value: "date" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("到期日期"), {
+        target: { value: "2026-12-24" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("提醒时间"), {
+        target: { value: "2026-12-23T09:30" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("下一步"), {
+        target: { value: "联系设计" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("验收条件"), {
+        target: { value: "通过评审" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("备注"), {
+        target: { value: "新备注" },
+      });
+
+      const tagInput = within(inspector).getByLabelText("添加标签");
+      fireEvent.change(tagInput, { target: { value: "开发" } });
+      const suggestion = await within(inspector).findByRole("option", {
+        name: /#开发/,
+      });
+      fireEvent.click(suggestion);
+      fireEvent.click(within(inspector).getByRole("button", { name: "保存" }));
+
+      await waitFor(() => expect(harness.mocks.updateTodo).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(1));
+      expect(harness.mocks.updateTodo.mock.calls[0]?.[0]).toMatchObject({
+        todo_id: "todo_inspect",
+        expected_revision: 1,
+        title: "更新后的标题",
+        status: "doing",
+        priority: "P0",
+        due_kind: "date",
+        due_day: epochDayFromParts(2026, 12, 24),
+        due_at_ms: null,
+        remind_at_ms: Date.UTC(2026, 11, 23, 1, 30),
+        next_action: "联系设计",
+        acceptance_criteria: "通过评审",
+        note: "新备注",
+      });
+      expect(harness.mocks.replaceTodoTags.mock.calls[0]?.[0]).toEqual({
+        todo_id: "todo_inspect",
+        expected_revision: 2,
+        tag_ids: ["tag_design", "tag_dev"],
+      });
+      expect(harness.mocks.updateTodo.mock.invocationCallOrder[0]).toBeLessThan(
+        harness.mocks.replaceTodoTags.mock.invocationCallOrder[0] ?? 0,
+      );
+
+      await waitFor(() => expect(screen.getByText("已保存待办")).toBeInTheDocument());
+      const commentBox = within(inspector).getByLabelText("添加评论");
+      harness.mocks.addTodoActivity.mockRejectedValueOnce(
+        new WorkbenchError("bridge_unavailable", "offline"),
+      );
+      fireEvent.change(commentBox, { target: { value: "等待设计确认" } });
+      fireEvent.click(within(inspector).getByRole("button", { name: "添加评论" }));
+      await waitFor(() =>
+        expect(within(inspector).getByText("无法连接本地服务，请稍后重试")).toBeInTheDocument(),
+      );
+      expect(commentBox).toHaveValue("等待设计确认");
+      const failedKey = harness.mocks.addTodoActivity.mock.calls[0]?.[1]?.idempotencyKey;
+
+      fireEvent.click(within(inspector).getByRole("button", { name: "添加评论" }));
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.addTodoActivity.mock.calls[1]?.[1]?.idempotencyKey).toBe(failedKey);
+      expect(harness.mocks.addTodoActivity.mock.calls[1]?.[0]).toMatchObject({
+        todo_id: "todo_inspect",
+        expected_revision: 3,
+        body: "等待设计确认",
+      });
+      await waitFor(() => expect(commentBox).toHaveValue(""));
+      await waitFor(() =>
+        expect(within(inspector).getByText("等待设计确认")).toBeInTheDocument(),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("keeps the draft on revision conflict, retries latest, and opts out of overwriting dirty server updates", async () => {
+    const todo = makeTodo({ id: "todo_conflict", title: "Original", note: "old", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Original");
+      fireEvent.change(within(inspector).getByLabelText("标题"), {
+        target: { value: "我的草稿" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("备注"), {
+        target: { value: "草稿备注" },
+      });
+
+      harness.state.todos[0] = {
+        ...harness.state.todos[0]!,
+        revision: 5,
+        title: "服务器标题",
+        note: "服务器备注",
+      };
+      harness.mocks.updateTodo.mockRejectedValueOnce(
+        new WorkbenchError("revision_conflict", "stale", { currentRevision: 5 }),
+      );
+      fireEvent.click(within(inspector).getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(within(inspector).getByText("版本冲突")).toBeInTheDocument());
+      expect(within(inspector).getByText(/最新 revision 5/)).toBeInTheDocument();
+      expect(within(inspector).getByText(/服务器标题/)).toBeInTheDocument();
+      expect(within(inspector).getByLabelText("标题")).toHaveValue("我的草稿");
+      expect(within(inspector).getByLabelText("备注")).toHaveValue("草稿备注");
+
+      fireEvent.click(within(inspector).getByRole("button", { name: "基于最新版本重试" }));
+      await waitFor(() => expect(harness.mocks.updateTodo).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.updateTodo.mock.calls[1]?.[0]).toMatchObject({
+        todo_id: "todo_conflict",
+        expected_revision: 5,
+        title: "我的草稿",
+        note: "草稿备注",
+      });
+      await waitFor(() => expect(within(inspector).queryByText("版本冲突")).not.toBeInTheDocument());
+
+      fireEvent.change(within(inspector).getByLabelText("标题"), {
+        target: { value: "继续编辑" },
+      });
+      harness.state.todos[0] = {
+        ...harness.state.todos[0]!,
+        revision: 7,
+        title: "后台更新标题",
+        note: "后台更新备注",
+      };
+      harness.emitBatch({
+        todo_id: "todo_conflict",
+        revision: 7,
+        topics: ["todo.updated"],
+      });
+      await waitFor(() => expect(within(inspector).getByText("服务器上有更新")).toBeInTheDocument());
+      expect(within(inspector).getByText(/最新 revision 7/)).toBeInTheDocument();
+      expect(within(inspector).getByText(/后台更新标题/)).toBeInTheDocument();
+      expect(within(inspector).getByLabelText("标题")).toHaveValue("继续编辑");
+      expect(within(inspector).getByRole("button", { name: "查看最新" })).toBeInTheDocument();
+      expect(within(inspector).getByRole("button", { name: "重新载入" })).toBeInTheDocument();
+
+      fireEvent.click(within(inspector).getByRole("button", { name: "重新载入" }));
+      await waitFor(() =>
+        expect(within(inspector).getByLabelText("标题")).toHaveValue("后台更新标题"),
+      );
+      expect(within(inspector).queryByText("服务器上有更新")).not.toBeInTheDocument();
+
+      harness.state.todos[0] = {
+        ...harness.state.todos[0]!,
+        revision: 8,
+        title: "无草稿刷新",
+      };
+      harness.emitBatch({
+        todo_id: "todo_conflict",
+        revision: 8,
+        topics: ["todo.updated"],
+      });
+      await waitFor(() =>
+        expect(within(inspector).getByLabelText("标题")).toHaveValue("无草稿刷新"),
+      );
+      expect(within(inspector).queryByText("服务器上有更新")).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("autocompletes tags, creates missing tags, and persists add/remove through replaceTodoTags", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const todo = makeTodo({ id: "todo_tags", title: "标签任务", revision: 1 });
+    const harness = createHarness({ todos: [todo], tags: [design, dev] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("标签任务");
+      const tagInput = within(inspector).getByLabelText("添加标签");
+
+      fireEvent.change(tagInput, { target: { value: "新标签" } });
+      await waitFor(
+        () =>
+          expect(
+            harness.mocks.searchTags.mock.calls.some(
+              ([input]) => (input as { q?: string }).q === "新标签",
+            ),
+          ).toBe(true),
+        { timeout: 1000 },
+      );
+      fireEvent.click(within(inspector).getByRole("button", { name: "创建并添加" }));
+      await waitFor(() =>
+        expect(harness.mocks.createTag).toHaveBeenCalledWith(
+          { name: "新标签" },
+          expect.objectContaining({ idempotencyKey: expect.any(String) }),
+        ),
+      );
+      await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(1));
+      const createdTag = harness.state.tags.find((tag) => tag.name === "新标签");
+      expect(createdTag).toBeDefined();
+      expect(harness.mocks.replaceTodoTags.mock.calls[0]?.[0]).toMatchObject({
+        todo_id: "todo_tags",
+        expected_revision: 1,
+        tag_ids: [createdTag?.id],
+      });
+
+      fireEvent.change(tagInput, { target: { value: "设计" } });
+      const designOption = await within(inspector).findByRole("option", {
+        name: /#设计/,
+      });
+      fireEvent.click(designOption);
+      await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.replaceTodoTags.mock.calls[1]?.[0]).toMatchObject({
+        expected_revision: 2,
+        tag_ids: [createdTag?.id, "tag_design"],
+      });
+
+      fireEvent.click(within(inspector).getByRole("button", { name: "移除标签 设计" }));
+      await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(3));
+      expect(harness.mocks.replaceTodoTags.mock.calls[2]?.[0]).toMatchObject({
+        expected_revision: 3,
+        tag_ids: [createdTag?.id],
+      });
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("manages real tag revisions with conflict-safe rename, merge selection, and confirmed deletion", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const todo = makeTodo({ id: "todo_tag_manager", title: "标签管理任务", tags: [design] });
+    const harness = createHarness({ todos: [todo], tags: [design, dev] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "设计" }));
+      await flushAsync();
+      const manageButton = screen.getByRole("button", { name: "管理标签" });
+      fireEvent.click(manageButton);
+      const dialog = await screen.findByRole("dialog", { name: "管理标签" });
+      expect(within(dialog).getByRole("button", { name: "关闭标签管理" })).toHaveFocus();
+
+      fireEvent.change(within(dialog).getByLabelText("创建标签"), {
+        target: { value: "Ops" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "创建标签" }));
+      await waitFor(() => expect(within(dialog).getByText("#Ops")).toBeInTheDocument());
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "重命名 设计" }));
+      const renameInput = within(dialog).getByLabelText("重命名 设计");
+      fireEvent.change(renameInput, { target: { value: "产品" } });
+      harness.mocks.renameTag.mockRejectedValueOnce(
+        new WorkbenchError("revision_conflict", "stale", { currentRevision: 2 }),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+      await waitFor(() =>
+        expect(within(dialog).getByText("标签版本冲突")).toBeInTheDocument(),
+      );
+      expect(renameInput).toHaveValue("产品");
+      await waitFor(() =>
+        expect(within(dialog).getByText(/#设计 revision 1/)).toBeInTheDocument(),
+      );
+      expect(within(dialog).getByRole("button", { name: "重试上次操作" })).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "重试上次操作" }));
+      await waitFor(() => expect(harness.mocks.renameTag).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.renameTag.mock.calls[1]?.[0]).toMatchObject({
+        tag_id: "tag_design",
+        expected_revision: 1,
+        name: "产品",
+      });
+      await waitFor(() => expect(within(dialog).getByText("#产品")).toBeInTheDocument());
+
+      fireEvent.click(
+        within(dialog).getByRole("checkbox", { name: "选择 开发 作为合并源" }),
+      );
+      fireEvent.click(within(dialog).getByRole("radio", { name: "将 产品 设为合并目标" }));
+      harness.mocks.mergeTags.mockRejectedValueOnce(
+        new WorkbenchError("revision_conflict", "stale", { currentRevision: 3 }),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "合并所选标签" }));
+      await waitFor(() =>
+        expect(within(dialog).getByText("标签版本冲突")).toBeInTheDocument(),
+      );
+      expect(
+        within(dialog).getByRole("checkbox", { name: "选择 开发 作为合并源" }),
+      ).toBeChecked();
+      expect(
+        within(dialog).getByRole("radio", { name: "将 产品 设为合并目标" }),
+      ).toBeChecked();
+      await waitFor(() =>
+        expect(within(dialog).getByText(/#产品 revision 2/)).toBeInTheDocument(),
+      );
+      expect(within(dialog).getByRole("button", { name: "重试上次操作" })).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "重试上次操作" }));
+      await waitFor(() => expect(harness.mocks.mergeTags).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.mergeTags.mock.calls[1]?.[0]).toEqual({
+        source_ids: ["tag_dev"],
+        source_revisions: { tag_dev: 1 },
+        target_id: "tag_design",
+        target_revision: 2,
+      });
+      await waitFor(() =>
+        expect(
+          within(dialog).queryByRole("checkbox", { name: "选择 开发 作为合并源" }),
+        ).not.toBeInTheDocument(),
+      );
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "删除 产品" }));
+      expect(harness.mocks.deleteTag).not.toHaveBeenCalled();
+      expect(within(dialog).getByText(/确认删除「产品」/)).toBeInTheDocument();
+      harness.mocks.deleteTag.mockRejectedValueOnce(
+        new WorkbenchError("revision_conflict", "stale", { currentRevision: 4 }),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+      await waitFor(() =>
+        expect(within(dialog).getByText("标签版本冲突")).toBeInTheDocument(),
+      );
+      expect(within(dialog).getByRole("button", { name: "确认删除" })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(within(dialog).getByText(/#产品 revision 3/)).toBeInTheDocument(),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "重试上次操作" }));
+      await waitFor(() => expect(harness.mocks.deleteTag).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.deleteTag.mock.calls[1]?.[0]).toEqual({
+        tag_id: "tag_design",
+        expected_revision: 3,
+      });
+      await waitFor(() => expect(within(dialog).queryByText("#产品")).not.toBeInTheDocument());
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "关闭标签管理" }));
+      await waitFor(() => expect(manageButton).toHaveFocus());
+      expect(screen.queryByRole("button", { name: "产品" })).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("renders cached Todos immediately, marks stale data on failure, and retries without trusting cache writes", async () => {
+    const cachedTag = makeTag({ id: "tag_cache", name: "缓存标签" });
+    const cachedTodo = makeTodo({
+      id: "todo_cached",
+      title: "Cached todo",
+      tags: [cachedTag],
+    });
+    writeTodoCache(
+      {
+        saved_at_ms: Date.parse("2026-12-21T10:00:00.000Z"),
+        incomplete_count: 1,
+        todos: [cachedTodo],
+        tags: [cachedTag],
+      },
+      WORKSPACE_ID,
+      USER_ID,
+    );
+    expect(window.localStorage.getItem(todoCacheKey(WORKSPACE_ID, USER_ID))).not.toBeNull();
+    const error = new WorkbenchError("bridge_unavailable", "offline", { retryable: true });
+    const harness = createHarness({
+      todos: [makeTodo({ id: "todo_fresh", title: "Fresh server todo" })],
+      listError: error,
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      expect(screen.getByText("Cached todo")).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByText("当前显示本地缓存，可能不是最新状态")).toBeInTheDocument(),
+      );
+      expect(screen.getByText(/上次同步：2026 年 12 月 21 日/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+      for (const mutation of [
+        harness.mocks.createTodo,
+        harness.mocks.updateTodo,
+        harness.mocks.completeTodo,
+        harness.mocks.reopenTodo,
+        harness.mocks.replaceTodoTags,
+        harness.mocks.addTodoActivity,
+        harness.mocks.createTag,
+        harness.mocks.renameTag,
+        harness.mocks.mergeTags,
+        harness.mocks.deleteTag,
+      ]) {
+        expect(mutation).not.toHaveBeenCalled();
+      }
+
+      harness.state.listError = null;
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await waitFor(() => expect(screen.getByText("Fresh server todo")).toBeInTheDocument());
+      await waitFor(() =>
+        expect(screen.queryByText("当前显示本地缓存，可能不是最新状态")).not.toBeInTheDocument(),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("shows an honest error when there is no cache or backend data", async () => {
+    const harness = createHarness({
+      listError: new WorkbenchError("bridge_unavailable", "offline"),
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await waitFor(() => expect(screen.getByText("待办加载失败")).toBeInTheDocument());
+      expect(screen.queryByText("Cached todo")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("opens a focus-managed inspector overlay on narrow screens and returns focus on Escape or scrim", async () => {
+    const todo = makeTodo({ id: "todo_overlay", title: "Overlay task" });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness, 390);
+    try {
+      const row = screen.getByRole("button", { name: "打开待办：Overlay task" });
+      fireEvent.click(row);
+      const dialog = await screen.findByRole("dialog", { name: "待办检查器" });
+      const close = within(dialog).getByRole("button", { name: "关闭待办检查器" });
+      expect(close).toHaveFocus();
+      expect(screen.getByTestId("todo-inspector-scrim")).toBeInTheDocument();
+
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+        ),
+      );
+      const last = focusable[focusable.length - 1];
+      expect(last).toBeDefined();
+      last?.focus();
+      fireEvent.keyDown(last as HTMLElement, { key: "Tab" });
+      expect(close).toHaveFocus();
+
+      fireEvent.keyDown(close, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "待办检查器" })).not.toBeInTheDocument(),
+      );
+      expect(row).toHaveFocus();
+
+      fireEvent.click(row);
+      await screen.findByRole("dialog", { name: "待办检查器" });
+      fireEvent.click(screen.getByTestId("todo-inspector-scrim"));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "待办检查器" })).not.toBeInTheDocument(),
+      );
+      expect(row).toHaveFocus();
+
+      const manageTags = screen.getByRole("button", { name: "管理标签" });
+      fireEvent.click(manageTags);
+      const tagDialog = await screen.findByRole("dialog", { name: "管理标签" });
+      const tagClose = within(tagDialog).getByRole("button", { name: "关闭标签管理" });
+      expect(tagClose).toHaveFocus();
+      const tagFocusable = Array.from(
+        tagDialog.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+        ),
+      );
+      tagFocusable[tagFocusable.length - 1]?.focus();
+      fireEvent.keyDown(tagFocusable[tagFocusable.length - 1] as HTMLElement, { key: "Tab" });
+      expect(tagClose).toHaveFocus();
+      fireEvent.keyDown(tagDialog, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "管理标签" })).not.toBeInTheDocument(),
+      );
+      expect(manageTags).toHaveFocus();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("renders the Todo inspector as a complementary wide column rather than an overlay", async () => {
+    const harness = createHarness({ todos: [makeTodo({ id: "todo_wide", title: "Wide task" })] });
+    const { restoreMatchMedia } = await renderTodoApp(harness, 1440);
+    try {
+      const inspector = screen.getByRole("complementary", { name: "待办检查器" });
+      expect(within(inspector).getByText("选择一条待办")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "打开待办：Wide task" }));
+      await flushAsync();
+      expect(screen.getByRole("complementary", { name: "待办检查器" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog", { name: "待办检查器" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("todo-inspector-scrim")).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("loads additional pages, dedupes by id, and keeps the final page stable", async () => {
+    const todos = Array.from({ length: 51 }, (_, index) =>
+      makeTodo({ id: `todo_page_${index}`, title: `Paged ${index}` }),
+    );
+    const harness = createHarness({ todos });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const loadMoreButton = screen.getByRole("button", { name: "加载更多" });
+      fireEvent.click(loadMoreButton);
+      await waitFor(() => expect(screen.getByText("Paged 50")).toBeInTheDocument());
+      expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument();
+      expect(
+        harness.apiRequestsWithoutCount().some(
+          (input) => (input as { cursor?: string }).cursor === "50",
+        ),
+      ).toBe(true);
+
+      fireEvent.change(screen.getByLabelText("搜索待办"), {
+        target: { value: "Paged" },
+      });
+      await waitFor(
+        () =>
+          expect(
+            harness.apiRequestsWithoutCount().some(
+              (input) => (input as { q?: string }).q === "Paged",
+            ),
+          ).toBe(true),
+        { timeout: 1000 },
+      );
+      const resetRequest = harness
+        .apiRequestsWithoutCount()
+        .filter((input) => (input as { q?: string }).q === "Paged")
+        .at(-1) as { cursor?: string; limit?: number } | undefined;
+      expect(resetRequest?.cursor).toBeUndefined();
+      expect(resetRequest?.limit).toBe(50);
+      expect(screen.getByRole("button", { name: "加载更多" })).toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("subscribes to scoped workspace events, refreshes affected data, surfaces reminders, and refetches after reconnect", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const todoA = makeTodo({ id: "todo_event_a", title: "Task A", tags: [design] });
+    const todoB = makeTodo({ id: "todo_event_b", title: "Task B" });
+    const harness = createHarness({ todos: [todoA, todoB], tags: [design] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Task A");
+      expect(harness.mocks.getTodo).toHaveBeenCalledTimes(1);
+      const initialDetailCalls = harness.mocks.getTodo.mock.calls.length;
+      const initialTagLoads = harness.mocks.searchTags.mock.calls.filter(
+        ([input]) => (input as { limit?: number }).limit === 200,
+      ).length;
+      const initialListCalls = harness.apiRequestsWithoutCount().length;
+
+      harness.state.todos[1] = {
+        ...harness.state.todos[1]!,
+        revision: 2,
+        title: "Task B server edit",
+      };
+      harness.emitBatch({
+        todo_id: "todo_event_b",
+        aggregate_id: "todo_event_b",
+        revision: 2,
+        topics: ["todo.updated"],
+      });
+      await waitFor(() =>
+        expect(harness.apiRequestsWithoutCount().length).toBeGreaterThan(initialListCalls),
+      );
+      expect(screen.getByText("Task B server edit")).toBeInTheDocument();
+      expect(harness.mocks.getTodo.mock.calls.length).toBe(initialDetailCalls);
+
+      harness.state.todos[0] = {
+        ...harness.state.todos[0]!,
+        revision: 3,
+        title: "Task A server edit",
+      };
+      harness.emitBatch({
+        aggregate_type: "tag",
+        aggregate_id: "tag_design",
+        topics: ["tag.renamed"],
+        affected_todo_ids: ["todo_event_a"],
+      });
+      await waitFor(() => expect(harness.mocks.getTodo.mock.calls.length).toBe(initialDetailCalls + 1));
+      await waitFor(() =>
+        expect(within(inspector).getByLabelText("标题")).toHaveValue("Task A server edit"),
+      );
+      const refreshedTagLoads = harness.mocks.searchTags.mock.calls.filter(
+        ([input]) => (input as { limit?: number }).limit === 200,
+      ).length;
+      expect(refreshedTagLoads).toBeGreaterThan(initialTagLoads);
+
+      harness.emitBatch({
+        aggregate_type: "todo_reminder",
+        aggregate_id: "reminder_1",
+        todo_id: "todo_event_a",
+        topics: ["reminder-due"],
+        reminder_due: [
+          {
+            reminder_id: "reminder_1",
+            todo_id: "todo_event_a",
+            remind_at_ms: NOW,
+            fired_at_ms: NOW,
+            todo_revision: 3,
+          },
+        ],
+      });
+      await waitFor(() => expect(screen.getByText("提醒：Task A server edit")).toBeInTheDocument());
+
+      const beforeReconnectList = harness.apiRequestsWithoutCount().length;
+      const beforeReconnectDetail = harness.mocks.getTodo.mock.calls.length;
+      harness.emitConnection({
+        status: "offline",
+        error: new WorkbenchError("bridge_unavailable", "offline"),
+      });
+      await waitFor(() => expect(screen.getByText(/当前显示本地缓存/)).toBeInTheDocument());
+      harness.emitConnection({ status: "ready", session });
+      await waitFor(() =>
+        expect(harness.apiRequestsWithoutCount().length).toBeGreaterThan(beforeReconnectList),
+      );
+      await waitFor(() =>
+        expect(harness.mocks.getTodo.mock.calls.length).toBeGreaterThan(beforeReconnectDetail),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("drops out-of-order and regressed detail reads without overwriting the newest revision or dirty draft", async () => {
+    const todo = makeTodo({ id: "todo_detail_race", title: "Race baseline", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Race baseline");
+      const titleInput = within(inspector).getByLabelText("标题");
+      fireEvent.change(titleInput, { target: { value: "本地脏草稿" } });
+
+      const pending: Array<ReturnType<typeof deferred<TodoDetail>>> = [];
+      harness.mocks.getTodo.mockImplementation(() => {
+        const request = deferred<TodoDetail>();
+        pending.push(request);
+        return request.promise;
+      });
+
+      harness.emitBatch({ todo_id: "todo_detail_race", revision: 2, topics: ["todo.updated"] });
+      await waitFor(() => expect(pending).toHaveLength(1));
+      harness.emitBatch({ todo_id: "todo_detail_race", revision: 3, topics: ["todo.updated"] });
+      await waitFor(() => expect(pending).toHaveLength(2));
+
+      const rev3Detail: TodoDetail = {
+        ...cloneTodo(todo),
+        revision: 3,
+        updated_at_ms: NOW + 3000,
+        title: "Revision 3 server",
+        links: [],
+      };
+      await act(async () => {
+        pending[1]?.resolve(rev3Detail);
+        await Promise.resolve();
+      });
+      await flushAsync();
+      await waitFor(() =>
+        expect(within(inspector).getByText(/最新 revision 3/)).toBeInTheDocument(),
+      );
+      expect(within(inspector).getByText(/Revision 3 server/)).toBeInTheDocument();
+      expect(titleInput).toHaveValue("本地脏草稿");
+
+      await act(async () => {
+        pending[0]?.resolve({
+          ...rev3Detail,
+          title: "Stale same revision",
+        });
+        await Promise.resolve();
+      });
+      await flushAsync();
+      expect(within(inspector).getByText(/Revision 3 server/)).toBeInTheDocument();
+      expect(within(inspector).queryByText(/Stale same revision/)).not.toBeInTheDocument();
+      expect(titleInput).toHaveValue("本地脏草稿");
+
+      harness.emitBatch({ todo_id: "todo_detail_race", revision: 4, topics: ["todo.updated"] });
+      await waitFor(() => expect(pending).toHaveLength(3));
+      await act(async () => {
+        pending[2]?.resolve({
+          ...cloneTodo(todo),
+          revision: 2,
+          title: "Regressed revision 2",
+          links: [],
+        });
+        await Promise.resolve();
+      });
+      await flushAsync();
+      expect(within(inspector).getByText(/最新 revision 3/)).toBeInTheDocument();
+      expect(within(inspector).queryByText(/Regressed revision 2/)).not.toBeInTheDocument();
+      expect(titleInput).toHaveValue("本地脏草稿");
+
+      harness.emitBatch({ todo_id: "todo_detail_race", revision: 4, topics: ["todo.updated"] });
+      await waitFor(() => expect(pending).toHaveLength(4));
+      await act(async () => {
+        pending[3]?.resolve({
+          ...rev3Detail,
+          title: "Unexpected same revision 3",
+        });
+        await Promise.resolve();
+      });
+      await flushAsync();
+      expect(within(inspector).getByText(/最新 revision 3/)).toBeInTheDocument();
+      expect(within(inspector).getByText(/Revision 3 server/)).toBeInTheDocument();
+      expect(
+        within(inspector).queryByText(/Unexpected same revision 3/),
+      ).not.toBeInTheDocument();
+      expect(titleInput).toHaveValue("本地脏草稿");
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("binds comment keys to revision and body, rotating after a lost response and an idempotency conflict", async () => {
+    const todo = makeTodo({ id: "todo_comment_keys", title: "Comment key task", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Comment key task");
+      const commentInput = within(inspector).getByLabelText("添加评论");
+      const submitButton = within(inspector).getByRole("button", { name: "添加评论" });
+      const originalAddActivity = harness.defaults.addTodoActivity;
+      harness.mocks.addTodoActivity.mockImplementationOnce(async (input, options) => {
+        await originalAddActivity(input!, options);
+        throw new WorkbenchError("bridge_unavailable", "response lost", { retryable: true });
+      });
+
+      fireEvent.change(commentInput, { target: { value: "同步评论" } });
+      fireEvent.click(submitButton);
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(1));
+      const firstKey = harness.mocks.addTodoActivity.mock.calls[0]?.[1]?.idempotencyKey;
+      expect(typeof firstKey).toBe("string");
+      await waitFor(() =>
+        expect(
+          within(inspector).getAllByText("无法连接本地服务，请稍后重试").length,
+        ).toBeGreaterThan(0),
+      );
+      expect(commentInput).toHaveValue("同步评论");
+
+      const getTodoBeforeRefresh = harness.mocks.getTodo.mock.calls.length;
+      harness.emitBatch({ todo_id: "todo_comment_keys", revision: 2, topics: ["todo.updated"] });
+      await waitFor(() =>
+        expect(harness.mocks.getTodo.mock.calls.length).toBeGreaterThan(getTodoBeforeRefresh),
+      );
+      await flushAsync();
+      expect(commentInput).toHaveValue("同步评论");
+
+      fireEvent.click(submitButton);
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(2));
+      const secondKey = harness.mocks.addTodoActivity.mock.calls[1]?.[1]?.idempotencyKey;
+      expect(harness.mocks.addTodoActivity.mock.calls[1]?.[0]).toMatchObject({
+        todo_id: "todo_comment_keys",
+        expected_revision: 2,
+        body: "同步评论",
+      });
+      expect(secondKey).not.toBe(firstKey);
+      await waitFor(() => expect(commentInput).toHaveValue(""));
+
+      harness.mocks.addTodoActivity.mockRejectedValueOnce(
+        new WorkbenchError("idempotency_conflict", "key was already used"),
+      );
+      fireEvent.change(commentInput, { target: { value: "冲突后重试" } });
+      fireEvent.click(submitButton);
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(3));
+      const conflictedKey = harness.mocks.addTodoActivity.mock.calls[2]?.[1]?.idempotencyKey;
+      expect(commentInput).toHaveValue("冲突后重试");
+
+      fireEvent.click(submitButton);
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(4));
+      const rotatedKey = harness.mocks.addTodoActivity.mock.calls[3]?.[1]?.idempotencyKey;
+      expect(rotatedKey).not.toBe(conflictedKey);
+      await waitFor(() => expect(commentInput).toHaveValue(""));
+
+      harness.mocks.addTodoActivity.mockRejectedValueOnce(
+        new WorkbenchError("bridge_unavailable", "offline"),
+      );
+      fireEvent.change(commentInput, { target: { value: "载荷 A" } });
+      fireEvent.click(submitButton);
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(5));
+      const payloadKeyA = harness.mocks.addTodoActivity.mock.calls[4]?.[1]?.idempotencyKey;
+      fireEvent.change(commentInput, { target: { value: "载荷 B" } });
+      fireEvent.click(submitButton);
+      await waitFor(() => expect(harness.mocks.addTodoActivity).toHaveBeenCalledTimes(6));
+      const payloadKeyB = harness.mocks.addTodoActivity.mock.calls[5]?.[1]?.idempotencyKey;
+      expect(payloadKeyB).not.toBe(payloadKeyA);
+      expect(harness.mocks.addTodoActivity.mock.calls[5]?.[0]).toMatchObject({
+        body: "载荷 B",
+      });
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("binds completion and reopen keys to revisions and rotates each action after idempotency conflict", async () => {
+    const todoA = makeTodo({ id: "todo_key_a", title: "Key completion A", revision: 1 });
+    const todoB = makeTodo({ id: "todo_key_b", title: "Key completion B", revision: 1 });
+    const todoC = makeTodo({
+      id: "todo_key_c",
+      title: "Key reopen C",
+      status: "done",
+      closed_at_ms: NOW,
+      revision: 2,
+    });
+    const harness = createHarness({ todos: [todoA, todoB, todoC] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      harness.mocks.completeTodo.mockRejectedValueOnce(
+        new WorkbenchError("bridge_unavailable", "offline"),
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Key completion A" }));
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(1));
+      const firstAKey = harness.mocks.completeTodo.mock.calls[0]?.[1]?.idempotencyKey;
+      expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+
+      harness.state.todos[0] = {
+        ...harness.state.todos[0]!,
+        revision: 2,
+        title: "Key completion A revised",
+      };
+      harness.emitBatch({ todo_id: "todo_key_a", revision: 2, topics: ["todo.updated"] });
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "打开待办：Key completion A revised" }),
+        ).toBeInTheDocument(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.completeTodo.mock.calls[1]?.[0]).toMatchObject({
+        todo_id: "todo_key_a",
+        expected_revision: 2,
+      });
+      expect(harness.mocks.completeTodo.mock.calls[1]?.[1]?.idempotencyKey).not.toBe(firstAKey);
+
+      harness.mocks.completeTodo.mockRejectedValueOnce(
+        new WorkbenchError("idempotency_conflict", "duplicate key with different input"),
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Key completion B" }));
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(3));
+      const conflictedBKey = harness.mocks.completeTodo.mock.calls[2]?.[1]?.idempotencyKey;
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(4));
+      expect(harness.mocks.completeTodo.mock.calls[3]?.[1]?.idempotencyKey).not.toBe(
+        conflictedBKey,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+      harness.mocks.reopenTodo.mockRejectedValueOnce(
+        new WorkbenchError("idempotency_conflict", "duplicate key with different input"),
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "重新打开待办：Key reopen C" }));
+      await waitFor(() => expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1));
+      const conflictedReopenKey = harness.mocks.reopenTodo.mock.calls[0]?.[1]?.idempotencyKey;
+      expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "重试" }));
+      await waitFor(() => expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.reopenTodo.mock.calls[1]?.[0]).toMatchObject({
+        todo_id: "todo_key_c",
+        expected_revision: 2,
+      });
+      expect(harness.mocks.reopenTodo.mock.calls[1]?.[1]?.idempotencyKey).not.toBe(
+        conflictedReopenKey,
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("does not show a server-update banner when reconnect refreshes an unchanged baseline", async () => {
+    const todo = makeTodo({ id: "todo_reconnect_same", title: "Reconnect stable", revision: 2 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Reconnect stable");
+      const titleInput = within(inspector).getByLabelText("标题");
+      fireEvent.change(titleInput, { target: { value: "未保存草稿" } });
+      const before = harness.mocks.getTodo.mock.calls.length;
+
+      harness.emitConnection({
+        status: "offline",
+        error: new WorkbenchError("bridge_unavailable", "offline"),
+      });
+      harness.emitConnection({ status: "ready", session });
+      await waitFor(() => expect(harness.mocks.getTodo.mock.calls.length).toBeGreaterThan(before));
+      await flushAsync();
+
+      expect(titleInput).toHaveValue("未保存草稿");
+      expect(within(inspector).queryByText("服务器上有更新")).not.toBeInTheDocument();
+      expect(within(inspector).queryByText("无法刷新最新版本")).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("updates merged tag baselines locally and preserves other dirty fields without a false update banner", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const ops = makeTag({ id: "tag_ops", name: "运维" });
+    const todo = makeTodo({
+      id: "todo_merge_dirty",
+      title: "Merge draft",
+      tags: [design, dev, ops],
+      revision: 1,
+    });
+    const harness = createHarness({ todos: [todo], tags: [design, dev, ops] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Merge draft");
+      const titleInput = within(inspector).getByLabelText("标题");
+      fireEvent.change(titleInput, { target: { value: "Merge draft edited" } });
+      const getTodoBeforeMerge = harness.mocks.getTodo.mock.calls.length;
+
+      fireEvent.click(screen.getByRole("button", { name: "管理标签" }));
+      const dialog = await screen.findByRole("dialog", { name: "管理标签" });
+      fireEvent.click(
+        within(dialog).getByRole("checkbox", { name: "选择 开发 作为合并源" }),
+      );
+      fireEvent.click(within(dialog).getByRole("radio", { name: "将 设计 设为合并目标" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "合并所选标签" }));
+      await waitFor(() => expect(harness.mocks.mergeTags).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(within(dialog).queryByRole("checkbox", { name: "选择 开发 作为合并源" })).not.toBeInTheDocument(),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "删除 运维" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+      await waitFor(() => expect(harness.mocks.deleteTag).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(within(dialog).queryByText("#运维")).not.toBeInTheDocument());
+      fireEvent.click(within(dialog).getByRole("button", { name: "关闭标签管理" }));
+      await waitFor(() =>
+        expect(harness.mocks.getTodo.mock.calls.length).toBeGreaterThan(getTodoBeforeMerge),
+      );
+      await flushAsync();
+
+      expect(titleInput).toHaveValue("Merge draft edited");
+      expect(screen.queryByText("服务器上有更新")).not.toBeInTheDocument();
+      expect(screen.getByText("草稿已修改，保存后写入本地核心。")).toBeInTheDocument();
+
+      fireEvent.click(within(inspector).getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(harness.mocks.updateTodo).toHaveBeenCalledTimes(1));
+      expect(harness.mocks.updateTodo.mock.calls[0]?.[0]).toMatchObject({
+        todo_id: "todo_merge_dirty",
+        expected_revision: 1,
+        title: "Merge draft edited",
+      });
+      expect(harness.mocks.replaceTodoTags).not.toHaveBeenCalled();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("clears the inspector when a background refresh reports not_found and refreshes list and counts", async () => {
+    const todo = makeTodo({ id: "todo_deleted_bg", title: "Queued for deletion" });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness, 390);
+    try {
+      const dialog = await openTodoForInspection("Queued for deletion", "dialog");
+      expect(within(dialog).getByLabelText("标题")).toHaveValue("Queued for deletion");
+      const countBefore = harness.mocks.listTodos.mock.calls.length;
+
+      harness.state.todos = [];
+      harness.emitBatch({ todo_id: "todo_deleted_bg", revision: 2, topics: ["todo.deleted"] });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "待办检查器" })).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByLabelText("标题")).not.toBeInTheDocument();
+      expect(screen.queryByText("动态时间线")).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText("还没有待办")).toBeInTheDocument());
+      expect(harness.mocks.listTodos.mock.calls.length).toBeGreaterThan(countBefore);
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("shows non-not_found background refresh errors above an editable detail and clears them on success", async () => {
+    const todo = makeTodo({ id: "todo_refresh_error", title: "Refresh error task", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("Refresh error task");
+      const noteInput = within(inspector).getByLabelText("备注");
+      harness.mocks.getTodo.mockRejectedValueOnce(
+        new WorkbenchError("bridge_unavailable", "offline"),
+      );
+      harness.emitBatch({ todo_id: "todo_refresh_error", revision: 2, topics: ["todo.updated"] });
+      await waitFor(() =>
+        expect(within(inspector).getByText("无法刷新最新版本")).toBeInTheDocument(),
+      );
+      expect(within(inspector).getByText("无法连接本地服务，请稍后重试")).toBeInTheDocument();
+      expect(within(inspector).getByLabelText("标题")).toBeEnabled();
+      fireEvent.change(noteInput, { target: { value: "仍可继续编辑" } });
+      expect(noteInput).toHaveValue("仍可继续编辑");
+
+      harness.emitBatch({ todo_id: "todo_refresh_error", revision: 2, topics: ["todo.updated"] });
+      await waitFor(() =>
+        expect(within(inspector).queryByText("无法刷新最新版本")).not.toBeInTheDocument(),
+      );
+      expect(noteInput).toHaveValue("仍可继续编辑");
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("prevents duplicate undo attempts, disables the completed row, and keeps the remaining 6s window for retry", async () => {
+    const todo = makeTodo({ id: "todo_undo_retry", title: "Undo retry task", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Undo retry task" }));
+      await flushAsync();
+      const pending = deferred<Todo>();
+      harness.mocks.reopenTodo.mockImplementationOnce(() => pending.promise);
+      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      await flushAsync();
+      expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1);
+      const firstKey = harness.mocks.reopenTodo.mock.calls[0]?.[1]?.idempotencyKey;
+      const busyUndoButton = screen.getByRole("button", { name: "撤销中…" });
+      expect(busyUndoButton).toBeDisabled();
+      fireEvent.click(busyUndoButton);
+      await flushAsync();
+      expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+      const completedCheckbox = screen.getByRole("checkbox", {
+        name: "重新打开待办：Undo retry task",
+      });
+      expect(completedCheckbox).toBeDisabled();
+      expect(screen.getByText("正在重新打开…")).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      await act(async () => {
+        pending.reject(new WorkbenchError("bridge_unavailable", "offline"));
+        await Promise.resolve();
+      });
+      await flushAsync();
+      expect(document.querySelector(".todo-undo-copy")?.textContent).toBe(
+        "已完成「Undo retry task」",
+      );
+      expect(
+        screen.getAllByText("无法连接本地服务，请稍后重试").length,
+      ).toBeGreaterThan(0);
+      expect(completedCheckbox).not.toBeDisabled();
+
+      act(() => {
+        vi.advanceTimersByTime(3999);
+      });
+      expect(document.querySelector(".todo-undo-copy")?.textContent).toBe(
+        "已完成「Undo retry task」",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "重试撤销" }));
+      await flushAsync();
+      expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(2);
+      expect(harness.mocks.reopenTodo.mock.calls[1]?.[0]).toMatchObject({
+        todo_id: "todo_undo_retry",
+        expected_revision: 2,
+      });
+      expect(harness.mocks.reopenTodo.mock.calls[1]?.[1]?.idempotencyKey).toBe(firstKey);
+      expect(document.querySelector(".todo-undo-bar")).toBeNull();
+      expect(
+        screen.getByRole("checkbox", { name: "标记完成：Undo retry task" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      restoreMatchMedia();
+    }
+  });
+
+  it("does not resurrect the undo bar when an in-flight undo rejects after six seconds", async () => {
+    const todo = makeTodo({ id: "todo_undo_late", title: "Late undo task", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Late undo task" }));
+      await flushAsync();
+      const pending = deferred<Todo>();
+      harness.mocks.reopenTodo.mockImplementationOnce(() => pending.promise);
+      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      await flushAsync();
+      expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(6000);
+      });
+      expect(document.querySelector(".todo-undo-bar")).toBeNull();
+
+      await act(async () => {
+        pending.reject(new WorkbenchError("bridge_unavailable", "offline"));
+        await Promise.resolve();
+      });
+      await flushAsync();
+      expect(document.querySelector(".todo-undo-bar")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "重试撤销" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getAllByText("无法连接本地服务，请稍后重试").length,
+      ).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+      restoreMatchMedia();
+    }
+  });
+
+  it("invalidates an older undo attempt when a new completion replaces the undo bar", async () => {
+    const first = makeTodo({ id: "todo_undo_first", title: "Undo first", revision: 1 });
+    const second = makeTodo({ id: "todo_undo_second", title: "Undo second", revision: 1 });
+    const harness = createHarness({ todos: [first, second] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Undo first" }));
+      await flushAsync();
+      const pending = deferred<Todo>();
+      harness.mocks.reopenTodo.mockImplementationOnce(() => pending.promise);
+      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      await flushAsync();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Undo second" }));
+      await flushAsync();
+      expect(document.querySelector(".todo-undo-copy")?.textContent).toBe(
+        "已完成「Undo second」",
+      );
+
+      await act(async () => {
+        pending.resolve({
+          ...cloneTodo(first),
+          status: "open",
+          revision: 3,
+          closed_at_ms: null,
+          updated_at_ms: Date.now(),
+        });
+        await Promise.resolve();
+      });
+      await flushAsync();
+      expect(document.querySelector(".todo-undo-copy")?.textContent).toBe(
+        "已完成「Undo second」",
+      );
+      expect(screen.queryByRole("button", { name: "重试撤销" })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      restoreMatchMedia();
+    }
+  });
+
+  it("rotates the undo idempotency key after an idempotency conflict while retaining the bar", async () => {
+    const todo = makeTodo({ id: "todo_undo_conflict", title: "Undo conflict task", revision: 1 });
+    const harness = createHarness({ todos: [todo] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：Undo conflict task" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "撤销" })).toBeInTheDocument());
+      harness.mocks.reopenTodo.mockRejectedValueOnce(
+        new WorkbenchError("idempotency_conflict", "key conflict"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "重试撤销" })).toBeInTheDocument(),
+      );
+      const conflictedKey = harness.mocks.reopenTodo.mock.calls[0]?.[1]?.idempotencyKey;
+      fireEvent.click(screen.getByRole("button", { name: "重试撤销" }));
+      await waitFor(() => expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(2));
+      expect(harness.mocks.reopenTodo.mock.calls[1]?.[1]?.idempotencyKey).not.toBe(
+        conflictedKey,
+      );
+      await waitFor(() => expect(document.querySelector(".todo-undo-bar")).toBeNull());
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("provides an ARIA combobox with arrow navigation, Enter selection/creation, and Escape dismissal", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const harness = createHarness({
+      todos: [makeTodo({ id: "todo_combobox", title: "Combobox task" })],
+      tags: [design, dev],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness, 390);
+    try {
+      const dialog = await openTodoForInspection("Combobox task", "dialog");
+      const combobox = within(dialog).getByRole("combobox", { name: "添加标签" });
+      fireEvent.change(combobox, { target: { value: "设" } });
+      const designOption = await within(dialog).findByRole("option", {
+        name: /#设计/,
+      });
+      const listbox = within(dialog).getByRole("listbox", { name: "标签建议" });
+      expect(listbox).toHaveAttribute("id", "todo-tag-suggestions");
+      expect(combobox).toHaveAttribute("aria-expanded", "true");
+      expect(combobox).toHaveAttribute("aria-controls", "todo-tag-suggestions");
+      expect(combobox).not.toHaveAttribute("aria-activedescendant");
+
+      fireEvent.keyDown(combobox, { key: "ArrowDown" });
+      expect(combobox).toHaveAttribute("aria-activedescendant", designOption.id);
+      expect(designOption).toHaveAttribute("aria-selected", "true");
+      fireEvent.keyDown(combobox, { key: "ArrowDown" });
+      expect(combobox).toHaveAttribute("aria-activedescendant", "todo-tag-option-create");
+      fireEvent.keyDown(combobox, { key: "ArrowUp" });
+      expect(combobox).toHaveAttribute("aria-activedescendant", designOption.id);
+
+      fireEvent.keyDown(combobox, { key: "Escape" });
+      expect(combobox).toHaveValue("设");
+      expect(combobox).toHaveAttribute("aria-expanded", "false");
+      expect(combobox).not.toHaveAttribute("aria-activedescendant");
+      expect(screen.queryByRole("listbox", { name: "标签建议" })).not.toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "待办检查器" })).toBeInTheDocument();
+
+      fireEvent.change(combobox, { target: { value: "开发" } });
+      await within(dialog).findByRole("option", { name: /#开发/ });
+      fireEvent.keyDown(combobox, { key: "ArrowDown" });
+      fireEvent.keyDown(combobox, { key: "Enter" });
+      expect(combobox).toHaveValue("");
+      expect(combobox).toHaveAttribute("aria-expanded", "false");
+      await waitFor(() =>
+        expect(within(dialog).getByRole("button", { name: "移除标签 开发" })).toBeInTheDocument(),
+      );
+      await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(1));
+
+      fireEvent.change(combobox, { target: { value: "新标签" } });
+      await within(dialog).findByRole("option", { name: /创建标签 #新标签/ });
+      fireEvent.keyDown(combobox, { key: "ArrowDown" });
+      expect(combobox).toHaveAttribute("aria-activedescendant", "todo-tag-option-create");
+      fireEvent.keyDown(combobox, { key: "Enter" });
+      await waitFor(() =>
+        expect(harness.mocks.createTag).toHaveBeenCalledWith(
+          { name: "新标签" },
+          expect.objectContaining({ idempotencyKey: expect.any(String) }),
+        ),
+      );
+      await waitFor(() =>
+        expect(within(dialog).getByRole("button", { name: "移除标签 新标签" })).toBeInTheDocument(),
+      );
+      expect(combobox).toHaveValue("");
+      expect(combobox).toHaveAttribute("aria-expanded", "false");
+      await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(2));
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("disables conflicting tag mutations while one is pending and clears only the initiating edit", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const harness = createHarness({
+      todos: [makeTodo({ id: "todo_tag_pending", title: "Tag pending task" })],
+      tags: [design, dev],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "管理标签" }));
+      const dialog = await screen.findByRole("dialog", { name: "管理标签" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "重命名 设计" }));
+      fireEvent.change(within(dialog).getByLabelText("重命名 设计"), {
+        target: { value: "设计新版" },
+      });
+      const pending = deferred<Tag>();
+      harness.mocks.renameTag.mockImplementationOnce(() => pending.promise);
+      fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(harness.mocks.renameTag).toHaveBeenCalledTimes(1));
+
+      const renameDev = within(dialog).getByRole("button", { name: "重命名 开发" });
+      expect(renameDev).toBeDisabled();
+      expect(within(dialog).getByLabelText("创建标签")).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: "合并所选标签" })).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: "删除 开发" })).toBeDisabled();
+      expect(
+        within(dialog).getByRole("checkbox", { name: "选择 开发 作为合并源" }),
+      ).toBeDisabled();
+      expect(
+        within(dialog).getByRole("radio", { name: "将 开发 设为合并目标" }),
+      ).toBeDisabled();
+      fireEvent.click(renameDev);
+      expect(
+        within(dialog).queryByRole("textbox", { name: "重命名 开发" }),
+      ).not.toBeInTheDocument();
+
+      const original = harness.state.tags.find((tag) => tag.id === "tag_design");
+      expect(original).toBeDefined();
+      const updated: Tag = {
+        ...original!,
+        name: "设计新版",
+        normalized_key: "设计新版",
+        revision: original!.revision + 1,
+        updated_at_ms: NOW + 1000,
+      };
+      harness.state.tags = harness.state.tags.map((tag) =>
+        tag.id === updated.id ? updated : tag,
+      );
+      await act(async () => {
+        pending.resolve(updated);
+        await Promise.resolve();
+      });
+      await flushAsync();
+      await waitFor(() =>
+        expect(within(dialog).getByText("#设计新版")).toBeInTheDocument(),
+      );
+      expect(within(dialog).queryByLabelText("重命名 设计")).not.toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "重命名 开发" })).toBeEnabled();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "重命名 开发" }));
+      const otherRename = within(dialog).getByRole("textbox", { name: "重命名 开发" });
+      fireEvent.change(otherRename, { target: { value: "开发新版" } });
+      expect(otherRename).toHaveValue("开发新版");
+      expect(within(dialog).getByText("#设计新版")).toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+});

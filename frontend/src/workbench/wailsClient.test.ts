@@ -969,6 +969,41 @@ describe("WailsWorkbenchClient", () => {
     expect(client.connectionState).toEqual({ status: "ready", session: alternateSession });
   });
 
+  it("lists Todo activities through the workspace-scoped capability", async () => {
+    const activity = {
+      id: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+      workspace_id: session.workspace.id,
+      todo_id: todo.id,
+      kind: "comment",
+      actor_type: "user",
+      actor_id: session.user.id,
+      body: "Ready for review",
+      data: null,
+      created_at_ms: 1200,
+    };
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "todo.list_activities") {
+        return envelope(request.request_id, { items: [activity] });
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+
+    await client.session();
+    const items = await client.listTodoActivities({ todo_id: todo.id, limit: 25 });
+    expect(items).toEqual([activity]);
+
+    const request = harness.requests.find(
+      (item) => item.capability === "todo.list_activities",
+    );
+    expect(request?.workspace_id).toBe(session.workspace.id);
+    expect(request?.input).toEqual({ todo_id: todo.id, limit: 25 });
+    expect(request?.idempotency_key).toBeUndefined();
+  });
+
   it("restores ready state when an AbortSignal cancels during retry backoff", async () => {
     let listRequests = 0;
     const harness = createHarness((request) => {

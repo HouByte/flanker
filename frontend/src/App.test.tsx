@@ -66,6 +66,13 @@ function createClient(options: ClientOptions = {}) {
     connectionState: { status: "connecting" },
     session: sessionMock,
     subscribeConnection,
+    subscribe: vi.fn(() => () => undefined),
+    listTodos: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
+    searchTags: vi.fn(async () => []),
+    listTodoActivities: vi.fn(async () => []),
+    getTodo: vi.fn(async () => {
+      throw new WorkbenchError("not_found", "Todo not found");
+    }),
   } as unknown as WorkbenchClient;
 
   return {
@@ -584,9 +591,13 @@ describe("App workbench shell", () => {
       ).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "待办" }));
+      const todoInspector = screen.getByRole("complementary", {
+        name: "待办检查器",
+      });
+      expect(within(todoInspector).getByText("选择一条待办")).toBeInTheDocument();
       expect(
-        screen.getByRole("complementary", { name: "当前上下文" }),
-      ).toBeInTheDocument();
+        screen.queryByRole("complementary", { name: "当前上下文" }),
+      ).not.toBeInTheDocument();
 
       fireEvent.keyDown(window, { key: ",", metaKey: true });
       expect(

@@ -37,6 +37,9 @@ import { PlaceholderView } from "./components/PlaceholderView";
 import { SettingsContent, SettingsPane } from "./components/SettingsPane";
 import { ToastRegion, type ToastItem } from "./components/Toast";
 import { Topbar, type PanelToggle } from "./components/Topbar";
+import { TodoInspector } from "./todo/TodoInspector";
+import { TodoWorkbench } from "./todo/TodoWorkbench";
+import { useTodoController } from "./todo/useTodoController";
 import { isWorkbenchError, WorkbenchError } from "./workbench/errors";
 import type {
   ConnectionState,
@@ -103,6 +106,8 @@ export function App({
   const panelToggleRef = useRef<HTMLButtonElement>(null);
   const overlayReturnFocusRef = useRef<HTMLElement | null>(null);
   const overlayWasOpenRef = useRef(false);
+  const todoInspectorReturnFocusRef = useRef<HTMLElement | null>(null);
+  const todoInspectorWasOpenRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -176,6 +181,20 @@ export function App({
     }, 4000);
     toastTimersRef.current.push(timer);
   }, []);
+
+  const todo = useTodoController({
+    client,
+    session,
+    connectionStatus: connection.status,
+    notify: showToast,
+  });
+  const isTodoView = !settingsOpen && preferences.activeView === "todos";
+  const showTodoInspectorWide = isWide && isTodoView;
+  const showTodoInspectorOverlay =
+    !isWide && isTodoView && todo.inspectorOpen && todo.selectedId !== null;
+  const showContextAside =
+    isWide && !settingsOpen && preferences.activeView !== "conversation" && !isTodoView;
+  const showAside = showTodoInspectorWide || showContextAside;
 
   const openSettings = useCallback(
     (category?: SettingsCategory) => {
@@ -295,6 +314,45 @@ export function App({
     showToast("帮助中心尚未接入；当前版本仅提供本地工作台交互骨架。");
   }, [showToast]);
 
+  const todoInspectorOpen = todo.inspectorOpen;
+  const selectTodoAction = todo.selectTodo;
+  const closeInspectorAction = todo.closeInspector;
+
+  const handleSelectTodo = useCallback(
+    (id: string, opener: HTMLElement) => {
+      if (!todoInspectorOpen) {
+        todoInspectorReturnFocusRef.current = opener;
+      }
+      setAccountMenuOpen(false);
+      setPaletteOpen(false);
+      selectTodoAction(id);
+    },
+    [selectTodoAction, todoInspectorOpen],
+  );
+
+  const closeTodoInspector = useCallback(() => {
+    closeInspectorAction();
+  }, [closeInspectorAction]);
+
+  useEffect(() => {
+    if (showTodoInspectorOverlay) {
+      todoInspectorWasOpenRef.current = true;
+      return;
+    }
+    if (!todoInspectorWasOpenRef.current) {
+      return;
+    }
+    todoInspectorWasOpenRef.current = false;
+    const recorded = todoInspectorReturnFocusRef.current;
+    todoInspectorReturnFocusRef.current = null;
+    if (!isTodoView) {
+      return;
+    }
+    const fallback = document.querySelector<HTMLElement>(".todo-workbench");
+    const target = recorded && recorded.isConnected ? recorded : fallback;
+    target?.focus();
+  }, [isTodoView, showTodoInspectorOverlay]);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const modified = event.metaKey || event.ctrlKey;
@@ -328,6 +386,10 @@ export function App({
         setAccountMenuOpen(false);
         return;
       }
+      if (showTodoInspectorOverlay) {
+        closeTodoInspector();
+        return;
+      }
       if (isNarrow && settingsOpen && !preferences.settingsCollapsed) {
         setPreferences((current) => ({ ...current, settingsCollapsed: true }));
         return;
@@ -346,6 +408,7 @@ export function App({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     accountMenuOpen,
+    closeTodoInspector,
     isNarrow,
     openSettings,
     paletteOpen,
@@ -353,6 +416,7 @@ export function App({
     preferences.conversationCollapsed,
     preferences.settingsCollapsed,
     settingsOpen,
+    showTodoInspectorOverlay,
   ]);
 
   const currentView = getWorkbenchView(preferences.activeView);
@@ -377,8 +441,6 @@ export function App({
     !settingsOpen &&
     !preferences.conversationCollapsed;
   const showSettingsPane = settingsOpen && !preferences.settingsCollapsed;
-  const showAside =
-    isWide && !settingsOpen && preferences.activeView !== "conversation";
   const showOverlay =
     isNarrow && (showConversationPane || showSettingsPane);
 
@@ -526,6 +588,7 @@ export function App({
         settingsOpen={settingsOpen}
         navCollapsed={preferences.navCollapsed}
         forceCompact={isNarrow}
+        todoIncompleteCount={todo.incompleteCount}
         accountMenuOpen={accountMenuOpen}
         onAccountMenuOpenChange={setAccountMenuOpen}
         onToggleNav={toggleNav}
@@ -587,6 +650,13 @@ export function App({
               session={session}
               connection={connection}
             />
+          ) : preferences.activeView === "todos" ? (
+            <TodoWorkbench
+              controller={todo}
+              connection={connection}
+              notify={showToast}
+              onSelectTodo={handleSelectTodo}
+            />
           ) : (
             <PlaceholderView
               view={preferences.activeView}
@@ -597,7 +667,33 @@ export function App({
         </div>
       </main>
 
-      {showAside && <ContextAside session={session} connection={connection} />}
+      {showContextAside && <ContextAside session={session} connection={connection} />}
+      {showTodoInspectorWide && (
+        <TodoInspector
+          key={todo.selectedId ?? "todo-inspector-empty"}
+          controller={todo}
+          overlay={false}
+          userName={session?.user.display_name}
+        />
+      )}
+
+      {showTodoInspectorOverlay && (
+        <>
+          <div
+            className="todo-inspector-scrim"
+            data-testid="todo-inspector-scrim"
+            aria-hidden="true"
+            onClick={closeTodoInspector}
+          />
+          <TodoInspector
+            key={todo.selectedId ?? "todo-inspector-empty"}
+            controller={todo}
+            overlay
+            userName={session?.user.display_name}
+            onClose={closeTodoInspector}
+          />
+        </>
+      )}
 
       {showOverlay && (
         <div

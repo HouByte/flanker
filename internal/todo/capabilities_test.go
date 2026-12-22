@@ -3,6 +3,8 @@ package todo
 import (
 	"testing"
 
+	"github.com/HouByte/flanker/internal/capability"
+
 	"github.com/HouByte/flanker/internal/outbox"
 )
 
@@ -24,6 +26,7 @@ func TestCapabilityDescriptorsEmitKnownEvents(t *testing.T) {
 	}
 
 	foundReplaceTags := false
+	foundListActivities := false
 	for _, definition := range definitions {
 		descriptor := definition.Descriptor
 		if err := descriptor.Validate(); err != nil {
@@ -32,6 +35,12 @@ func TestCapabilityDescriptorsEmitKnownEvents(t *testing.T) {
 		for _, event := range descriptor.EmittedEvents {
 			if _, ok := known[event]; !ok {
 				t.Errorf("descriptor %s declares unknown event %q", descriptor.Name, event)
+			}
+		}
+		if descriptor.Name == CapabilityTodoListActivities {
+			foundListActivities = true
+			if descriptor.RequiredScope != capability.ScopeTodoRead || descriptor.Mutating || len(descriptor.EmittedEvents) != 0 {
+				t.Fatalf("list_activities descriptor = %+v", descriptor)
 			}
 		}
 		if descriptor.Name == CapabilityTodoReplaceTags {
@@ -43,5 +52,8 @@ func TestCapabilityDescriptorsEmitKnownEvents(t *testing.T) {
 	}
 	if !foundReplaceTags {
 		t.Fatalf("capability %s is missing", CapabilityTodoReplaceTags)
+	}
+	if !foundListActivities {
+		t.Fatalf("capability %s is missing", CapabilityTodoListActivities)
 	}
 }

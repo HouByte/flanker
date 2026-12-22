@@ -14,6 +14,7 @@ import type {
   IdempotentRequestOptions,
   LinkResult,
   LinkTodoInput,
+  ListTodoActivitiesInput,
   ListTodosInput,
   MergeTagsInput,
   MergeTagsResult,
@@ -25,6 +26,7 @@ import type {
   Session,
   Tag,
   Todo,
+  TodoActivity,
   TodoDetail,
   TodoIDInput,
   TodoLink,
@@ -430,6 +432,21 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       throw invalidResponseError("Todo link list was malformed");
     }
     return result.items as TodoLink[];
+  }
+
+  async listTodoActivities(
+    input: ListTodoActivitiesInput,
+    options?: RequestOptions,
+  ): Promise<TodoActivity[]> {
+    const result = await this.invokeCapability<{ items?: unknown }>("todo.list_activities", input, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+    if (!Array.isArray(result.items)) {
+      throw invalidResponseError("Todo activity list was malformed");
+    }
+    return result.items as TodoActivity[];
   }
 
   addTodoActivity(input: AddActivityInput, options: IdempotentRequestOptions): Promise<Todo> {

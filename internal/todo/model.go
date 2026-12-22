@@ -111,6 +111,13 @@ func (s SourceType) Valid() bool {
 	}
 }
 
+const (
+	// DefaultActivityListLimit is used when an activity list request does not set a limit.
+	DefaultActivityListLimit = 50
+	// MaxActivityListLimit is the largest accepted activity page size.
+	MaxActivityListLimit = 200
+)
+
 // ActivityKind is a first-release Todo activity kind.
 type ActivityKind string
 

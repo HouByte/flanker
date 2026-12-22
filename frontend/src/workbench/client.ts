@@ -104,6 +104,18 @@ export interface TodoDetail extends Todo {
   links?: TodoLink[];
 }
 
+export interface TodoActivity {
+  id: string;
+  workspace_id: string;
+  todo_id: string;
+  kind: string;
+  actor_type: string;
+  actor_id: string;
+  body: string | null;
+  data: unknown;
+  created_at_ms: number;
+}
+
 export interface TodoPage {
   items: Todo[];
   next_cursor: string | null;
@@ -231,6 +243,11 @@ export interface TodoIDInput {
   todo_id: string;
 }
 
+export interface ListTodoActivitiesInput {
+  todo_id: string;
+  limit?: number;
+}
+
 export interface AddActivityInput {
   todo_id: string;
   expected_revision: number;
@@ -298,6 +315,7 @@ export interface WorkbenchClient {
   linkTodo(input: LinkTodoInput, options: IdempotentRequestOptions): Promise<LinkResult>;
   unlinkTodo(input: UnlinkTodoInput, options?: RequestOptions): Promise<UnlinkResult>;
   listTodoLinks(input: TodoIDInput, options?: RequestOptions): Promise<TodoLink[]>;
+  listTodoActivities(input: ListTodoActivitiesInput, options?: RequestOptions): Promise<TodoActivity[]>;
   addTodoActivity(input: AddActivityInput, options: IdempotentRequestOptions): Promise<Todo>;
   searchTags(input?: SearchTagsInput, options?: RequestOptions): Promise<Tag[]>;
   replaceTodoTags(input: ReplaceTodoTagsInput, options?: RequestOptions): Promise<Todo>;

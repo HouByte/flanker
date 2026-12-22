@@ -24,7 +24,18 @@ export type IconName =
   | "shield"
   | "database"
   | "user"
-  | "workspace";
+  | "workspace"
+  | "plus"
+  | "check"
+  | "calendar"
+  | "clock"
+  | "bell"
+  | "tag"
+  | "edit"
+  | "trash"
+  | "merge"
+  | "refresh"
+  | "flag";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   "chevrons-left": (
@@ -156,6 +167,70 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="m12 3 9 5-9 5-9-5Z" />
       <path d="m3 12 9 5 9-5" />
       <path d="m3 16 9 5 9-5" />
+    </>
+  ),
+  plus: (
+    <>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </>
+  ),
+  check: <path d="m5 12.5 4.2 4.2L19 7" />,
+  calendar: (
+    <>
+      <rect x="3.5" y="5" width="17" height="15" rx="2.5" />
+      <path d="M7.5 3v4M16.5 3v4M3.5 10h17" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 5 2 6 2 6h-15s2-1 2-6Z" />
+      <path d="M10 19a2.2 2.2 0 0 0 4 0" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M4 5.5V11l8.2 8.2a1.5 1.5 0 0 0 2.1 0l3.4-3.4a1.5 1.5 0 0 0 0-2.1L9.5 5.5H4Z" />
+      <circle cx="7.4" cy="8.9" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="m4 20 4.2-1 10.4-10.4-3.2-3.2L5 15.8Z" />
+      <path d="m13.8 6.8 3.2 3.2" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M4.5 7h15" />
+      <path d="M9 7V4.5h6V7" />
+      <path d="m6.5 7 .8 12h9.4l.8-12" />
+      <path d="M10 10.5v5M14 10.5v5" />
+    </>
+  ),
+  merge: (
+    <>
+      <path d="M5 5v3.5a4 4 0 0 0 4 4h6a4 4 0 0 1 4 4V19" />
+      <path d="m15.5 6 3.5 3.5L15.5 13" />
+      <path d="M5 12v7" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 12a8 8 0 1 1-2.4-5.7" />
+      <path d="M20 4v5h-5" />
+    </>
+  ),
+  flag: (
+    <>
+      <path d="M5 21V4" />
+      <path d="M5 5h11l-1.5 3.5L16 12H5" />
     </>
   ),
 };

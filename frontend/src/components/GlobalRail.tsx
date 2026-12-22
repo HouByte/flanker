@@ -13,6 +13,7 @@ interface GlobalRailProps {
   settingsOpen: boolean;
   navCollapsed: boolean;
   forceCompact: boolean;
+  todoIncompleteCount: number | null;
   accountMenuOpen: boolean;
   onAccountMenuOpenChange: (open: boolean) => void;
   onToggleNav: () => void;
@@ -35,6 +36,7 @@ export function GlobalRail({
   settingsOpen,
   navCollapsed,
   forceCompact,
+  todoIncompleteCount,
   accountMenuOpen,
   onAccountMenuOpenChange,
   onToggleNav,
@@ -104,6 +106,9 @@ export function GlobalRail({
         <div className="rail-group-label">工作台</div>
         {WORKBENCH_VIEWS.map((view) => {
           const current = !settingsOpen && activeView === view.id;
+          const todoCount = view.id === "todos" ? todoIncompleteCount : null;
+          const descriptionId =
+            todoCount !== null ? `${id}-todo-incomplete-count` : undefined;
           return (
             <button
               key={view.id}
@@ -111,6 +116,7 @@ export function GlobalRail({
               type="button"
               aria-label={view.label}
               aria-current={current ? "page" : undefined}
+              aria-describedby={descriptionId}
               onClick={() => {
                 clearTooltip();
                 onSelectView(view.id);
@@ -122,6 +128,16 @@ export function GlobalRail({
             >
               <Icon name={view.icon} size={17} />
               <span className="rail-label">{view.label}</span>
+              {todoCount !== null && (
+                <>
+                  <span className="rail-badge" aria-hidden="true">
+                    {todoCount > 99 ? "99+" : todoCount}
+                  </span>
+                  <span id={descriptionId} className="sr-only">
+                    {todoCount} 项未完成
+                  </span>
+                </>
+              )}
             </button>
           );
         })}

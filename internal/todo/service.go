@@ -747,6 +747,24 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 	})
 }
 
+// ListActivities returns bounded, workspace-scoped activity records for one active Todo.
+func (s *Service) ListActivities(ctx context.Context, principal identity.Principal, todoID platform.ID, limit int) ([]Activity, error) {
+	if err := validatePrincipal(principal); err != nil {
+		return nil, err
+	}
+	id, err := canonicalID("todo_id", todoID)
+	if err != nil {
+		return nil, err
+	}
+	if limit == 0 {
+		limit = DefaultActivityListLimit
+	}
+	if limit < 1 || limit > MaxActivityListLimit {
+		return nil, platform.NewValidation("limit", "out_of_range", "limit must be between 1 and 200")
+	}
+	return s.repo.ListActivities(ctx, principal.WorkspaceID(), id, limit)
+}
+
 // List returns a stable, cursor-paginated Todo page for the supplied filters.
 func (s *Service) List(ctx context.Context, principal identity.Principal, input ListInput) (Page, error) {
 	if err := validatePrincipal(principal); err != nil {

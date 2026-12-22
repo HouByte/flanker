@@ -13,23 +13,24 @@ import (
 
 // Stable Todo and tag capability names.
 const (
-	CapabilityTodoList        = "todo.list"
-	CapabilityTodoGet         = "todo.get"
-	CapabilityTodoCreate      = "todo.create"
-	CapabilityTodoUpdate      = "todo.update"
-	CapabilityTodoComplete    = "todo.complete"
-	CapabilityTodoReopen      = "todo.reopen"
-	CapabilityTodoDelete      = "todo.delete"
-	CapabilityTodoLink        = "todo.link"
-	CapabilityTodoUnlink      = "todo.unlink"
-	CapabilityTodoListLinks   = "todo.list_links"
-	CapabilityTodoAddActivity = "todo.add_activity"
-	CapabilityTodoSearchTags  = "todo.search_tags"
-	CapabilityTodoReplaceTags = "todo.replace_tags"
-	CapabilityTodoCreateTag   = "todo.create_tag"
-	CapabilityTodoRenameTag   = "todo.rename_tag"
-	CapabilityTodoMergeTags   = "todo.merge_tags"
-	CapabilityTodoDeleteTag   = "todo.delete_tag"
+	CapabilityTodoList           = "todo.list"
+	CapabilityTodoGet            = "todo.get"
+	CapabilityTodoCreate         = "todo.create"
+	CapabilityTodoUpdate         = "todo.update"
+	CapabilityTodoComplete       = "todo.complete"
+	CapabilityTodoReopen         = "todo.reopen"
+	CapabilityTodoDelete         = "todo.delete"
+	CapabilityTodoLink           = "todo.link"
+	CapabilityTodoUnlink         = "todo.unlink"
+	CapabilityTodoListLinks      = "todo.list_links"
+	CapabilityTodoListActivities = "todo.list_activities"
+	CapabilityTodoAddActivity    = "todo.add_activity"
+	CapabilityTodoSearchTags     = "todo.search_tags"
+	CapabilityTodoReplaceTags    = "todo.replace_tags"
+	CapabilityTodoCreateTag      = "todo.create_tag"
+	CapabilityTodoRenameTag      = "todo.rename_tag"
+	CapabilityTodoMergeTags      = "todo.merge_tags"
+	CapabilityTodoDeleteTag      = "todo.delete_tag"
 )
 
 // TagDTO is the stable transport model for a workspace tag.
@@ -56,6 +57,24 @@ type TodoLinkDTO struct {
 	CreatedByType  string       `json:"created_by_type"`
 	CreatedByID    string       `json:"created_by_id"`
 	CreatedAtMs    int64        `json:"created_at_ms"`
+}
+
+// TodoActivityDTO is the stable transport model for one Todo activity.
+type TodoActivityDTO struct {
+	ID          string          `json:"id"`
+	WorkspaceID string          `json:"workspace_id"`
+	TodoID      string          `json:"todo_id"`
+	Kind        string          `json:"kind"`
+	ActorType   string          `json:"actor_type"`
+	ActorID     string          `json:"actor_id"`
+	Body        *string         `json:"body"`
+	Data        json.RawMessage `json:"data"`
+	CreatedAtMs int64           `json:"created_at_ms"`
+}
+
+// TodoActivityListDTO is the bounded activity list for one Todo.
+type TodoActivityListDTO struct {
+	Items []TodoActivityDTO `json:"items"`
 }
 
 // RevisionDTO aliases the numeric revision type for transport models.
@@ -186,6 +205,11 @@ type getTodoInput struct {
 
 type todoIDInput struct {
 	TodoID string `json:"todo_id"`
+}
+
+type listActivitiesInput struct {
+	TodoID string `json:"todo_id"`
+	Limit  int    `json:"limit"`
 }
 
 type listTodosInput struct {
@@ -333,6 +357,20 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 	}, "items", "next_cursor", "has_more")
 	tagListSchema := capability.ObjectSchema(map[string]any{"items": capability.ArraySchema(tagSchema)}, "items")
 	linkListSchema := capability.ObjectSchema(map[string]any{"items": capability.ArraySchema(linkSchema)}, "items")
+	activitySchema := capability.ObjectSchema(map[string]any{
+		"id":            capability.StringSchema(),
+		"workspace_id":  capability.StringSchema(),
+		"todo_id":       capability.StringSchema(),
+		"kind":          capability.StringSchema(),
+		"actor_type":    capability.StringSchema(),
+		"actor_id":      capability.StringSchema(),
+		"body":          capability.NullableStringSchema(),
+		"data":          capability.AnySchema(),
+		"created_at_ms": capability.IntegerSchema(),
+	}, "id", "workspace_id", "todo_id", "kind", "actor_type", "actor_id", "body", "data", "created_at_ms")
+	activityListSchema := capability.ObjectSchema(map[string]any{
+		"items": capability.ArraySchema(activitySchema),
+	}, "items")
 	detailSchema := capability.ObjectSchema(map[string]any{
 		"id":                  capability.StringSchema(),
 		"workspace_id":        capability.StringSchema(),
@@ -615,6 +653,25 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 					return nil, err
 				}
 				return LinkListDTO{Items: toLinkDTOs(items)}, nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoListActivities, Title: "List Todo Activities", Description: "List bounded activity records for one active Todo.",
+				InputSchema:  capability.ObjectSchema(map[string]any{"todo_id": inputID, "limit": capability.IntegerSchema()}, "todo_id"),
+				OutputSchema: activityListSchema, RequiredScope: capability.ScopeTodoRead, Idempotency: capability.IdempotencyNone,
+				EmittedEvents: []string{}, TargetType: "todo", WorkspaceScoped: true,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input listActivitiesInput
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				items, err := todos.ListActivities(ctx, call.Principal, platform.ID(input.TodoID), input.Limit)
+				if err != nil {
+					return nil, err
+				}
+				return TodoActivityListDTO{Items: toActivityDTOs(items)}, nil
 			},
 		},
 		{
@@ -1103,6 +1160,32 @@ func toTodoDTO(item Todo) TodoDTO {
 		dto.DeletedAtMs = &value
 	}
 	return dto
+}
+
+func toActivityDTOs(items []Activity) []TodoActivityDTO {
+	result := make([]TodoActivityDTO, 0, len(items))
+	for _, item := range items {
+		result = append(result, toActivityDTO(item))
+	}
+	return result
+}
+
+func toActivityDTO(item Activity) TodoActivityDTO {
+	var data json.RawMessage
+	if len(item.Data) > 0 {
+		data = append(json.RawMessage(nil), item.Data...)
+	}
+	return TodoActivityDTO{
+		ID:          item.ID.String(),
+		WorkspaceID: item.WorkspaceID.String(),
+		TodoID:      item.TodoID.String(),
+		Kind:        string(item.Kind),
+		ActorType:   string(item.Actor.Type),
+		ActorID:     item.Actor.ID,
+		Body:        item.Body,
+		Data:        data,
+		CreatedAtMs: platform.UnixMillis(item.CreatedAt),
+	}
 }
 
 func toTagDTOs(items []Tag) []TagDTO {

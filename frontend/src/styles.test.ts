@@ -61,6 +61,37 @@ describe("workbench visual tokens", () => {
     );
   });
 
+  it("keeps Todo controls compact and uses non-overlapping 44px coarse-pointer layout units", () => {
+    const todoStart = css.indexOf("/* Todo workbench */");
+    const reducedMotion = css.indexOf("@media (prefers-reduced-motion: reduce)");
+    const todoCss = css.slice(todoStart, reducedMotion);
+    const todoCoarse = css.slice(css.lastIndexOf("@media (pointer: coarse)"), reducedMotion);
+    expect(todoCss).not.toMatch(/animation|transition|@keyframes/i);
+    expect(todoCss).toMatch(/\.todo-button,[\s\S]*?height: 32px;/);
+    expect(todoCss).toMatch(/\.todo-inspector\.is-overlay\s*\{[^}]*position: fixed;/s);
+    expect(css).toMatch(/\.workbench\.has-aside\s*\{[^}]*var\(--aside-width\)/s);
+    expect(todoCoarse).not.toContain("::after");
+    expect(todoCoarse).not.toMatch(/inset:\s*-/);
+    expect(todoCoarse).toMatch(/min-height:\s*44px/);
+    expect(todoCoarse).toMatch(/\.todo-autocomplete\s*\{[^}]*gap:\s*6px;/s);
+    expect(todoCoarse).toMatch(/\.tag-manager-actions,[\s\S]*?\{[^}]*gap:\s*8px;/s);
+  });
+
+  it("keeps the Todo inspector scrim full-viewport and above the global rail stacking context", () => {
+    const railZ = Math.max(...zIndexValues(".global-rail"));
+    const scrimZ = Math.max(...zIndexValues(".todo-inspector-scrim"));
+    const inspectorZ = Math.max(...zIndexValues(".todo-inspector.is-overlay"));
+    expect(scrimZ).toBeGreaterThan(railZ);
+    expect(inspectorZ).toBeGreaterThan(scrimZ);
+    expect(css).toMatch(/\.todo-inspector-scrim\s*\{[^}]*inset:\s*0;/s);
+  });
+
+  it("shows a systemBlue focus ring around the Todo search field", () => {
+    expect(css).toMatch(
+      /\.todo-search:focus-within\s*\{[^}]*border-color:\s*var\(--action\);[^}]*box-shadow:\s*0 0 0 2px var\(--action\);/s,
+    );
+  });
+
   it("declares system-following document metadata", () => {
     expect(indexHtml).toContain('<meta name="color-scheme" content="light dark" />');
     expect(indexHtml).toContain(

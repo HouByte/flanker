@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import type { Todo } from "../workbench/client";
+import {
+  buildUpdateTodoInput,
+  draftFromTodo,
+  epochDayFromParts,
+  epochDayForTimestamp,
+  formatDateTime,
+  groupTodos,
+  isDraftDirty,
+  msFromDatetimeInput,
+  parseQuickCreateText,
+  sameStringSet,
+} from "./todoPresentation";
+
+function makeTodo(overrides: Partial<Todo>): Todo {
+  return {
+    id: "todo_1",
+    workspace_id: "ws_1",
+    owner_user_id: null,
+    title: "Todo",
+    note: null,
+    next_action: null,
+    acceptance_criteria: null,
+    status: "open",
+    status_reason: null,
+    priority: null,
+    due_kind: "none",
+    due_day: null,
+    due_at_ms: null,
+    remind_at_ms: null,
+    source_type: "manual",
+    source_id: null,
+    created_by_type: "user",
+    created_by_id: "user_1",
+    revision: 1,
+    created_at_ms: Date.UTC(2026, 11, 20, 0, 0, 0),
+    updated_at_ms: Date.UTC(2026, 11, 20, 0, 0, 0),
+    closed_at_ms: null,
+    deleted_at_ms: null,
+    tags: [],
+    ...overrides,
+  };
+}
+
+describe("Todo presentation helpers", () => {
+  it("parses quick-create hashtags with NFKC, punctuation removal, and case-folded dedupe", () => {
+    expect(parseQuickCreateText("  ＃设计  Release  #Work #work  #设计， ")).toEqual({
+      title: "Release",
+      tagNames: ["设计", "Work"],
+    });
+    expect(parseQuickCreateText("#only-tag")).toEqual({ title: "", tagNames: ["only-tag"] });
+    expect(parseQuickCreateText("Title #")).toEqual({ title: "Title #", tagNames: [] });
+  });
+
+  it("groups Todos deterministically in the workspace timezone", () => {
+    const nowMs = Date.UTC(2026, 11, 22, 0, 0, 0);
+    const today = epochDayFromParts(2026, 12, 22);
+    const items = [
+      makeTodo({ id: "overdue", due_kind: "date", due_day: today - 1 }),
+      makeTodo({
+        id: "today-datetime",
+        due_kind: "datetime",
+        due_at_ms: Date.UTC(2026, 11, 21, 17, 0, 0),
+      }),
+      makeTodo({ id: "upcoming", due_kind: "date", due_day: today + 2 }),
+      makeTodo({ id: "waiting", status: "waiting", due_kind: "date", due_day: today - 5 }),
+      makeTodo({ id: "blocked", status: "blocked" }),
+      makeTodo({ id: "unscheduled" }),
+      makeTodo({ id: "done", status: "done", closed_at_ms: nowMs }),
+      makeTodo({ id: "canceled", status: "canceled", closed_at_ms: nowMs }),
+    ];
+
+    expect(epochDayForTimestamp(Date.UTC(2026, 11, 21, 17, 0, 0), "Asia/Shanghai")).toBe(today);
+    expect(epochDayForTimestamp(Date.UTC(2026, 11, 21, 17, 0, 0), "UTC")).toBe(today - 1);
+
+    const groups = groupTodos(items, nowMs, "Asia/Shanghai");
+    expect(groups.map((group) => [group.id, group.label, group.items.map((item) => item.id)])).toEqual([
+      ["overdue", "已逾期", ["overdue"]],
+      ["today", "今天", ["today-datetime"]],
+      ["upcoming", "接下来", ["upcoming"]],
+      ["waiting", "等待与阻塞", ["waiting", "blocked"]],
+      ["unscheduled", "未排期", ["unscheduled"]],
+      ["completed", "已完成", ["done", "canceled"]],
+    ]);
+    expect(groups.find((group) => group.id === "completed")?.collapsible).toBe(true);
+  });
+
+  it("converts datetime-local values using the supplied timezone", () => {
+    const utc = msFromDatetimeInput("2026-12-22T17:30", "Asia/Shanghai");
+    expect(utc).toBe(Date.UTC(2026, 11, 22, 9, 30));
+    expect(formatDateTime(utc as number, "Asia/Shanghai")).toBe("12 月 22 日 17:30");
+    expect(msFromDatetimeInput("2026-02-30T17:30", "Asia/Shanghai")).toBeNull();
+  });
+
+  it("builds only changed update fields and preserves a pending draft on reconcile", () => {
+    const base = makeTodo({
+      title: "Original",
+      priority: "P2",
+      due_kind: "date",
+      due_day: epochDayFromParts(2026, 12, 24),
+      tags: [
+        {
+          id: "tag_1",
+          workspace_id: "ws_1",
+          name: "Design",
+          normalized_key: "design",
+          revision: 1,
+          created_at_ms: 1,
+          updated_at_ms: 1,
+        },
+      ],
+    });
+    const draft = {
+      ...draftFromTodo(base, "Asia/Shanghai"),
+      title: "Updated",
+      priority: "P1" as const,
+      dueKind: "datetime" as const,
+      dueDateTime: "2026-12-24T09:00",
+      tagIds: ["tag_1", "tag_2"],
+    };
+    expect(isDraftDirty(draft, base, "Asia/Shanghai")).toBe(true);
+    const input = buildUpdateTodoInput("todo_1", 3, draft, base, "Asia/Shanghai");
+    expect(input).toMatchObject({
+      todo_id: "todo_1",
+      expected_revision: 3,
+      title: "Updated",
+      priority: "P1",
+      due_kind: "datetime",
+      due_day: null,
+      due_at_ms: Date.UTC(2026, 11, 24, 1, 0),
+    });
+    expect(input).not.toHaveProperty("note");
+    expect(sameStringSet(["a", "b"], ["b", "a"])).toBe(true);
+  });
+});

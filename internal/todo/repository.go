@@ -51,6 +51,7 @@ type Repository interface {
 	Save(ctx context.Context, params SaveParams) (Todo, error)
 	Delete(ctx context.Context, params DeleteParams) (Todo, error)
 	List(ctx context.Context, query ListQuery) (ListResult, error)
+	ListActivities(ctx context.Context, workspaceID, todoID platform.ID, limit int) ([]Activity, error)
 	RebuildSearch(ctx context.Context, workspaceID *platform.ID) error
 }
 
