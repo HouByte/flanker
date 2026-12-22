@@ -4,9 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "openapi:lint": "redocly lint api/openapi/flanker.yaml"
+    "openapi:lint": "redocly lint api/openapi/flanker.yaml",
+    "openapi:generate": "openapi-typescript api/openapi/flanker.yaml -o frontend/src/generated/flanker.d.ts --alphabetize",
+    "openapi:check": "openapi-typescript api/openapi/flanker.yaml -o frontend/src/generated/flanker.d.ts --alphabetize --check && node scripts/check-openapi-contract.mjs"
   },
   "devDependencies": {
-    "@redocly/cli": "2.98.0"
+    "@redocly/cli": "2.98.0",
+    "openapi-typescript": "7.13.0",
+    "yaml": "2.9.1"
   }
 }

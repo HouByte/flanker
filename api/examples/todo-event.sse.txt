@@ -1,0 +1,5 @@
+id: 42
+event: todo.updated
+data: {"id":"01MAF81AJ7S4HZVPD6EZW6RCC7","workspace_id":"01MAF80VE013ZTY8ERQ03ED5QR","sequence":42,"topic":"todo.updated","aggregate_type":"todo","aggregate_id":"01MAF81AJ7S4HZVPD6EZW6RCC7","payload":{"workspace_id":"01MAF80VE013ZTY8ERQ03ED5QR","todo_id":"01MAF81AJ7S4HZVPD6EZW6RCC7","revision":3,"status":"open","actor_type":"user","actor_id":"01MAF80VE013ZTY8ERQ2F0NXSN"},"occurred_at_ms":1797955562055}
+
+: end of SSE event example

@@ -40,7 +40,9 @@ jobs:
           go-version: '1.27.x'
           cache: true
       - name: Test pure-Go packages
-        run: go test ./internal/...
+        run: |
+          go test ./internal/...
+          go test ./cmd/flanker-server
 
   frontend:
     name: Frontend
@@ -103,5 +105,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install dependencies
         run: npm ci
-      - name: Validate contract
-        run: npm run openapi:lint
+      - name: Validate contract and generated client
+        run: |
+          npm run openapi:lint
+          npm run openapi:check

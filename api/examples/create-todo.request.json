@@ -1,0 +1,9 @@
+{
+  "title": "整理 MCP 权限范围",
+  "note": "确认 REST 与 MCP 复用同一能力网关。",
+  "status": "open",
+  "priority": "P1",
+  "due_kind": "datetime",
+  "due_at_ms": 1797955562055,
+  "tag_names": ["flanker", "api"]
+}

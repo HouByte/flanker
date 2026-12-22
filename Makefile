@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: setup fmt fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint check dev build
+.PHONY: setup fmt fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build
 
 setup:
 	go mod download
@@ -42,7 +42,16 @@ frontend-build:
 openapi-lint:
 	npm run openapi:lint
 
-check: fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint
+openapi-generate:
+	npm run openapi:generate
+
+openapi-check:
+	npm run openapi:check
+
+server:
+	go run ./cmd/flanker-server
+
+check: fmt-check vet test skills-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-check
 
 dev:
 	wails dev

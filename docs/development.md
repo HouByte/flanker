@@ -1,6 +1,6 @@
 # FLANKER 开发指南
 
-当前工程具备 M0–M2 基础能力：Wails 桌面壳、SQLite 本地事实层、Todo/标签领域与能力网关、事件同步与提醒调度。产品范围与整体架构边界以根目录 `README.md` 和 `AGENTS.md` 为准；本文记录本地环境、启动链路、模块边界与验证方式。
+当前工程具备 Wails 桌面壳、SQLite 本地事实层、Todo/标签领域与能力网关、事件同步与提醒调度，以及独立运行的 REST/SSE 与 MCP 传输层。产品范围与整体架构边界以根目录 `README.md` 和 `AGENTS.md` 为准；本文记录本地环境、启动链路、模块边界与验证方式。
 
 ## 环境要求
 
@@ -46,11 +46,126 @@ make build
 # 构建前端资源后直接运行 Go 入口
 make frontend-build
 go run ./cmd/flanker
+
+# 启动独立 HTTP/MCP 服务（需要先设置 FLANKER_API_TOKEN）
+make server
 ```
 
 根目录 `main.go` 是 Wails CLI 构建所需的最小入口，`cmd/flanker/main.go` 提供同等的独立可执行入口，两者复用 `internal/desktop`。
 
 `frontend/wailsjs/` 是 Wails 自动生成的绑定目录。修改绑定到前端的 Go 方法或模型后，运行 `make build` 重新生成并提交生成结果。前端只通过 `frontend/src/workbench/wailsClient.ts` 对应的稳定客户端接口访问 Wails，不在组件中直接调用生成方法。
+
+## 独立服务、REST 与 MCP
+
+`cmd/flanker-server` 提供可独立运行的 HTTP 进程，组合顺序为：配置加载 → SQLite 迁移与本地 Owner 引导 → 能力网关与 Todo 服务 → Reminder Scheduler / Outbox Dispatcher → HTTP 路由 → 优雅关闭。Wails 桌面端仍使用同一 `internal/core`，行为不变。
+
+启动独立服务：
+
+```sh
+export FLANKER_API_TOKEN="$(openssl rand -hex 32)"
+export FLANKER_SERVER_ADDR="127.0.0.1:8720"
+export FLANKER_API_SCOPES="workspace.read,workspace.todo.read,workspace.todo.write,workspace.todo.complete,workspace.tag.read,workspace.tag.write"
+export FLANKER_ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
+make server
+```
+
+`FLANKER_API_TOKEN` 必填；服务只保存其 SHA-256 哈希，不写日志或错误响应。`FLANKER_API_SCOPES` 省略时授予全部已定义 Workspace Scope；每个路由仍按最小 Scope 检查。`FLANKER_ALLOWED_ORIGINS` 是精确来源白名单，不接受通配符；同源请求始终允许，未配置时仅允许同源访问。
+
+独立服务接口根为 `/flanker/api/v1`，所有请求都要求严格 `Authorization: Bearer <token>`；查询参数中的令牌不会生效，缺失或无效返回 `401`，Scope 不足返回 `403`，跨 Workspace 或不存在资源统一返回 `404`。业务错误使用 RFC 9457 `application/problem+json`，包含稳定 `code`、`request_id`、字段错误和必要的 `current_revision`；内部错误不返回 SQL、路径或堆栈。
+
+REST 覆盖：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/session` | Token 绑定的 Workspace、用户、角色和有效 Scope |
+| `GET, POST` | `/workspaces/{workspace_id}/todos` | 游标分页筛选/搜索与 Todo 创建 |
+| `GET` | `/workspaces/{workspace_id}/todos/events` | Todo 变更 SSE 流 |
+| `GET, PATCH, DELETE` | `/todos/{todo_id}` | Todo 读取、部分更新与软删除 |
+| `POST` | `/todos/{todo_id}/reopen` | 重新打开 Todo |
+| `GET, PUT` | `/todos/{todo_id}/tags` | 读取或替换 Todo 标签集合 |
+| `DELETE` | `/todos/{todo_id}/tags/{tag_id}` | 解除 Todo 与标签关联 |
+| `GET` | `/todos/{todo_id}/links` | 读取通用关联 |
+| `GET, POST` | `/todos/{todo_id}/activities` | 读取或追加用户活动 |
+| `GET, POST` | `/workspaces/{workspace_id}/tags` | 标签搜索与幂等 Ensure |
+| `PATCH, DELETE` | `/tags/{tag_id}` | 标签重命名与删除 |
+| `POST` | `/tag-merges` | 合并标签并返回受影响 Todo |
+
+列表查询只接受 OpenAPI 声明的参数；重复查询参数使用 `status=open&status=doing`、`tags_all=a&tags_all=b` 形式。未知参数、未知 JSON 字段、重复标量参数、错误媒体类型和超过 1 MiB 的请求体均会被拒绝。写操作使用乐观锁：单项修改/删除与动作 POST 要求强 `If-Match: "rev-N"`，缺失返回 `428`，格式错误返回 `400`，版本过期返回 `412` 与 `current_revision`。创建 Todo 与追加活动必须携带 `Idempotency-Key`，其他支持幂等的写入可携带；同键同请求重放原响应，同键不同请求返回 `409`。创建成功返回 `201` 与 `Location`，单项响应返回 `ETag`。
+
+### SSE 事件流
+
+`GET /flanker/api/v1/workspaces/{workspace_id}/todos/events` 从持久化 Outbox 读取事件，不查询领域表。每个事件包含：
+
+```text
+id: <committed outbox row sequence>
+event: todo.updated
+data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","aggregate_type":"todo","aggregate_id":"...","payload":{...},"occurred_at_ms":...}
+```
+
+首次连接不带 `Last-Event-ID` 时从当前已提交序列开始，不重放历史事件。断线重连携带 `Last-Event-ID` 时，服务验证该序列属于当前 Workspace，并仅发送严格更大的序列，避免重放缺口。流使用 `text/event-stream`、周期注释保活、请求取消退出和有界批量读取，不建立无界内存队列。支持事件主题见 `api/openapi/flanker.yaml` 的 `x-sse-event-types`。
+
+### MCP Server
+
+MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
+
+MCP 会话同样要求 Bearer 认证，令牌解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。工具参数必须显式包含 `workspace_id`，并且只接受工具 Schema 声明的字段：
+
+| MCP 工具 | 对应能力 | 必需 Scope | 幂等 |
+|---|---|---|---|
+| `todo_search` | `todo.list` | `workspace.todo.read` | 无 |
+| `todo_read` | `todo.get` | `workspace.todo.read` | 无 |
+| `todo_create` | `todo.create` | `workspace.todo.write` | 必需，且新建标签需要 `workspace.tag.write` |
+| `todo_update` | `todo.update` | `workspace.todo.write` | 可选 |
+| `todo_complete` | `todo.complete` | `workspace.todo.complete` | 可选 |
+| `todo_reopen` | `todo.reopen` | `workspace.todo.complete` | 可选 |
+| `todo_list_tags` | `todo.search_tags` | `workspace.tag.read` | 无 |
+| `todo_add_activity` | `todo.add_activity` | `workspace.todo.write` | 必需 |
+
+工具成功结果同时提供 JSON `content` 与 `structuredContent`；错误使用 `isError: true` 返回稳定 `code`、`message`、`field`、`current_revision`、`errors`，不暴露内部错误。工具发现结果在 `_meta["io.flanker/descriptor"]` 中附带对应能力描述、Scope、幂等要求、允许 Actor、事件和输出 Schema。
+
+稳定资源模板为：
+
+```text
+flanker://workspaces/{workspace_id}/todos
+flanker://workspaces/{workspace_id}/todos/{todo_id}
+```
+
+资源读取通过能力网关执行。MCP 资源订阅使用 SDK 支持的 `resources/subscribe` 与 `2026-07-28` `subscriptions/listen`；后台通知 worker 只读 Outbox 的新事件，并向对应 Workspace 内订阅了集合或 Todo 项的会话发送 `notifications/resources/updated`。通知游标按 Workspace 在内存中从会话建立时的最新提交序列开始，客户端不支持订阅时工具查询仍完整可用。
+
+使用 MCP Inspector CLI 做发现与调用冒烟：
+
+```sh
+export FLANKER_MCP_URL="http://127.0.0.1:8720/flanker/mcp"
+export FLANKER_API_TOKEN="..."
+./scripts/mcp-inspect.sh list
+./scripts/mcp-inspect.sh call todo_search \
+  --tool-arg workspace_id=01MAF80VE013ZTY8ERQ03ED5QR \
+  --tool-arg limit=10
+```
+
+脚本等价于：
+
+```sh
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli \
+  --transport http --server-url "$FLANKER_MCP_URL" \
+  --header "Authorization: Bearer $FLANKER_API_TOKEN" \
+  --method tools/list
+```
+
+## OpenAPI 契约与生成客户端
+
+`api/openapi/flanker.yaml` 是公共 REST 的 OpenAPI 3.1 事实来源，包含请求/响应信封、RFC 9457、游标分页、重复过滤参数、ETag/If-Match、幂等、SSE、Scope 扩展和全部 DTO。示例请求/响应位于 `api/examples/`。
+
+```sh
+# 重新生成前端类型
+make openapi-generate
+
+# 校验契约并检查路由、Scope、幂等和生成类型是否漂移
+make openapi-lint
+make openapi-check
+```
+
+生成输出为 `frontend/src/generated/flanker.d.ts`，类型化 REST 客户端构造器位于 `frontend/src/generated/client.ts`，使用 `openapi-fetch` 消费生成路径类型，不手写重复 DTO。`scripts/check-openapi-contract.mjs` 校验 OpenAPI 路径/方法与实现契约清单一致、每个操作具有唯一 `operationId` 与 `x-required-scopes`，并确认创建 Todo 与追加活动强制要求幂等键。
 
 ## 启动与数据流程
 
@@ -82,6 +197,7 @@ make check
 7. 前端 Vitest 测试
 8. 前端生产构建
 9. OpenAPI 3.1 契约校验
+10. OpenAPI 路径/Scope 一致性、幂等契约与生成客户端漂移检查
 
 也可以单独运行：
 
@@ -96,6 +212,8 @@ make frontend-typecheck
 make frontend-test
 make frontend-build
 make openapi-lint
+make openapi-generate
+make openapi-check
 ```
 
 Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据库或隔离的 `:memory:` 实例。前端测试位于 `frontend/src/**/*.test.ts` 与 `frontend/src/**/*.test.tsx`，使用 Vitest 和 jsdom；Wails 客户端测试通过注入 `WailsBridge` 验证重试、取消、代际隔离与事件游标同步。OpenAPI 契约位于 `api/openapi/flanker.yaml`，由 Redocly CLI 按 `redocly.yaml` 校验。
@@ -108,6 +226,10 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 |---|---|---|
 | `FLANKER_DATA_DIR` | 用户配置目录下的 `flanker` | 本地数据目录，覆盖值会规范化为绝对路径 |
 | `FLANKER_LOG_LEVEL` | `info` | 结构化 JSON 日志级别：`debug`、`info`、`warn` 或 `error` |
+| `FLANKER_API_TOKEN` | 独立服务必填 | Bearer Token；仅保存哈希，不写入日志或响应 |
+| `FLANKER_API_SCOPES` | 全部已定义 Scope | 逗号或空白分隔的 Token Scope，未知 Scope 会使启动失败 |
+| `FLANKER_SERVER_ADDR` | `127.0.0.1:8720` | 独立 HTTP/MCP 服务监听地址 |
+| `FLANKER_ALLOWED_ORIGINS` | 空 | 逗号分隔的精确浏览器来源白名单，禁止通配符和路径 |
 
 默认数据目录由 `os.UserConfigDir()` 推导：macOS 为 `~/Library/Application Support/flanker`，Windows 为 `%AppData%\flanker`，Linux 为 `$XDG_CONFIG_HOME/flanker` 或 `~/.config/flanker`。启动时以仅当前用户可访问的权限创建或收紧该目录。日志以 JSON 写入标准错误输出。
 
@@ -115,7 +237,12 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 
 ```text
 main.go / cmd/flanker/   Wails 入口与独立可执行入口
+cmd/flanker-server/      独立 REST/SSE/MCP 服务入口
 internal/config/         环境配置、数据目录解析与权限收紧
+internal/auth/           Bearer Token 哈希存储、Workspace 绑定、Grant 与 Scope 解析
+internal/serverconfig/   独立服务地址、Token、Scope 与 CORS 来源配置
+internal/httpapi/        REST 路由、严格 JSON/查询解析、Problem Details、CORS 与 SSE
+internal/mcpserver/      MCP SDK Streamable HTTP、工具、资源、订阅与资源通知 worker
 internal/platform/       ULID、Revision、时间与稳定错误类型
 internal/identity/       默认 Workspace、用户、成员与 Principal
 internal/outbox/         Outbox 事件模型与稳定 topic
@@ -130,8 +257,10 @@ internal/desktop/        Wails App、Invoke/Cancel 桥接与事件转发
 internal/webui/          嵌入二进制的生产前端资源
 frontend/src/workbench/  稳定客户端接口、Wails 适配器、事件、错误与 ID 工具
 frontend/                React + TypeScript 前端、测试与生成绑定
-api/openapi/             REST 契约
-scripts/                 技能同步脚本及自测
+api/openapi/             REST OpenAPI 3.1 契约
+api/examples/            REST、Problem、SSE 与 MCP 请求/响应示例
+frontend/src/generated/  OpenAPI 生成的 TypeScript 类型与类型化 REST 客户端
+scripts/                 技能同步、MCP Inspector 冒烟与 OpenAPI 契约检查脚本
 ```
 
 ## 持续集成
@@ -143,6 +272,7 @@ scripts/                 技能同步脚本及自测
 - 前端 lint、类型检查、Vitest 与生产构建
 - macOS Wails 桌面构建，并在构建后检查 `frontend/wailsjs/` 无生成漂移
 - macOS 技能同步脚本语法、目录替换测试与符号链接校验
-- OpenAPI 3.1 契约校验
+- OpenAPI 3.1 契约校验与生成客户端漂移检查
+- 独立服务入口 Windows 编译测试
 
 CI 不连接真实用户数据目录，也不提交任何 `docs/drafts/` 草稿文件。

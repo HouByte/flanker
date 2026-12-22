@@ -1,0 +1,309 @@
+package httpapi
+
+import (
+	"net/http"
+	"sort"
+	"strings"
+
+	"github.com/HouByte/flanker/internal/auth"
+	"github.com/HouByte/flanker/internal/capability"
+	"github.com/HouByte/flanker/internal/gateway"
+	"github.com/HouByte/flanker/internal/platform"
+)
+
+type apiPathKind uint8
+
+const (
+	pathSession apiPathKind = iota + 1
+	pathWorkspaceTodos
+	pathWorkspaceEvents
+	pathWorkspaceTags
+	pathTodo
+	pathTodoReopen
+	pathTodoTags
+	pathTodoTag
+	pathTodoLinks
+	pathTodoActivities
+	pathTag
+	pathTagMerges
+)
+
+type apiPath struct {
+	kind         apiPathKind
+	workspaceRaw string
+	todoRaw      string
+	tagRaw       string
+}
+
+type routeContext struct {
+	requestID string
+	grant     auth.Grant
+	workspace platform.ID
+	todoID    platform.ID
+	tagID     platform.ID
+	req       *http.Request
+	resp      http.ResponseWriter
+}
+
+func parseAPIPath(path string) (apiPath, bool) {
+	if path == apiPrefix || !strings.HasPrefix(path, apiPrefix+"/") {
+		return apiPath{}, false
+	}
+	rest := strings.TrimPrefix(path, apiPrefix+"/")
+	parts := strings.Split(rest, "/")
+	for _, part := range parts {
+		if part == "" {
+			return apiPath{}, false
+		}
+	}
+	switch {
+	case len(parts) == 1 && parts[0] == "session":
+		return apiPath{kind: pathSession}, true
+	case len(parts) == 1 && parts[0] == "tag-merges":
+		return apiPath{kind: pathTagMerges}, true
+	case len(parts) == 2 && parts[0] == "todos":
+		return apiPath{kind: pathTodo, todoRaw: parts[1]}, true
+	case len(parts) == 2 && parts[0] == "tags":
+		return apiPath{kind: pathTag, tagRaw: parts[1]}, true
+	case len(parts) == 3 && parts[0] == "workspaces" && parts[2] == "todos":
+		return apiPath{kind: pathWorkspaceTodos, workspaceRaw: parts[1]}, true
+	case len(parts) == 3 && parts[0] == "workspaces" && parts[2] == "tags":
+		return apiPath{kind: pathWorkspaceTags, workspaceRaw: parts[1]}, true
+	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "reopen":
+		return apiPath{kind: pathTodoReopen, todoRaw: parts[1]}, true
+	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "tags":
+		return apiPath{kind: pathTodoTags, todoRaw: parts[1]}, true
+	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "links":
+		return apiPath{kind: pathTodoLinks, todoRaw: parts[1]}, true
+	case len(parts) == 3 && parts[0] == "todos" && parts[2] == "activities":
+		return apiPath{kind: pathTodoActivities, todoRaw: parts[1]}, true
+	case len(parts) == 4 && parts[0] == "workspaces" && parts[2] == "todos" && parts[3] == "events":
+		return apiPath{kind: pathWorkspaceEvents, workspaceRaw: parts[1]}, true
+	case len(parts) == 4 && parts[0] == "todos" && parts[2] == "tags":
+		return apiPath{kind: pathTodoTag, todoRaw: parts[1], tagRaw: parts[3]}, true
+	default:
+		return apiPath{}, false
+	}
+}
+
+func allowedMethods(kind apiPathKind) []string {
+	switch kind {
+	case pathSession:
+		return []string{http.MethodGet}
+	case pathWorkspaceTodos:
+		return []string{http.MethodGet, http.MethodPost}
+	case pathWorkspaceEvents:
+		return []string{http.MethodGet}
+	case pathWorkspaceTags:
+		return []string{http.MethodGet, http.MethodPost}
+	case pathTodo:
+		return []string{http.MethodDelete, http.MethodGet, http.MethodPatch}
+	case pathTodoReopen:
+		return []string{http.MethodPost}
+	case pathTodoTags:
+		return []string{http.MethodGet, http.MethodPut}
+	case pathTodoTag:
+		return []string{http.MethodDelete}
+	case pathTodoLinks:
+		return []string{http.MethodGet}
+	case pathTodoActivities:
+		return []string{http.MethodGet, http.MethodPost}
+	case pathTag:
+		return []string{http.MethodDelete, http.MethodPatch}
+	case pathTagMerges:
+		return []string{http.MethodPost}
+	default:
+		return nil
+	}
+}
+
+func routeRequiredScope(kind apiPathKind, method string) capability.Scope {
+	switch kind {
+	case pathSession:
+		return capability.ScopeWorkspaceRead
+	case pathWorkspaceTodos:
+		if method == http.MethodGet {
+			return capability.ScopeTodoRead
+		}
+		return capability.ScopeTodoWrite
+	case pathWorkspaceEvents:
+		return capability.ScopeTodoRead
+	case pathWorkspaceTags:
+		if method == http.MethodGet {
+			return capability.ScopeTagRead
+		}
+		return capability.ScopeTagWrite
+	case pathTodo:
+		if method == http.MethodGet {
+			return capability.ScopeTodoRead
+		}
+		return capability.ScopeTodoWrite
+	case pathTodoReopen:
+		return capability.ScopeTodoComplete
+	case pathTodoTags:
+		if method == http.MethodGet {
+			return capability.ScopeTodoRead
+		}
+		return capability.ScopeTodoWrite
+	case pathTodoTag, pathTodoActivities:
+		if method == http.MethodGet {
+			return capability.ScopeTodoRead
+		}
+		return capability.ScopeTodoWrite
+	case pathTodoLinks:
+		return capability.ScopeTodoRead
+	case pathTag, pathTagMerges:
+		return capability.ScopeTagWrite
+	default:
+		return ""
+	}
+}
+
+func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID string) {
+	path, ok := parseAPIPath(r.URL.Path)
+	if !ok {
+		writeProblem(w, r, requestID, problemSpec{
+			status: http.StatusNotFound, code: gateway.CodeNotFound,
+			title: "Not found", detail: "resource was not found",
+		})
+		return
+	}
+	methods := allowedMethods(path.kind)
+	if !containsString(methods, r.Method) {
+		w.Header().Set("Allow", strings.Join(methods, ", "))
+		writeProblem(w, r, requestID, problemSpec{
+			status: http.StatusMethodNotAllowed, code: "method_not_allowed",
+			title: "Method not allowed", detail: "method is not allowed for this resource",
+		})
+		return
+	}
+	grant, ok := s.authenticate(w, r, requestID)
+	if !ok {
+		return
+	}
+	route := routeContext{requestID: requestID, grant: grant, req: r, resp: w}
+
+	workspaceID := grant.Principal.WorkspaceID()
+	if path.workspaceRaw != "" {
+		parsed, err := platform.ParseID(path.workspaceRaw)
+		if err != nil {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusBadRequest, code: gateway.CodeInvalidRequest,
+				title: "Invalid request", detail: "workspace_id must be a canonical ULID", field: "workspace_id", fieldCode: "invalid_id",
+			})
+			return
+		}
+		if !grant.WorkspaceMatches(parsed) {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusNotFound, code: gateway.CodeWorkspaceNotFound,
+				title: "Workspace not found", detail: "workspace was not found",
+			})
+			return
+		}
+		workspaceID = parsed
+		route.workspace = parsed
+	} else {
+		route.workspace = workspaceID
+	}
+
+	if path.todoRaw != "" {
+		parsed, err := platform.ParseID(path.todoRaw)
+		if err != nil {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusBadRequest, code: gateway.CodeInvalidRequest,
+				title: "Invalid request", detail: "todo_id must be a canonical ULID", field: "todo_id", fieldCode: "invalid_id",
+			})
+			return
+		}
+		route.todoID = parsed
+	}
+	if path.tagRaw != "" {
+		parsed, err := platform.ParseID(path.tagRaw)
+		if err != nil {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusBadRequest, code: gateway.CodeInvalidRequest,
+				title: "Invalid request", detail: "tag_id must be a canonical ULID", field: "tag_id", fieldCode: "invalid_id",
+			})
+			return
+		}
+		route.tagID = parsed
+	}
+
+	scope := routeRequiredScope(path.kind, r.Method)
+	if scope != "" && !grant.HasScope(scope) {
+		writeProblem(w, r, requestID, problemSpec{
+			status: http.StatusForbidden, code: gateway.CodePermissionDenied,
+			title: "Permission denied", detail: "the token lacks the required workspace scope",
+		})
+		return
+	}
+
+	switch path.kind {
+	case pathSession:
+		s.handleSession(route)
+	case pathWorkspaceTodos:
+		if r.Method == http.MethodGet {
+			s.handleListTodos(route)
+		} else {
+			s.handleCreateTodo(route)
+		}
+	case pathWorkspaceEvents:
+		s.handleEvents(route, workspaceID)
+	case pathWorkspaceTags:
+		if r.Method == http.MethodGet {
+			s.handleListTags(route)
+		} else {
+			s.handleCreateTag(route)
+		}
+	case pathTodo:
+		switch r.Method {
+		case http.MethodGet:
+			s.handleGetTodo(route)
+		case http.MethodPatch:
+			s.handlePatchTodo(route)
+		case http.MethodDelete:
+			s.handleDeleteTodo(route)
+		}
+	case pathTodoReopen:
+		s.handleReopenTodo(route)
+	case pathTodoTags:
+		if r.Method == http.MethodGet {
+			s.handleGetTodoTags(route)
+		} else {
+			s.handlePutTodoTags(route)
+		}
+	case pathTodoTag:
+		s.handleDeleteTodoTag(route)
+	case pathTodoLinks:
+		s.handleListLinks(route)
+	case pathTodoActivities:
+		if r.Method == http.MethodGet {
+			s.handleListActivities(route)
+		} else {
+			s.handleAddActivity(route)
+		}
+	case pathTag:
+		if r.Method == http.MethodPatch {
+			s.handlePatchTag(route)
+		} else {
+			s.handleDeleteTag(route)
+		}
+	case pathTagMerges:
+		s.handleMergeTags(route)
+	}
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedAllowedMethods(kind apiPathKind) string {
+	methods := allowedMethods(kind)
+	sort.Strings(methods)
+	return strings.Join(methods, ", ")
+}

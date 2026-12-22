@@ -66,3 +66,38 @@ func TestOutboxStoreGetScopesWorkspaceAndGlobalEvents(t *testing.T) {
 		t.Fatalf("workspace Get() = %+v", gotWorkspace)
 	}
 }
+
+func TestOutboxSequenceLookupIsWorkspaceScoped(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	if _, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{Title: "Sequence event"}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	events := env.events(env.principal.WorkspaceID(), outbox.TopicTodoCreated)
+	if len(events) != 1 {
+		t.Fatalf("todo.created events = %d, want 1", len(events))
+	}
+	latest, err := env.outbox.LatestSequence(ctx, env.principal.WorkspaceID())
+	if err != nil {
+		t.Fatalf("LatestSequence() error = %v", err)
+	}
+	if latest != events[0].Sequence {
+		t.Fatalf("LatestSequence() = %d, want %d", latest, events[0].Sequence)
+	}
+	exists, err := env.outbox.SequenceExists(ctx, env.principal.WorkspaceID(), events[0].Sequence)
+	if err != nil || !exists {
+		t.Fatalf("SequenceExists() = %v, %v, want true", exists, err)
+	}
+	otherWorkspace, err := platform.NewULIDGenerator().NewID()
+	if err != nil {
+		t.Fatalf("generate workspace ID: %v", err)
+	}
+	latest, err = env.outbox.LatestSequence(ctx, otherWorkspace)
+	if err != nil || latest != 0 {
+		t.Fatalf("other LatestSequence() = %d, %v, want 0", latest, err)
+	}
+	exists, err = env.outbox.SequenceExists(ctx, otherWorkspace, events[0].Sequence)
+	if err != nil || exists {
+		t.Fatalf("other SequenceExists() = %v, %v, want false", exists, err)
+	}
+}

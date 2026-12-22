@@ -398,3 +398,30 @@ func TestGatewayRevisionConflictReturnsCurrentRevision(t *testing.T) {
 		t.Fatalf("current revision = %v, want 8", response.Error.CurrentRevision)
 	}
 }
+
+func TestInvokeAuthorizedUsesSuppliedScopesInsteadOfResolver(t *testing.T) {
+	store := newMemoryStore()
+	principal := testPrincipal()
+	calls := 0
+	definition := testDefinition("todo.authorized_test", capability.ScopeTodoWrite, true, capability.IdempotencyOptional,
+		func(_ context.Context, call capability.Call) (any, error) {
+			calls++
+			return map[string]bool{"ok": len(call.Scopes) > 0}, nil
+		})
+	g, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	request := Request{
+		RequestID: "req_authorized_scope", WorkspaceID: principal.WorkspaceID().String(),
+		Capability: "todo.authorized_test", Input: json.RawMessage(`{}`),
+	}
+	denied := g.InvokeAuthorized(context.Background(), principal, []capability.Scope{capability.ScopeTodoRead}, request)
+	if denied.Error == nil || denied.Error.Code != CodePermissionDenied || calls != 0 {
+		t.Fatalf("denied response = %+v, calls = %d", denied, calls)
+	}
+	allowed := g.InvokeAuthorized(context.Background(), principal, []capability.Scope{capability.ScopeTodoWrite}, request)
+	if allowed.Error != nil || calls != 1 {
+		t.Fatalf("allowed response = %+v, calls = %d", allowed, calls)
+	}
+}

@@ -1,0 +1,39 @@
+{
+  "request_id": "req_01MAF81AJ6ZAZGFZDQJ3HP8GK6",
+  "data": {
+    "id": "01MAF81AJ7S4HZVPD6EZW6RCC7",
+    "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
+    "owner_user_id": null,
+    "title": "整理 MCP 权限范围",
+    "note": "确认 REST 与 MCP 复用同一能力网关。",
+    "next_action": null,
+    "acceptance_criteria": null,
+    "status": "open",
+    "status_reason": null,
+    "priority": "P1",
+    "due_kind": "datetime",
+    "due_day": null,
+    "due_at_ms": 1797955562055,
+    "remind_at_ms": null,
+    "source_type": "manual",
+    "source_id": null,
+    "created_by_type": "user",
+    "created_by_id": "01MAF80VE013ZTY8ERQ2F0NXSN",
+    "revision": 1,
+    "created_at_ms": 1797955562055,
+    "updated_at_ms": 1797955562055,
+    "closed_at_ms": null,
+    "deleted_at_ms": null,
+    "tags": [
+      {
+        "id": "01MAF81AJ7S4HZVPD6EVS2D32Z",
+        "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
+        "name": "flanker",
+        "normalized_key": "flanker",
+        "revision": 1,
+        "created_at_ms": 1797955562055,
+        "updated_at_ms": 1797955562055
+      }
+    ]
+  }
+}

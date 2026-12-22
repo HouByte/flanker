@@ -1,0 +1,35 @@
+{
+  "request_id": "req_01MAF81AJE3T7XA69RX2V272J7",
+  "data": {
+    "items": [
+      {
+        "id": "01MAF81AJ7S4HZVPD6EZW6RCC7",
+        "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
+        "owner_user_id": null,
+        "title": "整理 MCP 权限范围",
+        "note": null,
+        "next_action": null,
+        "acceptance_criteria": null,
+        "status": "open",
+        "status_reason": null,
+        "priority": null,
+        "due_kind": "none",
+        "due_day": null,
+        "due_at_ms": null,
+        "remind_at_ms": null,
+        "source_type": "manual",
+        "source_id": null,
+        "created_by_type": "user",
+        "created_by_id": "01MAF80VE013ZTY8ERQ2F0NXSN",
+        "revision": 2,
+        "created_at_ms": 1797955562055,
+        "updated_at_ms": 1797955562056,
+        "closed_at_ms": null,
+        "deleted_at_ms": null,
+        "tags": []
+      }
+    ],
+    "next_cursor": null,
+    "has_more": false
+  }
+}

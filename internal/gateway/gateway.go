@@ -134,7 +134,7 @@ func (g *Gateway) InvokeJSON(ctx context.Context, principal identity.Principal, 
 	if len(bytes.TrimSpace(req.Input)) == 0 {
 		req.Input = json.RawMessage(`{}`)
 	}
-	return g.invoke(ctx, principal, req, start)
+	return g.invoke(ctx, principal, nil, false, req, start)
 }
 
 // Invoke executes an already-decoded request. It still validates every request field.
@@ -156,25 +156,65 @@ func (g *Gateway) Invoke(ctx context.Context, principal identity.Principal, req 
 		return g.rejectInvalidRequest(ctx, principal, req, req.RequestID, start,
 			&Error{Code: CodeInvalidRequest, Message: "input must be valid JSON", Field: "input"})
 	}
-	return g.invoke(ctx, principal, req, start)
+	return g.invoke(ctx, principal, nil, false, req, start)
 }
 
-func (g *Gateway) invoke(ctx context.Context, principal identity.Principal, req Request, start time.Time) Envelope {
+// InvokeAuthorized executes a request with server-owned scopes supplied by an authenticated transport.
+func (g *Gateway) InvokeAuthorized(
+	ctx context.Context,
+	principal identity.Principal,
+	scopes []capability.Scope,
+	req Request,
+) Envelope {
+	start := time.Now()
+	fallback := g.requestIDOrGenerate("")
+	if req.RequestID == "" {
+		req.RequestID = fallback
+	}
+	if !validOpaqueToken(req.RequestID) {
+		req.RequestID = fallback
+		return g.rejectInvalidRequest(ctx, principal, req, req.RequestID, start,
+			&Error{Code: CodeInvalidRequest, Message: "request_id is invalid", Field: "request_id"})
+	}
+	if len(bytes.TrimSpace(req.Input)) == 0 {
+		req.Input = json.RawMessage(`{}`)
+	}
+	if !json.Valid(req.Input) {
+		return g.rejectInvalidRequest(ctx, principal, req, req.RequestID, start,
+			&Error{Code: CodeInvalidRequest, Message: "input must be valid JSON", Field: "input"})
+	}
+	return g.invoke(ctx, principal, scopes, true, req, start)
+}
+
+func (g *Gateway) invoke(
+	ctx context.Context,
+	principal identity.Principal,
+	suppliedScopes []capability.Scope,
+	scopesSupplied bool,
+	req Request,
+	start time.Time,
+) Envelope {
 	if err := principal.Validate(); err != nil {
 		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeDenied,
 			newError(CodeUnauthenticated, "principal is not active"))
 	}
 	workspaceID := principal.WorkspaceID()
-	scopes, err := g.resolveScopes(ctx, principal)
-	if err != nil {
-		apiErr := mapError(err)
-		if apiErr.Code == CodeValidationFailed {
-			apiErr = newError(CodeUnauthenticated, "principal is not active")
+	var scopes []capability.Scope
+	if scopesSupplied {
+		scopes = normalizeScopes(suppliedScopes)
+	} else {
+		var err error
+		scopes, err = g.resolveScopes(ctx, principal)
+		if err != nil {
+			apiErr := mapError(err)
+			if apiErr.Code == CodeValidationFailed {
+				apiErr = newError(CodeUnauthenticated, "principal is not active")
+			}
+			if apiErr.Code == CodeInternal {
+				g.logInternal(req.Capability, req.RequestID, err)
+			}
+			return g.reject(ctx, principal, req, req.RequestID, start, outcomeForError(apiErr), apiErr)
 		}
-		if apiErr.Code == CodeInternal {
-			g.logInternal(req.Capability, req.RequestID, err)
-		}
-		return g.reject(ctx, principal, req, req.RequestID, start, outcomeForError(apiErr), apiErr)
 	}
 
 	if req.WorkspaceID != "" && req.WorkspaceID != workspaceID.String() {
@@ -398,6 +438,10 @@ func (g *Gateway) resolveScopes(ctx context.Context, principal identity.Principa
 	if err != nil {
 		return nil, err
 	}
+	return normalizeScopes(resolved), nil
+}
+
+func normalizeScopes(resolved []capability.Scope) []capability.Scope {
 	seen := make(map[capability.Scope]struct{}, len(resolved))
 	effective := make([]capability.Scope, 0, len(resolved))
 	for _, scope := range resolved {
@@ -410,7 +454,7 @@ func (g *Gateway) resolveScopes(ctx context.Context, principal identity.Principa
 		seen[scope] = struct{}{}
 		effective = append(effective, scope)
 	}
-	return effective, nil
+	return effective
 }
 
 func (g *Gateway) rejectInvalidRequest(ctx context.Context, principal identity.Principal, req Request, requestID string, start time.Time, apiErr *Error) Envelope {

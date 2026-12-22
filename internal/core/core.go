@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/config"
 	"github.com/HouByte/flanker/internal/eventstream"
 	"github.com/HouByte/flanker/internal/fault"
@@ -291,6 +292,27 @@ func (c *Core) InvokeJSON(ctx context.Context, raw []byte, fallbackRequestID str
 		return gateway.Envelope{RequestID: fallbackRequestID, Error: &gateway.Error{Code: gateway.CodeInternal, Message: "local core is unavailable"}}
 	}
 	return c.gateway.InvokeJSON(ctx, c.principal, raw, fallbackRequestID)
+}
+
+// InvokeAuthorized executes one request with server-owned scopes from an authenticated transport.
+func (c *Core) InvokeAuthorized(
+	ctx context.Context,
+	principal identity.Principal,
+	scopes []capability.Scope,
+	req gateway.Request,
+) gateway.Envelope {
+	if c == nil || c.gateway == nil {
+		return gateway.Envelope{RequestID: req.RequestID, Error: &gateway.Error{Code: gateway.CodeInternal, Message: "local core is unavailable"}}
+	}
+	return c.gateway.InvokeAuthorized(ctx, principal, scopes, req)
+}
+
+// EventLog returns the durable workspace outbox reader used by streaming transports.
+func (c *Core) EventLog() eventstream.EventLog {
+	if c == nil {
+		return nil
+	}
+	return c.outbox
 }
 
 // Shutdown stops workers and closes the local database.
