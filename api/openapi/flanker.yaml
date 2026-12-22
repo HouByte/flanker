@@ -1,0 +1,10 @@
+openapi: 3.1.0
+info:
+  title: FLANKER API
+  version: 0.1.0
+  description: Public HTTP contract for the FLANKER Go core.
+servers:
+  - url: /flanker/api/v1
+    description: Local FLANKER API namespace
+paths: {}
+components: {}

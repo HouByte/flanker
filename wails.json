@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "flanker",
+  "outputfilename": "flanker",
+  "frontend:dir": "frontend",
+  "frontend:install": "npm ci",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "frontend",
+  "author": {
+    "name": "HouByte"
+  },
+  "info": {
+    "companyName": "FLANKER",
+    "productName": "FLANKER",
+    "productVersion": "0.1.0",
+    "comments": "FLANKER personal Agent workbench"
+  }
+}

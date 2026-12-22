@@ -1,0 +1,12 @@
+{
+  "name": "flanker-tooling",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "openapi:lint": "redocly lint api/openapi/flanker.yaml"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.98.0"
+  }
+}

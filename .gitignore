@@ -1,2 +1,45 @@
 # Local design drafts and prototypes are intentionally not committed.
 docs/drafts/
+
+# Dependencies and generated output
+node_modules/
+frontend/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+build/bin/
+frontend/package.json.md5
+*.syso
+
+# Go and frontend test/build artifacts
+*.test
+*.out
+coverage/
+coverage.out
+
+# Local databases and runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Environment, secrets, and logs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.log
+logs/
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
