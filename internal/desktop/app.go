@@ -269,6 +269,25 @@ func openDesktopCore(cfg config.Config, logger *slog.Logger) (*core.Core, error)
 	return core.Open(context.Background(), cfg, core.Options{Logger: logger})
 }
 
+func desktopWindowOptions(app *App, assets fs.FS) *options.App {
+	return &options.App{
+		Title:            appName,
+		Width:            1120,
+		Height:           720,
+		MinWidth:         390,
+		MinHeight:        560,
+		BackgroundColour: &options.RGBA{R: 242, G: 242, B: 247, A: 1},
+		AssetServer: &assetserver.Options{
+			Assets: assets,
+		},
+		OnStartup:  app.startup,
+		OnShutdown: app.shutdown,
+		Bind: []interface{}{
+			app,
+		},
+	}
+}
+
 // Run starts the Wails desktop shell with the supplied frontend assets.
 func Run(assets fs.FS) error {
 	app := newApp(nil, nil)
@@ -294,22 +313,7 @@ func Run(assets fs.FS) error {
 		app.core = localCore
 	}
 
-	runErr := wails.Run(&options.App{
-		Title:            appName,
-		Width:            1120,
-		Height:           720,
-		MinWidth:         840,
-		MinHeight:        560,
-		BackgroundColour: &options.RGBA{R: 15, G: 17, B: 19, A: 1},
-		AssetServer: &assetserver.Options{
-			Assets: assets,
-		},
-		OnStartup:  app.startup,
-		OnShutdown: app.shutdown,
-		Bind: []interface{}{
-			app,
-		},
-	})
+	runErr := wails.Run(desktopWindowOptions(app, assets))
 	if localCore != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = localCore.Shutdown(closeCtx)

@@ -124,3 +124,16 @@ func TestWailsEventSinkRequiresRuntimeContext(t *testing.T) {
 		t.Fatal("wailsEventSink published without a Wails runtime context")
 	}
 }
+
+func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
+	opts := desktopWindowOptions(&App{}, nil)
+	if opts.MinWidth != 390 {
+		t.Fatalf("MinWidth = %d, want 390", opts.MinWidth)
+	}
+	if opts.MinWidth > 720 {
+		t.Fatalf("MinWidth = %d, narrow overlays require <= 720", opts.MinWidth)
+	}
+	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 242 || opts.BackgroundColour.G != 242 || opts.BackgroundColour.B != 247 {
+		t.Fatalf("BackgroundColour = %+v, want neutral light 242/242/247", opts.BackgroundColour)
+	}
+}

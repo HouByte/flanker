@@ -1,0 +1,100 @@
+import {
+  isSettingsCategory,
+  isWorkbenchView,
+  type SettingsCategory,
+  type WorkbenchView,
+} from "./navigation";
+
+export interface WorkbenchPreferences {
+  navCollapsed: boolean;
+  conversationCollapsed: boolean;
+  settingsCollapsed: boolean;
+  activeView: WorkbenchView;
+  selectedSettingsCategory: SettingsCategory;
+  previousWorkbenchView: WorkbenchView;
+}
+
+export const PREFERENCES_STORAGE_KEY = "flanker.workbench.preferences.v1";
+
+export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
+  navCollapsed: false,
+  conversationCollapsed: false,
+  settingsCollapsed: false,
+  activeView: "console",
+  selectedSettingsCategory: "general",
+  previousWorkbenchView: "console",
+};
+
+function resolveStorage(storage?: Storage): Storage | null {
+  if (storage) {
+    return storage;
+  }
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function pickBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+export function loadPreferences(storage?: Storage): WorkbenchPreferences {
+  const target = resolveStorage(storage);
+  if (!target) {
+    return { ...DEFAULT_PREFERENCES };
+  }
+
+  try {
+    const raw = target.getItem(PREFERENCES_STORAGE_KEY);
+    if (!raw) {
+      return { ...DEFAULT_PREFERENCES };
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return { ...DEFAULT_PREFERENCES };
+    }
+    return {
+      navCollapsed: pickBoolean(parsed.navCollapsed, DEFAULT_PREFERENCES.navCollapsed),
+      conversationCollapsed: pickBoolean(
+        parsed.conversationCollapsed,
+        DEFAULT_PREFERENCES.conversationCollapsed,
+      ),
+      settingsCollapsed: pickBoolean(
+        parsed.settingsCollapsed,
+        DEFAULT_PREFERENCES.settingsCollapsed,
+      ),
+      activeView: isWorkbenchView(parsed.activeView)
+        ? parsed.activeView
+        : DEFAULT_PREFERENCES.activeView,
+      selectedSettingsCategory: isSettingsCategory(parsed.selectedSettingsCategory)
+        ? parsed.selectedSettingsCategory
+        : DEFAULT_PREFERENCES.selectedSettingsCategory,
+      previousWorkbenchView: isWorkbenchView(parsed.previousWorkbenchView)
+        ? parsed.previousWorkbenchView
+        : DEFAULT_PREFERENCES.previousWorkbenchView,
+    };
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+
+export function savePreferences(preferences: WorkbenchPreferences, storage?: Storage): void {
+  const target = resolveStorage(storage);
+  if (!target) {
+    return;
+  }
+  try {
+    target.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
+  } catch {
+    // Storage failures must not block local workbench navigation.
+  }
+}
