@@ -1,16 +1,17 @@
 :root {
   color-scheme: light dark;
 
-  --bg: #f4f4f1;
-  --surface: #fcfcfb;
-  --surface-2: #f0f0ec;
-  --surface-3: #e7e7e2;
-  --border: #dfdfda;
-  --border-2: #ccccc6;
-  --separator: rgba(67, 67, 62, 0.15);
-  --text: #1c1c1e;
-  --text-2: rgba(60, 60, 67, 0.64);
-  --text-3: rgba(60, 60, 67, 0.4);
+  --bg: #ffffff;
+  --sidebar: #f3f3f4;
+  --surface: #ffffff;
+  --surface-2: #f6f6f7;
+  --surface-3: #ebebee;
+  --border: #e7e7e9;
+  --border-2: #d6d6d9;
+  --separator: rgba(26, 28, 31, 0.08);
+  --text: #1a1c1f;
+  --text-2: rgba(26, 28, 31, 0.64);
+  --text-3: rgba(26, 28, 31, 0.5);
   --action: #007aff;
   --action-strong: #0069de;
   --action-soft: rgba(0, 122, 255, 0.1);
@@ -19,13 +20,13 @@
   --success: #248a3d;
   --warning: #b25000;
   --danger: #d70015;
-  --fill: rgba(118, 118, 124, 0.11);
-  --fill-2: rgba(118, 118, 124, 0.07);
-  --fill-3: rgba(118, 118, 124, 0.18);
-  --material: rgba(251, 251, 250, 0.84);
+  --fill: rgba(26, 28, 31, 0.055);
+  --fill-2: rgba(26, 28, 31, 0.03);
+  --fill-3: rgba(26, 28, 31, 0.1);
+  --material: rgba(255, 255, 255, 0.88);
   --scrim: rgba(0, 0, 0, 0.34);
-  --shadow: 0 1px 2px rgba(40, 40, 35, 0.035), 0 10px 28px rgba(40, 40, 35, 0.055);
-  --shadow-sm: 0 1px 2px rgba(40, 40, 35, 0.05);
+  --shadow: 0 1px 2px rgba(26, 28, 31, 0.03), 0 12px 32px rgba(26, 28, 31, 0.06);
+  --shadow-sm: 0 1px 2px rgba(26, 28, 31, 0.04);
 
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
@@ -53,6 +54,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #000000;
+    --sidebar: #1c1c1e;
     --surface: #1c1c1e;
     --surface-2: #2c2c2e;
     --surface-3: #3a3a3c;
@@ -192,7 +194,7 @@ button {
   height: 100dvh;
   overflow: visible;
   border-right: 1px solid var(--separator);
-  background: var(--surface);
+  background: var(--sidebar);
 }
 
 .rail-header {
@@ -589,7 +591,7 @@ button {
   height: 100dvh;
   overflow: hidden;
   border-right: 1px solid var(--separator);
-  background: var(--surface);
+  background: var(--sidebar);
 }
 
 .side-pane[hidden] {
@@ -1036,11 +1038,6 @@ button {
   color: var(--text-2);
   font-size: 12px;
   white-space: nowrap;
-}
-
-.connection-pill[data-state="ready"] {
-  border-color: var(--success);
-  color: var(--success);
 }
 
 .connection-pill[data-state="pending"] {

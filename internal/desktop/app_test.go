@@ -139,8 +139,8 @@ func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 	if opts.MinWidth > 720 {
 		t.Fatalf("MinWidth = %d, narrow overlays require <= 720", opts.MinWidth)
 	}
-	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 244 || opts.BackgroundColour.G != 244 || opts.BackgroundColour.B != 241 {
-		t.Fatalf("BackgroundColour = %+v, want warm neutral light 244/244/241", opts.BackgroundColour)
+	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 255 || opts.BackgroundColour.G != 255 || opts.BackgroundColour.B != 255 {
+		t.Fatalf("BackgroundColour = %+v, want white canvas 255/255/255", opts.BackgroundColour)
 	}
 }
 
