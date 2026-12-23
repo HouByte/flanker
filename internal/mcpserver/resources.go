@@ -18,49 +18,44 @@ import (
 )
 
 const (
-	collectionURITemplate = "flanker://workspaces/{workspace_id}/todos"
-	itemURITemplate       = "flanker://workspaces/{workspace_id}/todos/{todo_id}"
+	collectionURITemplate = "flanker://todos"
+	itemURITemplate       = "flanker://todos/{todo_id}"
 	resourceScheme        = "flanker"
-	resourceHost          = "workspaces"
+	resourceHost          = "todos"
 )
 
-func collectionURI(workspaceID platform.ID) string {
-	return fmt.Sprintf("%s://%s/%s/todos", resourceScheme, resourceHost, workspaceID.String())
+func collectionURI() string {
+	return fmt.Sprintf("%s://%s", resourceScheme, resourceHost)
 }
 
-func todoURI(workspaceID platform.ID, todoID platform.ID) string {
-	return fmt.Sprintf("%s://%s/%s/todos/%s", resourceScheme, resourceHost, workspaceID.String(), todoID.String())
+func todoURI(todoID platform.ID) string {
+	return fmt.Sprintf("%s://%s/%s", resourceScheme, resourceHost, todoID.String())
 }
 
-func parseTodoResourceURI(raw string) (workspaceID platform.ID, todoID platform.ID, collection bool, ok bool) {
+func parseTodoResourceURI(raw string) (todoID platform.ID, collection bool, ok bool) {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Opaque != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", "", false, false
+	if err != nil || parsed.Opaque != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", false, false
 	}
 	if !strings.EqualFold(parsed.Scheme, resourceScheme) || !strings.EqualFold(parsed.Host, resourceHost) {
-		return "", "", false, false
+		return "", false, false
 	}
-	parts := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
-	if len(parts) < 2 || len(parts) > 3 || parts[1] != "todos" {
-		return "", "", false, false
+	path := strings.TrimPrefix(parsed.Path, "/")
+	if path == "" {
+		return "", true, true
 	}
-	workspaceID, err = platform.ParseID(parts[0])
+	if strings.Contains(path, "/") {
+		return "", false, false
+	}
+	todoID, err = platform.ParseID(path)
 	if err != nil {
-		return "", "", false, false
+		return "", false, false
 	}
-	if len(parts) == 2 {
-		return workspaceID, "", true, true
-	}
-	todoID, err = platform.ParseID(parts[2])
-	if err != nil {
-		return "", "", false, false
-	}
-	return workspaceID, todoID, false, true
+	return todoID, false, true
 }
 
 func (s *Server) validateSubscriptionURI(grant auth.Grant, rawURI string) error {
-	workspaceID, _, _, ok := parseTodoResourceURI(rawURI)
-	if !ok || !grant.WorkspaceMatches(workspaceID) {
+	if _, _, ok := parseTodoResourceURI(rawURI); !ok {
 		return mcp.ResourceNotFoundError(rawURI)
 	}
 	if !grant.HasScope(capability.ScopeTodoRead) {
@@ -78,10 +73,11 @@ func (s *Server) readResource(
 		return nil, errors.New("resource URI is required")
 	}
 	rawURI := req.Params.URI
-	workspaceID, todoID, collection, ok := parseTodoResourceURI(rawURI)
-	if !ok || !grant.WorkspaceMatches(workspaceID) {
+	todoID, collection, ok := parseTodoResourceURI(rawURI)
+	if !ok {
 		return nil, mcp.ResourceNotFoundError(rawURI)
 	}
+	workspaceID := grant.Principal.WorkspaceID()
 	if !grant.HasScope(capability.ScopeTodoRead) {
 		return nil, resourcePermissionError()
 	}

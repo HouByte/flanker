@@ -75,13 +75,13 @@ func TestConcurrentCompleteAndUpdateHaveOneWinnerAcrossRESTMCPAndWails(t *testin
 			case 1:
 				toolName := "todo_update"
 				args := map[string]any{
-					"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 1,
+					"todo_id": created.ID, "expected_revision": 1,
 					"title": fmt.Sprintf("MCP concurrent %d", index),
 				}
 				if index%6 == 1 {
 					toolName = "todo_complete"
 					args = map[string]any{
-						"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 1,
+						"todo_id": created.ID, "expected_revision": 1,
 					}
 				}
 				ok, code, callErr := raceMCPTool(session, toolName, args)

@@ -16,7 +16,6 @@ import (
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/outbox"
-	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/storage/sqlite"
 	"github.com/HouByte/flanker/internal/todo"
 )
@@ -42,8 +41,8 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		}
 		schema := schemaMap(t, tool)
 		properties, _ := schema["properties"].(map[string]any)
-		if _, ok := properties["workspace_id"]; !ok {
-			t.Fatalf("tool %s schema missing workspace_id", tool.Name)
+		if _, ok := properties["workspace_id"]; ok {
+			t.Fatalf("tool %s schema must not expose workspace_id", tool.Name)
 		}
 		if _, ok := schema["additionalProperties"]; !ok {
 			t.Fatalf("tool %s schema does not close additional properties", tool.Name)
@@ -55,13 +54,16 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		}
 	}
 	createSchema := schemaMap(t, findTool(t, tools.Tools, "todo_create"))
-	if !containsAny(createSchema["required"], "workspace_id") || !containsAny(createSchema["required"], "idempotency_key") {
+	if containsAny(createSchema["required"], "workspace_id") || !containsAny(createSchema["required"], "idempotency_key") {
 		t.Fatalf("todo_create required fields = %#v", createSchema["required"])
 	}
 	searchSchema := schemaMap(t, findTool(t, tools.Tools, "todo_search"))
 	searchProps, _ := searchSchema["properties"].(map[string]any)
 	if _, ok := searchProps["idempotency_key"]; ok {
 		t.Fatalf("todo_search exposes idempotency_key: %#v", searchProps)
+	}
+	if _, ok := searchSchema["required"]; ok {
+		t.Fatalf("todo_search exposes an empty or invalid required list: %#v", searchSchema["required"])
 	}
 	updateTool := findTool(t, tools.Tools, "todo_update")
 	updateDescriptor, ok := updateTool.Meta["io.flanker/descriptor"].(map[string]any)
@@ -85,19 +87,17 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	for _, template := range templates.ResourceTemplates {
 		templateURIs[template.URITemplate] = true
 	}
-	if !templateURIs["flanker://workspaces/{workspace_id}/todos"] || !templateURIs["flanker://workspaces/{workspace_id}/todos/{todo_id}"] {
+	if !templateURIs["flanker://todos"] || !templateURIs["flanker://todos/{todo_id}"] {
 		t.Fatalf("resource templates = %+v", templateURIs)
 	}
 
 	result, _ := callTool(t, session, "todo_create", map[string]any{
-		"workspace_id": h.workspaceID.String(),
-		"title":        "Created by MCP",
+		"title": "Created by MCP",
 	})
 	if !result.IsError || toolErrorCode(t, result) != "idempotency_key_required" {
 		t.Fatalf("todo_create without key = %+v, error = %s", result, toolErrorCode(t, result))
 	}
 	createdArgs := map[string]any{
-		"workspace_id":    h.workspaceID.String(),
 		"idempotency_key": "mcp-create-key-1",
 		"title":           "Created by MCP",
 	}
@@ -135,7 +135,6 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("replayed Todo = %+v, original = %+v", replayed, created)
 	}
 	result, body = callTool(t, session, "todo_create", map[string]any{
-		"workspace_id":    h.workspaceID.String(),
 		"idempotency_key": "mcp-create-key-1",
 		"title":           "Different title",
 	})
@@ -144,7 +143,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	result, body = callTool(t, session, "todo_read", map[string]any{
-		"workspace_id": h.workspaceID.String(), "todo_id": created.ID,
+		"todo_id": created.ID,
 	})
 	if result.IsError {
 		t.Fatalf("todo_read = %s", body)
@@ -155,7 +154,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	result, body = callTool(t, session, "todo_search", map[string]any{
-		"workspace_id": h.workspaceID.String(), "statuses": []string{"open"}, "limit": 10,
+		"statuses": []string{"open"}, "limit": 10,
 	})
 	if result.IsError {
 		t.Fatalf("todo_search = %s", body)
@@ -165,7 +164,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("search page = %+v, err = %v", page, err)
 	}
 
-	result, body = callTool(t, session, "todo_list_tags", map[string]any{"workspace_id": h.workspaceID.String()})
+	result, body = callTool(t, session, "todo_list_tags", map[string]any{})
 	if result.IsError {
 		t.Fatalf("todo_list_tags = %s", body)
 	}
@@ -175,7 +174,6 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	result, body = callTool(t, session, "todo_update", map[string]any{
-		"workspace_id":      h.workspaceID.String(),
 		"todo_id":           created.ID,
 		"expected_revision": 1,
 		"title":             "Updated by MCP",
@@ -188,7 +186,6 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("updated Todo = %+v, err = %v", updated, err)
 	}
 	result, body = callTool(t, session, "todo_update", map[string]any{
-		"workspace_id":      h.workspaceID.String(),
 		"todo_id":           created.ID,
 		"expected_revision": 1,
 		"title":             "Stale",
@@ -198,7 +195,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	result, body = callTool(t, session, "todo_complete", map[string]any{
-		"workspace_id": h.workspaceID.String(), "todo_id": created.ID, "expected_revision": 2,
+		"todo_id": created.ID, "expected_revision": 2,
 	})
 	if result.IsError {
 		t.Fatalf("todo_complete = %s", body)
@@ -208,7 +205,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("completed Todo = %+v, err = %v", completed, err)
 	}
 	result, body = callTool(t, session, "todo_reopen", map[string]any{
-		"workspace_id": h.workspaceID.String(), "todo_id": created.ID, "expected_revision": 3,
+		"todo_id": created.ID, "expected_revision": 3,
 	})
 	if result.IsError {
 		t.Fatalf("todo_reopen = %s", body)
@@ -219,7 +216,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	activityArgs := map[string]any{
-		"workspace_id": h.workspaceID.String(), "todo_id": created.ID,
+		"todo_id":           created.ID,
 		"expected_revision": 4, "body": "from MCP", "idempotency_key": "mcp-activity-key-1",
 	}
 	result, body = callTool(t, session, "todo_add_activity", activityArgs)
@@ -284,25 +281,20 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	result, body = callTool(t, session, "todo_search", map[string]any{
-		"workspace_id": h.workspaceID.String(), "scopes": []string{"workspace.todo.write"},
+		"scopes": []string{"workspace.todo.write"},
 	})
 	if !result.IsError || toolErrorCode(t, result) != "invalid_request" {
 		t.Fatalf("client scope injection = %+v, body = %s", result, body)
 	}
-	otherWorkspace, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate workspace ID: %v", err)
-	}
-	result, body = callTool(t, session, "todo_search", map[string]any{"workspace_id": otherWorkspace.String()})
-	if !result.IsError || toolErrorCode(t, result) != "workspace_not_found" {
-		t.Fatalf("cross-workspace MCP search = %+v, body = %s", result, body)
-	}
-	if bytes.Contains(body, []byte("Created by MCP")) {
-		t.Fatalf("cross-workspace error leaked Todo data: %s", body)
+	result, body = callTool(t, session, "todo_search", map[string]any{
+		"workspace_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+	})
+	if !result.IsError || toolErrorCode(t, result) != "invalid_request" {
+		t.Fatalf("workspace selection argument = %+v, body = %s", result, body)
 	}
 
-	collectionURI := fmt.Sprintf("flanker://workspaces/%s/todos", h.workspaceID.String())
-	itemURI := fmt.Sprintf("flanker://workspaces/%s/todos/%s", h.workspaceID.String(), created.ID)
+	collectionURI := "flanker://todos"
+	itemURI := "flanker://todos/" + created.ID
 	resource, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: collectionURI})
 	if err != nil || len(resource.Contents) != 1 {
 		t.Fatalf("read collection resource = %+v, err = %v", resource, err)
@@ -316,23 +308,23 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("read item resource = %+v, err = %v", resource, err)
 	}
 	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{
-		URI: fmt.Sprintf("flanker://workspaces/%s/todos/%s", otherWorkspace.String(), created.ID),
+		URI: "flanker://todos/not-a-todo-id",
 	}); err == nil {
-		t.Fatal("cross-workspace resource read succeeded")
+		t.Fatal("invalid resource URI succeeded")
 	}
 
 	limited, _ := h.connectMCP(limitedToken, "", nil)
-	result, body = callTool(t, limited, "todo_search", map[string]any{"workspace_id": h.workspaceID.String()})
+	result, body = callTool(t, limited, "todo_search", map[string]any{})
 	if result.IsError {
 		t.Fatalf("limited todo_search = %s", body)
 	}
 	result, body = callTool(t, limited, "todo_create", map[string]any{
-		"workspace_id": h.workspaceID.String(), "title": "Denied", "idempotency_key": "limited-create",
+		"title": "Denied", "idempotency_key": "limited-create",
 	})
 	if !result.IsError || toolErrorCode(t, result) != "permission_denied" {
 		t.Fatalf("limited todo_create = %+v, body = %s", result, body)
 	}
-	result, body = callTool(t, limited, "todo_list_tags", map[string]any{"workspace_id": h.workspaceID.String()})
+	result, body = callTool(t, limited, "todo_list_tags", map[string]any{})
 	if !result.IsError || toolErrorCode(t, result) != "permission_denied" {
 		t.Fatalf("limited todo_list_tags = %+v, body = %s", result, body)
 	}
@@ -341,9 +333,9 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"todo_complete", map[string]any{"workspace_id": h.workspaceID.String(), "todo_id": created.ID, "expected_revision": 5}},
-		{"todo_reopen", map[string]any{"workspace_id": h.workspaceID.String(), "todo_id": created.ID, "expected_revision": 5}},
-		{"todo_update", map[string]any{"workspace_id": h.workspaceID.String(), "todo_id": created.ID, "expected_revision": 5, "status": "done"}},
+		{"todo_complete", map[string]any{"todo_id": created.ID, "expected_revision": 5}},
+		{"todo_reopen", map[string]any{"todo_id": created.ID, "expected_revision": 5}},
+		{"todo_update", map[string]any{"todo_id": created.ID, "expected_revision": 5, "status": "done"}},
 	} {
 		result, body = callTool(t, writeOnly, testCase.tool, testCase.args)
 		if !result.IsError || toolErrorCode(t, result) != gateway.CodePermissionDenied {
@@ -379,7 +371,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 func TestMCPResourceSubscriptionsAcrossProtocolVersions(t *testing.T) {
 	h := newTestHarness(t)
 	item := h.createTodoREST("Notify me", "mcp-notify-todo")
-	itemURI := fmt.Sprintf("flanker://workspaces/%s/todos/%s", h.workspaceID.String(), item.ID)
+	itemURI := "flanker://todos/" + item.ID
 
 	modernUpdates := make(chan string, 8)
 	modern, _ := h.connectMCP(fullToken, "2026-07-28", &mcp.ClientOptions{

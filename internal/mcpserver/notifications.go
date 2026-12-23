@@ -115,14 +115,14 @@ func (s *Server) notifyEvent(ctx context.Context, workspaceID platform.ID, serve
 	isTodoEvent := strings.HasPrefix(event.Topic, "todo.") || event.Topic == outbox.TopicReminderDue
 	hasAffectedTodos := len(references.AffectedTodoIDs) > 0
 	if isTodoEvent || hasAffectedTodos {
-		uris[collectionURI(workspaceID)] = struct{}{}
+		uris[collectionURI()] = struct{}{}
 	}
 	if todoID, err := platform.ParseID(references.TodoID); err == nil {
-		uris[todoURI(workspaceID, todoID)] = struct{}{}
+		uris[todoURI(todoID)] = struct{}{}
 	}
 	for _, rawID := range references.AffectedTodoIDs {
 		if todoID, err := platform.ParseID(rawID); err == nil {
-			uris[todoURI(workspaceID, todoID)] = struct{}{}
+			uris[todoURI(todoID)] = struct{}{}
 		}
 	}
 	if len(uris) == 0 {

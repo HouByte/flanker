@@ -56,7 +56,7 @@ FLANKER 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 - Go 核心独占数据存储；当前默认 SQLite，后续服务化部署适配 MySQL/PostgreSQL，客户端不直接连接数据库。
 - 每个领域模块拥有自己的表和 Repository。业务模块之间只保存引用，不直接查询或建立外键；`workspace_id -> workspaces.id` 和同 Workspace 成员归属属于平台租户边界，是唯一明确例外。
 - 关联表必须同时带 `workspace_id` 与复合外键，防止不同 Workspace 的对象被错误关联；查询也必须显式携带 Workspace 隔离条件。
-- `workspaces` 是部署时预置的系统表，不是普通用户创建、删除或切换的业务对象。当前只预置默认 Workspace；未来的多 Workspace 解析方式再按部署配置、登录会话或 MCP Token 设计，不提前增加切换交互。
+- `workspaces` 是部署时预置的系统表，不是普通用户创建、删除或切换的业务对象。当前只预置默认 Workspace；多 Workspace 的外部机器访问按“一个 AK 绑定一个 Workspace”设计，不同 Workspace 使用不同 AK，不提前增加切换交互。
 - 没有 Workspace 交互不代表没有数据关联：所有领域数据都必须保留 `workspace_id`，同一 Workspace 的 Todo、标签、会话、Agent Run、知识文档、连接器、产物和活动都应有稳定的 ID 关系设计；跨对象引用可以现在就定义，只是不暴露管理界面。
 - ID 在应用层生成，优先使用 ULID/UUIDv7；所有时刻统一使用 UTC Unix 毫秒时间戳并以 `BIGINT` 存储，字段名使用 `_at_ms` 后缀；全天日期使用 epoch day 整数，不伪装为时刻。业务状态使用短字符串，不使用数据库 `ENUM` 或自增 ID。
 - 可修改业务记录保留 `workspace_id`、`revision`、`created_at_ms`、`updated_at_ms` 和必要的删除墓碑；更新使用乐观锁。
@@ -69,7 +69,7 @@ FLANKER 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 
 - 所有 Flanker 产品 HTTP 接口使用业务命名空间 `/flanker/`，普通 REST API 固定在 `/flanker/api/v1/...`，外部平台回调使用 `/flanker/integrations/v1/...`，不得占用站点根路径。
 - 资源路径使用小写复数名词和 kebab-case，不使用动词、RPC 风格路径、数据库表名或供应商名称。
-- Workspace 资源必须在路径中显式携带 `workspaces/{workspace_id}`，并同时校验令牌或登录会话的 Workspace Scope；跨 Workspace 资源返回 `404`。
+- REST Workspace 资源必须在路径中显式携带 `workspaces/{workspace_id}`，并同时校验令牌或登录会话的 Workspace Scope；跨 Workspace 资源返回 `404`。MCP 使用绑定单一 Workspace 的 AK，工具参数和资源 URI 不再重复携带 `workspace_id`。
 - REST DTO 与数据库行、领域实体和 MCP 参数分开；JSON 使用 `snake_case`，所有时刻使用 UTC Unix 毫秒整数 `*_at_ms`，全天日期使用 epoch day。
 - 列表使用不透明游标分页；错误使用 RFC 9457 Problem Details；资源修改使用 `revision` 对应的 ETag 与 `If-Match`；非幂等 `POST` 支持 `Idempotency-Key`。
 - 公共 REST 契约使用 OpenAPI 3.1；Handler 只做协议适配，必须经过能力网关，不能直接调用 Repository 或数据库。

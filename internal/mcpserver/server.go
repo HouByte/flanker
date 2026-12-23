@@ -212,7 +212,7 @@ func (s *Server) newBoundServer(grant auth.Grant) *boundServer {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name: "flanker", Version: "0.1.0",
 	}, &mcp.ServerOptions{
-		Instructions: "FLANKER Todo workspace tools and resources. Use workspace_id from the authenticated session. Mutations require expected_revision and honor capability idempotency rules.",
+		Instructions: "FLANKER Todo tools and resources. The authenticated access key selects the Workspace; do not pass workspace_id. Mutations require expected_revision and honor capability idempotency rules.",
 		Logger:       s.logger,
 		Capabilities: &mcp.ServerCapabilities{
 			Tools:     &mcp.ToolCapabilities{},

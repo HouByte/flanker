@@ -160,8 +160,14 @@ if (!problemExample.instance.startsWith("/flanker/api/v1/workspaces/")) {
 }
 
 const mcpExample = readJSON("mcp-todo-create.json");
-if (mcpExample.name !== "todo_create" || typeof mcpExample.arguments !== "object" || !mcpExample.arguments.workspace_id) {
-  fail("mcp create example must provide workspace_id and arguments");
+if (
+  mcpExample.name !== "todo_create" ||
+  typeof mcpExample.arguments !== "object" ||
+  Object.hasOwn(mcpExample.arguments, "workspace_id") ||
+  !mcpExample.arguments.idempotency_key ||
+  !mcpExample.arguments.title
+) {
+  fail("mcp create example must rely on the access key and include idempotency_key and title");
 }
 
 console.log(`OpenAPI contract OK: ${actualPaths.length} paths, ${operations} operations, ${fs.readdirSync(fileURLToPath(examplesDir)).length} examples`);

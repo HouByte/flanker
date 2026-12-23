@@ -17,7 +17,7 @@
 - 进程只保存 Token 的 SHA-256 哈希；不保留可逆明文，也不把 Token 写入日志、错误响应、数据库、备份或生成配置。
 - Token 的 Scope 由服务端环境配置解析，客户端不能在请求体、MCP 参数或 Header 中选择 Scope。缺少 Scope 返回 `403`，无效认证返回 `401`。
 - CORS 只接受显式精确来源白名单，不接受通配符；`Mcp-Session-Id` 在允许来源下显式暴露给浏览器客户端。
-- MCP 认证用户保持与 Bearer Token 相同的 Workspace 和 Scope，但领域 Actor 固定为服务端派生的 `mcp_client`，Actor ID 是稳定非秘密指纹；不能伪造 `user` Actor 绕过生命周期限制。
+- MCP 的 AK 绑定唯一 Workspace 和服务端 Scope；不同 Workspace 使用不同 AK，工具参数与资源 URI 不接受 `workspace_id`。MCP 领域 Actor 固定为服务端派生的 `mcp_client`，Actor ID 是稳定非秘密指纹；不能伪造 `user` Actor 绕过生命周期限制。
 
 ## 日志与错误
 

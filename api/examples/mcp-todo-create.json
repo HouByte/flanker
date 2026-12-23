@@ -1,7 +1,6 @@
 {
   "name": "todo_create",
   "arguments": {
-    "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
     "idempotency_key": "mcp-create-001",
     "title": "Create from MCP"
   }

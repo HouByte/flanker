@@ -48,7 +48,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	}
 
 	result, body := callTool(t, session, "todo_update", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 1,
+		"todo_id": created.ID, "expected_revision": 1,
 		"title": "MCP Updated", "idempotency_key": "shared-mcp-update",
 	})
 	if result.IsError {
@@ -71,7 +71,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	assertRESTSRevisionConflict(t, status, body, 2)
 
 	result, body = callTool(t, session, "todo_update", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 1, "title": "MCP stale",
+		"todo_id": created.ID, "expected_revision": 1, "title": "MCP stale",
 	})
 	if !result.IsError || !containsJSONCodeAndRevision(t, body, "revision_conflict", 2) {
 		t.Fatalf("MCP stale update = %+v, body = %s", result, body)
@@ -91,7 +91,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("REST empty update status = %d, body = %s", status, body)
 	}
 	result, body = callTool(t, session, "todo_update", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 2,
+		"todo_id": created.ID, "expected_revision": 2,
 	})
 	if !result.IsError || toolErrorCode(t, result) != gateway.CodeValidationFailed {
 		t.Fatalf("MCP empty update = %+v, body = %s", result, body)
@@ -130,7 +130,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("Wails completed Todo = %+v", completed)
 	}
 	result, body = callTool(t, session, "todo_reopen", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 4,
+		"todo_id": created.ID, "expected_revision": 4,
 	})
 	if result.IsError {
 		t.Fatalf("MCP reopen = %s", body)
@@ -151,7 +151,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("REST limited create status = %d, body = %s", status, body)
 	}
 	result, body = callTool(t, limited, "todo_create", map[string]any{
-		"workspace_id": workspaceID, "title": "Denied MCP", "idempotency_key": "limited-mcp-create",
+		"title": "Denied MCP", "idempotency_key": "limited-mcp-create",
 	})
 	if !result.IsError || toolErrorCode(t, result) != gateway.CodePermissionDenied {
 		t.Fatalf("MCP limited create = %+v, body = %s", result, body)
@@ -283,7 +283,7 @@ func assertFullLifecycleConsistency(
 		t.Fatalf("REST comment status=%d headers=%v body=%s", status, headers, body)
 	}
 	result, body := callTool(t, session, "todo_add_activity", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 4,
+		"todo_id": created.ID, "expected_revision": 4,
 		"body": "MCP 评论", "idempotency_key": "lifecycle-mcp-comment",
 	})
 	if result.IsError {
@@ -317,7 +317,7 @@ func assertFullLifecycleConsistency(
 	}
 
 	result, body = callTool(t, session, "todo_complete", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 5,
+		"todo_id": created.ID, "expected_revision": 5,
 		"idempotency_key": "lifecycle-mcp-complete",
 	})
 	if result.IsError {
@@ -355,7 +355,7 @@ func assertFullLifecycleConsistency(
 	}, map[string]any{"title": "REST stale"})
 	assertRESTSRevisionConflict(t, status, body, 7)
 	result, body = callTool(t, session, "todo_update", map[string]any{
-		"workspace_id": workspaceID, "todo_id": created.ID, "expected_revision": 6, "title": "MCP stale",
+		"todo_id": created.ID, "expected_revision": 6, "title": "MCP stale",
 	})
 	if !result.IsError || !containsJSONCodeAndRevision(t, body, "revision_conflict", 7) {
 		t.Fatalf("MCP lifecycle stale conflict = %+v body=%s", result, body)
@@ -396,7 +396,7 @@ func assertTodoAcrossSurfaces(
 		Capability: todo.CapabilityTodoGet, Input: json.RawMessage(`{"todo_id":"` + todoID + `"}`),
 	})
 	result, mcpBody := callTool(t, session, "todo_read", map[string]any{
-		"workspace_id": workspaceID, "todo_id": todoID,
+		"todo_id": todoID,
 	})
 	if result.IsError {
 		t.Fatalf("MCP Todo read = %s", mcpBody)
@@ -455,16 +455,20 @@ func assertWorkspaceIsolation(
 	}
 
 	secondMCPRead, secondMCPBody := callTool(t, secondSession, "todo_read", map[string]any{
-		"workspace_id": firstWorkspaceID, "todo_id": firstTodoID,
+		"todo_id": firstTodoID,
 	})
-	if !secondMCPRead.IsError || toolErrorCode(t, secondMCPRead) != gateway.CodeWorkspaceNotFound {
-		t.Fatalf("cross-workspace MCP read = %+v body=%s", secondMCPRead, secondMCPBody)
+	if !secondMCPRead.IsError || toolErrorCode(t, secondMCPRead) != gateway.CodeNotFound {
+		t.Fatalf("second-workspace MCP read of first-workspace Todo = %+v body=%s", secondMCPRead, secondMCPBody)
 	}
 	firstMCPRead, firstMCPBody := callTool(t, firstSession, "todo_read", map[string]any{
-		"workspace_id": secondWorkspaceID, "todo_id": firstTodoID,
+		"todo_id": firstTodoID,
 	})
-	if !firstMCPRead.IsError || toolErrorCode(t, firstMCPRead) != gateway.CodeWorkspaceNotFound {
-		t.Fatalf("first MCP read under second workspace = %+v body=%s", firstMCPRead, firstMCPBody)
+	if firstMCPRead.IsError {
+		t.Fatalf("first-workspace MCP read via access key = %+v body=%s", firstMCPRead, firstMCPBody)
+	}
+	var firstMCPTodo todo.TodoDTO
+	if err := json.Unmarshal(firstMCPBody, &firstMCPTodo); err != nil || firstMCPTodo.ID != firstTodoID {
+		t.Fatalf("first-workspace MCP read = %+v, err = %v, body=%s", firstMCPTodo, err, firstMCPBody)
 	}
 
 	wrongWorkspace := invokeCoreEnvelope(t, h, gateway.Request{

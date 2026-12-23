@@ -79,17 +79,12 @@ func buildToolSchema(descriptor capability.Descriptor) (json.RawMessage, map[str
 	if !ok {
 		return nil, nil, errors.New("capability input schema lacks properties")
 	}
-	properties["workspace_id"] = map[string]any{
-		"type":        "string",
-		"description": "Workspace ID bound to the authenticated MCP server session.",
-	}
 	allowed := make(map[string]struct{}, len(properties)+1)
 	for name := range properties {
 		allowed[name] = struct{}{}
 	}
 
 	required := requiredStrings(schema["required"])
-	required = appendUnique(required, "workspace_id")
 	if descriptor.Idempotency != capability.IdempotencyNone {
 		properties["idempotency_key"] = map[string]any{
 			"type":        "string",
@@ -102,7 +97,11 @@ func buildToolSchema(descriptor capability.Descriptor) (json.RawMessage, map[str
 			required = appendUnique(required, "idempotency_key")
 		}
 	}
-	schema["required"] = required
+	if len(required) > 0 {
+		schema["required"] = required
+	} else {
+		delete(schema, "required")
+	}
 	encoded, err := json.Marshal(schema)
 	if err != nil {
 		return nil, nil, err
@@ -214,25 +213,7 @@ func (s *Server) handleToolCall(
 		}
 	}
 
-	workspaceRaw, ok := raw["workspace_id"]
-	if !ok {
-		return toolErrorResult(gateway.Error{
-			Code: gateway.CodeInvalidRequest, Message: "workspace_id is required", Field: "workspace_id",
-		}), nil
-	}
-	var workspaceIDText string
-	if err := json.Unmarshal(workspaceRaw, &workspaceIDText); err != nil {
-		return toolErrorResult(gateway.Error{
-			Code: gateway.CodeInvalidRequest, Message: "workspace_id must be a string", Field: "workspace_id",
-		}), nil
-	}
-	workspaceID, err := platform.ParseID(workspaceIDText)
-	if err != nil {
-		return toolErrorResult(gateway.Error{
-			Code: gateway.CodeInvalidRequest, Message: "workspace_id must be a canonical ULID", Field: "workspace_id",
-		}), nil
-	}
-
+	workspaceID := grant.Principal.WorkspaceID()
 	idempotencyKey := ""
 	if rawKey, exists := raw["idempotency_key"]; exists {
 		if err := json.Unmarshal(rawKey, &idempotencyKey); err != nil {
@@ -244,7 +225,7 @@ func (s *Server) handleToolCall(
 
 	input := make(map[string]any, len(raw))
 	for key, value := range raw {
-		if key == "workspace_id" || key == "idempotency_key" {
+		if key == "idempotency_key" {
 			continue
 		}
 		input[key] = append(json.RawMessage(nil), value...)
