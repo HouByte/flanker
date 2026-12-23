@@ -76,11 +76,11 @@ func run() error {
 	}()
 
 	authStore := auth.NewStore()
-	if err := authStore.AddToken(serverCfg.Token, auth.Grant{
+	if err := authStore.AddKey(serverCfg.Key, auth.Grant{
 		Principal: local.Principal(),
 		Scopes:    serverCfg.Scopes,
 	}); err != nil {
-		return fmt.Errorf("configure API token: %w", err)
+		return fmt.Errorf("configure API key: %w", err)
 	}
 
 	mcpHandler, err := mcpserver.New(mcpserver.Options{

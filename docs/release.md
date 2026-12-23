@@ -94,11 +94,11 @@ macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交�
 
 ## 秘密与日志边界
 
-- `FLANKER_API_TOKEN` 只从环境读取，服务只保存 SHA-256 哈希，不写入日志、错误响应、数据库或备份。
-- MCP 工具和 REST 错误响应使用稳定错误码，不返回 token、Authorization 头、堆栈、SQL 或内部路径。
-- `scripts/check-secrets.sh` 扫描 tracked + `--others --exclude-standard` 的未跟踪/未忽略源文件，区分 `grep` 退出 0（命中）、1（无命中）、其他（失败关闭）；覆盖高置信度凭据、未标记的长 Flanker Token、被误纳入的 `.env`/密钥文件和被误跟踪的 `docs/drafts/`。
-- `internal/releasecheck` 集成测试使用运行时 sentinel 验证日志、错误体、成功响应、认证存储 `%#v`、备份文件、OpenAPI 生成文件和稳定文档中不出现原始测试 Token 或幂等键。
-- `scripts/smoke-server.sh` 启动真实服务进程，扫描临时目录内全部文件（包括 `server.stdout`、日志、响应、数据库、备份和 rollback 目录），按 grep 0/1/其他退出码规则确认原始 Token/幂等键不泄漏且扫描失败会关闭失败。
+- `FLANKER_API_KEY` 只从环境读取，服务只保存 SHA-256 哈希，不写入日志、错误响应、数据库或备份。
+- MCP 工具和 REST 错误响应使用稳定错误码，不返回 API Key、认证头、堆栈、SQL 或内部路径。
+- `scripts/check-secrets.sh` 扫描 tracked + `--others --exclude-standard` 的未跟踪/未忽略源文件，区分 `grep` 退出 0（命中）、1（无命中）、其他（失败关闭）；覆盖高置信度凭据、未标记的长 Flanker API Key、被误纳入的 `.env`/密钥文件和被误跟踪的 `docs/drafts/`。
+- `internal/releasecheck` 集成测试使用运行时 sentinel 验证日志、错误体、成功响应、认证存储 `%#v`、备份文件、OpenAPI 生成文件和稳定文档中不出现原始测试 API Key 或幂等键。
+- `scripts/smoke-server.sh` 启动真实服务进程，扫描临时目录内全部文件（包括 `server.stdout`、日志、响应、数据库、备份和 rollback 目录），按 grep 0/1/其他退出码规则确认原始 API Key/幂等键不泄漏且扫描失败会关闭失败。
 - `scripts/smoke-server.sh` 与备份命令不启用 shell tracing，避免把认证参数打印到 CI 日志。
 
 更多运行安全边界见 [security-operations.md](security-operations.md)。

@@ -138,12 +138,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, requestID string) (auth.Grant, bool) {
-	grant, err := s.auth.ResolveAuthorization(r.Header.Values("Authorization"))
+	grant, err := s.auth.ResolveAPIKey(r.Header.Values("X-API-Key"))
 	if err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="flanker"`)
 		writeProblem(w, r, requestID, problemSpec{
 			status: http.StatusUnauthorized, code: gateway.CodeUnauthenticated,
-			title: "Authentication required", detail: "a valid bearer token is required",
+			title: "Authentication required", detail: "a valid X-API-Key header is required",
 		})
 		return auth.Grant{}, false
 	}

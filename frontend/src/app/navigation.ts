@@ -57,7 +57,7 @@ export const SETTINGS_CATEGORIES = [
     label: "常规",
     group: "工作空间",
     icon: "settings",
-    description: "应用默认行为、外观与本地工作空间信息",
+    description: "外观与本地功能开关",
     available: true,
   },
   {

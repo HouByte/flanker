@@ -54,7 +54,7 @@ BASE_URL="http://127.0.0.1:$PORT/flanker/api/v1"
 
 FLANKER_DATA_DIR="$NATIVE_DATA_DIR" \
 FLANKER_SERVER_ADDR="127.0.0.1:$PORT" \
-FLANKER_API_TOKEN="$TOKEN" \
+FLANKER_API_KEY="$TOKEN" \
 FLANKER_LOG_LEVEL="debug" \
   "$SERVER_BIN" >"$TMP_ROOT/server.stdout" 2>"$TMP_ROOT/server.log" &
 SERVER_PID=$!
@@ -62,7 +62,7 @@ SERVER_PID=$!
 ready=0
 attempt=0
 while [ "$attempt" -lt 100 ]; do
-  if curl -fsS --max-time 1 -H "Authorization: Bearer $TOKEN" "$BASE_URL/session" >"$TMP_ROOT/session.json" 2>/dev/null; then
+  if curl -fsS --max-time 1 -H "X-API-Key: $TOKEN" "$BASE_URL/session" >"$TMP_ROOT/session.json" 2>/dev/null; then
     ready=1
     break
   fi
@@ -80,9 +80,9 @@ fi
 
 status="$(curl -sS -o "$TMP_ROOT/create.json" -w '%{http_code}' \
   -X POST "$BASE_URL/workspaces/01ARZ3NDEKTSV4RRFFQ69G5FAV/todos" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: $IDEM" \
+  -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: $IDEM" \
   --data-binary '{"title":"release smoke"}' || true)"
-# The placeholder workspace path must be rejected without echoing the token.
+# The placeholder workspace path must be rejected without echoing the API key.
 if [ "$status" != "404" ]; then
   echo "server smoke: invalid workspace request returned $status, want 404" >&2
   exit 1
@@ -91,7 +91,7 @@ fi
 SESSION_WORKSPACE="$(node -e 'const fs=require("fs");const value=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(value.data.workspace.id);' "$(native_path "$TMP_ROOT/session.json")")"
 status="$(curl -sS -o "$TMP_ROOT/create.json" -w '%{http_code}' \
   -X POST "$BASE_URL/workspaces/$SESSION_WORKSPACE/todos" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: $IDEM" \
+  -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: $IDEM" \
   --data-binary '{"title":"release smoke"}')"
 if [ "$status" != "201" ]; then
   echo "server smoke: create Todo returned $status, want 201" >&2
@@ -106,7 +106,7 @@ fi
 
 status="$(curl -sS -o "$TMP_ROOT/malformed.json" -w '%{http_code}' \
   -X POST "$BASE_URL/workspaces/$SESSION_WORKSPACE/todos" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: malformed-smoke-key" \
+  -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: malformed-smoke-key" \
   --data-binary '{"title":')"
 if [ "$status" != "400" ] && [ "$status" != "422" ]; then
   echo "server smoke: malformed request returned $status" >&2
@@ -155,7 +155,7 @@ esac
 find "$TMP_ROOT" -type f -print | while IFS= read -r file; do
   for secret in "$TOKEN" "$IDEM"; do
     if grep -aFq "$secret" "$file"; then
-      echo "server smoke: raw token or idempotency key leaked into $file" >&2
+      echo "server smoke: raw API key or idempotency key leaked into $file" >&2
       exit 1
     else
       rc=$?

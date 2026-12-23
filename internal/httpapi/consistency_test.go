@@ -544,7 +544,7 @@ func addSecondWorkspace(t *testing.T, h *testHarness) (identity.Principal, strin
 	}
 	principal.Actor = identity.Actor{Type: identity.ActorUser, ID: userID.String()}
 	const secondToken = "flanker-second-workspace-test-token"
-	if err := h.auth.AddToken(secondToken, auth.Grant{Principal: principal, Scopes: capability.AllScopes()}); err != nil {
+	if err := h.auth.AddKey(secondToken, auth.Grant{Principal: principal, Scopes: capability.AllScopes()}); err != nil {
 		t.Fatalf("add second workspace token: %v", err)
 	}
 	return principal, secondToken

@@ -42,11 +42,45 @@ function createClient(options: ClientOptions = {}) {
       listeners.delete(listener);
     };
   });
+  let settingsFeature = {
+    id: "mcp_server",
+    title: "MCP 服务",
+    description: "主窗口打开时自动启动，关闭时自动停止。",
+    enabled: false,
+    status: "stopped" as "stopped" | "running" | "error",
+    endpoint: undefined as string | undefined,
+    api_key: "flk_test_workspace_key",
+    can_rotate_key: true,
+  };
+  const settings = vi.fn(async () => ({
+    features: [{ ...settingsFeature }],
+  }));
+  const setFeatureEnabled = vi.fn(async (input: { feature_id: string; enabled: boolean }) => {
+    settingsFeature = {
+      ...settingsFeature,
+      enabled: input.enabled,
+      status: input.enabled ? "running" : "stopped",
+      endpoint: input.enabled ? "http://127.0.0.1:8720/flanker/mcp" : undefined,
+    };
+    return { ok: true, feature_id: input.feature_id };
+  });
+  const rotateFeatureKey = vi.fn(async (input: { feature_id: string }) => {
+    settingsFeature = {
+      ...settingsFeature,
+      api_key: "flk_rotated_workspace_key",
+    };
+    return { ok: true, feature_id: input.feature_id };
+  });
+  const copyText = vi.fn(async () => undefined);
   const client = {
     connectionState: { status: "connecting" },
     session: sessionMock,
     subscribeConnection,
     subscribe: vi.fn(() => () => undefined),
+    settings,
+    setFeatureEnabled,
+    rotateFeatureKey,
+    copyText,
     listTodos: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
     searchTags: vi.fn(async () => []),
     listTodoActivities: vi.fn(async () => []),
@@ -57,6 +91,10 @@ function createClient(options: ClientOptions = {}) {
 
   return {
     client,
+    settings,
+    setFeatureEnabled,
+    rotateFeatureKey,
+    copyText,
     emitConnection(state: ConnectionState) {
       act(() => {
         listeners.forEach((listener) => listener(state));
@@ -274,7 +312,12 @@ describe("App workbench shell", () => {
     });
 
     expect(screen.getByRole("heading", { level: 1, name: "常规" })).toBeInTheDocument();
-    expect(screen.getByText("外观：跟随系统")).toBeInTheDocument();
+    expect(await screen.findByText("跟随系统")).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "MCP 服务开关" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.getByLabelText("API Key")).toHaveValue("flk_test_workspace_key");
 
     fireEvent.click(within(settingsPane).getByRole("button", { name: "返回工作台" }));
     expect(document.getElementById("settings-pane")).toBeNull();
@@ -341,6 +384,37 @@ describe("App workbench shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "展开设置分类栏" }));
     expect(settingsPane).not.toHaveAttribute("hidden");
     expect(readStoredPreferences().settingsCollapsed).toBe(false);
+  });
+
+  it("toggles a local feature, copies its API key, and confirms key rotation", async () => {
+    const { client, settings, setFeatureEnabled, rotateFeatureKey, copyText } = createClient();
+    render(<App client={client} />);
+    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+
+    await openSettingsFromAccountMenu();
+    const featureSwitch = await screen.findByRole("switch", { name: "MCP 服务开关" });
+    expect(featureSwitch).toHaveAttribute("aria-checked", "false");
+    const keyInput = screen.getByLabelText("API Key");
+    expect(keyInput).toHaveValue("flk_test_workspace_key");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith("flk_test_workspace_key"));
+    expect(await screen.findByText("API Key 已复制")).toBeInTheDocument();
+
+    fireEvent.click(featureSwitch);
+    await waitFor(() =>
+      expect(setFeatureEnabled).toHaveBeenCalledWith({ feature_id: "mcp_server", enabled: true }),
+    );
+    await waitFor(() => expect(featureSwitch).toHaveAttribute("aria-checked", "true"));
+    expect(await screen.findByDisplayValue("http://127.0.0.1:8720/flanker/mcp")).toBeInTheDocument();
+    expect(settings).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "重置 Key" }));
+    expect(screen.getByText("重置后当前 Key 立即失效，客户端需要同步更新。")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
+    await waitFor(() => expect(rotateFeatureKey).toHaveBeenCalledWith({ feature_id: "mcp_server" }));
+    await waitFor(() => expect(keyInput).toHaveValue("flk_rotated_workspace_key"));
+    expect(await screen.findByText("API Key 已重置，请更新客户端配置")).toBeInTheDocument();
   });
 
   it("limits the command palette to released pages, settings and layout controls", async () => {

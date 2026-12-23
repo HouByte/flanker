@@ -5,7 +5,7 @@
 ## 适用范围
 
 - 备份对象是 `FLANKER_DATA_DIR` 下的 `flanker.db`，包含 Workspace、Todo、标签、关联、活动、Outbox、提醒投影、能力幂等结果和审计元数据。
-- Bearer Token 只存在于进程内哈希存储中，不写入数据库或备份；备份仍包含用户 Todo 内容，必须按敏感数据保护。
+- 独立服务的 API Key 只存在于进程内哈希存储中；桌面端设置与 API Key 保存在数据目录的 `settings.json`（Unix `0600`），不写入数据库或备份。备份仍包含用户 Todo 内容，必须按敏感数据保护。
 - 备份与恢复只由本机命令执行，不支持网络文件系统（NFS、SMB 等）。
 - 当前版本只预置默认 Workspace；恢复不会改变 Workspace 解析规则。
 - Unix 上数据目录、暂存目录和回滚目录使用 `0700`，数据库、备份和恢复 journal 使用 `0600`。Windows 不把 POSIX mode bits 当作 ACL；默认依赖 `%AppData%` 的每用户 ACL，自定义数据目录、备份输出和回滚目录必须位于用户私有目录，命令会打印该提示。

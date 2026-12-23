@@ -57,7 +57,7 @@ func newTestHarness(t *testing.T) *testHarness {
 		t.Fatalf("core.Open(): %v", err)
 	}
 	store := auth.NewStore()
-	if err := store.AddToken(fullToken, auth.Grant{Principal: local.Principal(), Scopes: capability.AllScopes()}); err != nil {
+	if err := store.AddKey(fullToken, auth.Grant{Principal: local.Principal(), Scopes: capability.AllScopes()}); err != nil {
 		cancel()
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add full token: %v", err)
@@ -65,23 +65,23 @@ func newTestHarness(t *testing.T) *testHarness {
 	readScopes := []capability.Scope{
 		capability.ScopeWorkspaceRead, capability.ScopeTodoRead, capability.ScopeTagRead,
 	}
-	if err := store.AddToken(readToken, auth.Grant{Principal: local.Principal(), Scopes: readScopes}); err != nil {
+	if err := store.AddKey(readToken, auth.Grant{Principal: local.Principal(), Scopes: readScopes}); err != nil {
 		cancel()
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add read token: %v", err)
 	}
-	if err := store.AddToken(limitedToken, auth.Grant{Principal: local.Principal(), Scopes: []capability.Scope{capability.ScopeTodoRead}}); err != nil {
+	if err := store.AddKey(limitedToken, auth.Grant{Principal: local.Principal(), Scopes: []capability.Scope{capability.ScopeTodoRead}}); err != nil {
 		cancel()
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add limited token: %v", err)
 	}
-	if err := store.AddToken(workspaceToken, auth.Grant{Principal: local.Principal(), Scopes: []capability.Scope{capability.ScopeWorkspaceRead}}); err != nil {
+	if err := store.AddKey(workspaceToken, auth.Grant{Principal: local.Principal(), Scopes: []capability.Scope{capability.ScopeWorkspaceRead}}); err != nil {
 		cancel()
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add workspace token: %v", err)
 	}
 	writeScopes := []capability.Scope{capability.ScopeTodoRead, capability.ScopeTodoWrite}
-	if err := store.AddToken(writeOnlyToken, auth.Grant{Principal: local.Principal(), Scopes: writeScopes}); err != nil {
+	if err := store.AddKey(writeOnlyToken, auth.Grant{Principal: local.Principal(), Scopes: writeScopes}); err != nil {
 		cancel()
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add write-only token: %v", err)
@@ -155,7 +155,7 @@ func (h *testHarness) request(method, path, token string, headers map[string]str
 		h.t.Fatalf("new request: %v", err)
 	}
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-API-Key", token)
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
@@ -201,14 +201,14 @@ func decodeProblem(t *testing.T, body []byte) map[string]any {
 	return result
 }
 
-type bearerRoundTripper struct {
-	base  http.RoundTripper
-	token string
+type apiKeyRoundTripper struct {
+	base http.RoundTripper
+	key  string
 }
 
-func (t bearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t apiKeyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+t.token)
+	clone.Header.Set("X-API-Key", t.key)
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
@@ -221,7 +221,7 @@ func (h *testHarness) connectMCP(token, version string, options *mcp.ClientOptio
 	client := mcp.NewClient(&mcp.Implementation{Name: "flanker-test-client", Version: "1.0.0"}, options)
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:   h.server.URL + "/flanker/mcp",
-		HTTPClient: &http.Client{Transport: bearerRoundTripper{token: token}},
+		HTTPClient: &http.Client{Transport: apiKeyRoundTripper{key: token}},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var sessionOptions *mcp.ClientSessionOptions

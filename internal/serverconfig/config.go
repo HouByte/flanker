@@ -17,9 +17,9 @@ import (
 const (
 	// ServerAddrEnv configures the standalone HTTP listen address.
 	ServerAddrEnv = "FLANKER_SERVER_ADDR"
-	// APITokenEnv provides the standalone server bearer token.
-	APITokenEnv = "FLANKER_API_TOKEN"
-	// APIScopesEnv limits the token's server-owned workspace scopes.
+	// APIKeyEnv provides the standalone server API key.
+	APIKeyEnv = "FLANKER_API_KEY"
+	// APIScopesEnv limits the API key's server-owned workspace scopes.
 	APIScopesEnv = "FLANKER_API_SCOPES"
 	// AllowedOriginsEnv lists exact browser origins allowed by CORS.
 	AllowedOriginsEnv = "FLANKER_ALLOWED_ORIGINS"
@@ -30,7 +30,7 @@ const (
 // Config contains standalone HTTP server settings.
 type Config struct {
 	Addr           string
-	Token          string
+	Key            string
 	Scopes         []capability.Scope
 	AllowedOrigins []string
 }
@@ -44,7 +44,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	token, err := resolveToken(lookup)
+	key, err := resolveKey(lookup)
 	if err != nil {
 		return Config{}, err
 	}
@@ -56,7 +56,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Addr: addr, Token: token, Scopes: scopes, AllowedOrigins: origins}, nil
+	return Config{Addr: addr, Key: key, Scopes: scopes, AllowedOrigins: origins}, nil
 }
 
 func resolveAddr(lookup func(string) (string, bool)) (string, error) {
@@ -82,20 +82,20 @@ func resolveAddr(lookup func(string) (string, bool)) (string, error) {
 	return net.JoinHostPort(host, strconv.Itoa(parsedPort)), nil
 }
 
-func resolveToken(lookup func(string) (string, bool)) (string, error) {
-	token, ok := lookup(APITokenEnv)
-	if !ok || token == "" {
-		return "", fmt.Errorf("%s is required", APITokenEnv)
+func resolveKey(lookup func(string) (string, bool)) (string, error) {
+	key, ok := lookup(APIKeyEnv)
+	if !ok || key == "" {
+		return "", fmt.Errorf("%s is required", APIKeyEnv)
 	}
-	if len(token) > 512 {
-		return "", fmt.Errorf("%s must be at most 512 characters", APITokenEnv)
+	if len(key) > 512 {
+		return "", fmt.Errorf("%s must be at most 512 characters", APIKeyEnv)
 	}
-	for _, r := range token {
+	for _, r := range key {
 		if r > unicode.MaxASCII || unicode.IsSpace(r) || unicode.IsControl(r) {
-			return "", fmt.Errorf("%s must contain printable non-whitespace ASCII only", APITokenEnv)
+			return "", fmt.Errorf("%s must contain printable non-whitespace ASCII only", APIKeyEnv)
 		}
 	}
-	return token, nil
+	return key, nil
 }
 
 func resolveScopes(lookup func(string) (string, bool)) ([]capability.Scope, error) {

@@ -46,9 +46,9 @@ func TestReleaseSecretsNeverReachLogsErrorsResponsesBackupsOrGeneratedDocs(t *te
 	}
 
 	store := auth.NewStore()
-	if err := store.AddToken(rawToken, auth.Grant{Principal: local.Principal(), Scopes: capability.AllScopes()}); err != nil {
+	if err := store.AddKey(rawToken, auth.Grant{Principal: local.Principal(), Scopes: capability.AllScopes()}); err != nil {
 		_ = local.Shutdown(ctx)
-		t.Fatalf("AddToken() error = %v", err)
+		t.Fatalf("AddKey() error = %v", err)
 	}
 	api, err := httpapi.New(httpapi.Options{
 		Invoker: local, Auth: store, EventLog: local.EventLog(), Logger: logger,
@@ -72,7 +72,7 @@ func TestReleaseSecretsNeverReachLogsErrorsResponsesBackupsOrGeneratedDocs(t *te
 			t.Fatalf("new request: %v", reqErr)
 		}
 		if token != "" {
-			httpRequest.Header.Set("Authorization", "Bearer "+token)
+			httpRequest.Header.Set("X-API-Key", token)
 		}
 		if idempotencyKey != "" {
 			httpRequest.Header.Set("Idempotency-Key", idempotencyKey)

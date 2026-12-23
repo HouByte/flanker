@@ -109,7 +109,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	if err := json.Unmarshal(body, &created); err != nil {
 		t.Fatalf("decode created Todo: %v, body = %s", err, body)
 	}
-	fullGrant, err := h.auth.ResolveAuthorization([]string{"Bearer " + fullToken})
+	fullGrant, err := h.auth.ResolveAPIKey([]string{fullToken})
 	if err != nil {
 		t.Fatalf("resolve full grant: %v", err)
 	}
@@ -355,7 +355,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 	optionsHeaders := map[string]string{
 		"Origin": "https://portal.example.test", "Access-Control-Request-Method": "POST",
-		"Access-Control-Request-Headers": "Authorization, Content-Type, Mcp-Protocol-Version",
+		"Access-Control-Request-Headers": "X-API-Key, Content-Type, Mcp-Protocol-Version",
 	}
 	status, headers, body := h.request(http.MethodOptions, "/flanker/mcp", "", optionsHeaders, nil)
 	if status != http.StatusNoContent || headers.Get("Access-Control-Allow-Origin") != "https://portal.example.test" {

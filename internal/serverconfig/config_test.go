@@ -19,14 +19,14 @@ func TestLoadServerConfig(t *testing.T) {
 	t.Parallel()
 	cfg, err := Load(lookup(map[string]string{
 		ServerAddrEnv:     "127.0.0.1:9000",
-		APITokenEnv:       "flanker-test-token",
+		APIKeyEnv:         "flanker-test-key",
 		APIScopesEnv:      "workspace.todo.read, workspace.todo.write",
 		AllowedOriginsEnv: "https://Portal.Example.com, http://localhost:5173",
 	}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Addr != "127.0.0.1:9000" || cfg.Token != "flanker-test-token" {
+	if cfg.Addr != "127.0.0.1:9000" || cfg.Key != "flanker-test-key" {
 		t.Fatalf("config = %+v", cfg)
 	}
 	if !reflect.DeepEqual(cfg.Scopes, []capability.Scope{capability.ScopeTodoRead, capability.ScopeTodoWrite}) {
@@ -39,10 +39,10 @@ func TestLoadServerConfig(t *testing.T) {
 
 func TestLoadDefaultsScopesAndOriginsButRequiresToken(t *testing.T) {
 	t.Parallel()
-	if _, err := Load(lookup(map[string]string{})); err == nil || !strings.Contains(err.Error(), APITokenEnv) {
-		t.Fatalf("Load() error = %v, want missing token error", err)
+	if _, err := Load(lookup(map[string]string{})); err == nil || !strings.Contains(err.Error(), APIKeyEnv) {
+		t.Fatalf("Load() error = %v, want missing key error", err)
 	}
-	cfg, err := Load(lookup(map[string]string{APITokenEnv: "flanker-test-token"}))
+	cfg, err := Load(lookup(map[string]string{APIKeyEnv: "flanker-test-key"}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -54,12 +54,12 @@ func TestLoadDefaultsScopesAndOriginsButRequiresToken(t *testing.T) {
 func TestLoadRejectsUnsafeOriginsAndScopes(t *testing.T) {
 	t.Parallel()
 	cases := []map[string]string{
-		{APITokenEnv: "token", AllowedOriginsEnv: "*"},
-		{APITokenEnv: "token", AllowedOriginsEnv: "https://example.com/path"},
-		{APITokenEnv: "token", AllowedOriginsEnv: "javascript:alert(1)"},
-		{APITokenEnv: "token", APIScopesEnv: "workspace.unknown"},
-		{APITokenEnv: "token", ServerAddrEnv: "localhost"},
-		{APITokenEnv: "has space"},
+		{APIKeyEnv: "token", AllowedOriginsEnv: "*"},
+		{APIKeyEnv: "token", AllowedOriginsEnv: "https://example.com/path"},
+		{APIKeyEnv: "token", AllowedOriginsEnv: "javascript:alert(1)"},
+		{APIKeyEnv: "token", APIScopesEnv: "workspace.unknown"},
+		{APIKeyEnv: "token", ServerAddrEnv: "localhost"},
+		{APIKeyEnv: "has space"},
 	}
 	for _, values := range cases {
 		if _, err := Load(lookup(values)); err == nil {

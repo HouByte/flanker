@@ -37,7 +37,11 @@ function fail(message) {
 
 if (contract.openapi !== "3.1.0") fail(`openapi version is ${contract.openapi}, want 3.1.0`);
 if (contract.servers?.[0]?.url !== "/flanker/api/v1") fail("server URL must be /flanker/api/v1");
-if (!contract.security?.some((item) => Object.hasOwn(item, "bearerAuth"))) fail("global bearerAuth security is required");
+if (!contract.security?.some((item) => Object.hasOwn(item, "apiKeyAuth"))) fail("global apiKeyAuth security is required");
+const apiKey = contract.components?.securitySchemes?.apiKeyAuth;
+if (apiKey?.type !== "apiKey" || apiKey?.in !== "header" || apiKey?.name !== "X-API-Key") {
+  fail("apiKeyAuth must use the X-API-Key request header");
+}
 
 const paths = contract.paths ?? {};
 const actualPaths = Object.keys(paths).sort();
@@ -167,7 +171,7 @@ if (
   !mcpExample.arguments.idempotency_key ||
   !mcpExample.arguments.title
 ) {
-  fail("mcp create example must rely on the access key and include idempotency_key and title");
+  fail("mcp create example must rely on the API key and include idempotency_key and title");
 }
 
 console.log(`OpenAPI contract OK: ${actualPaths.length} paths, ${operations} operations, ${fs.readdirSync(fileURLToPath(examplesDir)).length} examples`);

@@ -82,9 +82,9 @@ git -C "$SECRET_REPO" commit -q -m "initial"
 "$SECRET_REPO/scripts/check-secrets.sh" > "$TMP_ROOT/secret.out" 2>&1
 
 filler="$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32)"
-printf 'Authorization: Bearer %s\n' "$filler" > "$SECRET_REPO/server.stdout"
+printf 'X-API-Key: %s\n' "$filler" > "$SECRET_REPO/server.stdout"
 if "$SECRET_REPO/scripts/check-secrets.sh" > "$TMP_ROOT/secret.out" 2>&1; then
-  echo "secret scan missed an untracked server.stdout token" >&2
+  echo "secret scan missed an untracked server.stdout API key" >&2
   exit 1
 fi
 grep -Fq "server.stdout" "$TMP_ROOT/secret.out"
@@ -93,13 +93,13 @@ rm "$SECRET_REPO/server.stdout"
 suffix="$(printf 'x%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)"
 printf 'flanker-%s\n' "$suffix" > "$SECRET_REPO/generated.txt"
 if "$SECRET_REPO/scripts/check-secrets.sh" > "$TMP_ROOT/secret.out" 2>&1; then
-  echo "secret scan missed an untracked raw Flanker token" >&2
+  echo "secret scan missed an untracked raw Flanker API key" >&2
   exit 1
 fi
 grep -Fq "generated.txt" "$TMP_ROOT/secret.out"
 rm "$SECRET_REPO/generated.txt"
 
-printf 'Authorization: Bearer %s\n' "$filler" > "$SECRET_REPO/docs/drafts/leak.md"
+printf 'X-API-Key: %s\n' "$filler" > "$SECRET_REPO/docs/drafts/leak.md"
 "$SECRET_REPO/scripts/check-secrets.sh" > "$TMP_ROOT/secret.out" 2>&1
 rm "$SECRET_REPO/docs/drafts/leak.md"
 

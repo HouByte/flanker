@@ -48,7 +48,7 @@ func openSSE(t *testing.T, h *testHarness, path, token string, headers map[strin
 		cancel()
 		t.Fatalf("new SSE request: %v", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-API-Key", token)
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}

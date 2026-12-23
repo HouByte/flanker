@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Read authenticated session
-         * @description Returns the token-bound Workspace, principal, role, and effective server-owned scopes.
+         * @description Returns the API key-bound Workspace, principal, role, and effective server-owned scopes.
          */
         get: operations["getSession"];
         put?: never;
@@ -29,7 +29,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -52,7 +52,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -75,7 +75,7 @@ export interface paths {
             path: {
                 /** @description Canonical ULID of a Tag in the authenticated Workspace. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -96,7 +96,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -126,7 +126,7 @@ export interface paths {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -150,7 +150,7 @@ export interface paths {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -173,7 +173,7 @@ export interface paths {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -195,7 +195,7 @@ export interface paths {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -220,7 +220,7 @@ export interface paths {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -245,7 +245,7 @@ export interface paths {
                 tag_id: components["parameters"]["TagID"];
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -265,7 +265,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -527,7 +527,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Authenticated token lacks a required Workspace scope or actor permission. */
+        /** @description Authenticated API key lacks a required Workspace scope or actor permission. */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -545,7 +545,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Missing target or target outside the token's Workspace. */
+        /** @description Missing target or target outside the API key's Workspace. */
         NotFound: {
             headers: {
                 [name: string]: unknown;
@@ -572,11 +572,9 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Missing, malformed, or invalid bearer token. */
+        /** @description Missing, malformed, or invalid X-API-Key header. */
         Unauthorized: {
             headers: {
-                /** @description Bearer authentication challenge. */
-                "WWW-Authenticate"?: string;
                 [name: string]: unknown;
             };
             content: {
@@ -655,7 +653,7 @@ export interface components {
         TagsNone: string[];
         /** @description Canonical ULID of a Todo in the authenticated Workspace. */
         TodoID: string;
-        /** @description Workspace bound to the authenticated token. */
+        /** @description Workspace bound to the authenticated API key. */
         WorkspaceID: string;
     };
     requestBodies: never;
@@ -704,7 +702,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -745,7 +743,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -778,7 +776,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -824,7 +822,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Tag in the authenticated Workspace. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -861,7 +859,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Tag in the authenticated Workspace. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -933,7 +931,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -964,7 +962,7 @@ export interface operations {
                 "Idempotency-Key": components["parameters"]["IdempotencyKeyRequired"];
             };
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1003,14 +1001,14 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Todo resource in the token-bound Workspace. */
+            /** @description Todo resource in the API key-bound Workspace. */
             200: {
                 headers: {
                     ETag: components["headers"]["ETag"];
@@ -1041,7 +1039,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1079,7 +1077,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1121,7 +1119,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1155,7 +1153,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1194,7 +1192,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1231,7 +1229,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1265,7 +1263,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1303,7 +1301,7 @@ export interface operations {
             path: {
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1351,7 +1349,7 @@ export interface operations {
                 tag_id: components["parameters"]["TagID"];
                 /** @description Canonical ULID of a Todo in the authenticated Workspace. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
@@ -1385,7 +1383,7 @@ export interface operations {
                 "Last-Event-ID"?: components["parameters"]["LastEventID"];
             };
             path: {
-                /** @description Workspace bound to the authenticated token. */
+                /** @description Workspace bound to the authenticated API key. */
                 workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;

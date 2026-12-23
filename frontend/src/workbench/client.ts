@@ -288,6 +288,38 @@ export interface DeleteTagInput {
   expected_revision: number;
 }
 
+export type SettingsFeatureStatus = "stopped" | "running" | "error";
+
+export interface SettingsFeature {
+  id: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  status: SettingsFeatureStatus;
+  endpoint?: string;
+  api_key?: string;
+  can_rotate_key: boolean;
+  error?: string;
+}
+
+export interface SettingsSnapshot {
+  features: SettingsFeature[];
+}
+
+export interface SetFeatureEnabledInput {
+  feature_id: string;
+  enabled: boolean;
+}
+
+export interface RotateFeatureKeyInput {
+  feature_id: string;
+}
+
+export interface SettingsCommandResult {
+  ok: boolean;
+  feature_id: string;
+}
+
 export type ConnectionState =
   | { status: "connecting" }
   | { status: "ready"; session: Session }
@@ -301,6 +333,10 @@ export interface WorkbenchClient {
   session(): Promise<Session>;
   capabilities(): Promise<CapabilityDescriptor[]>;
   reconnect(): Promise<Session>;
+  settings(): Promise<SettingsSnapshot>;
+  setFeatureEnabled(input: SetFeatureEnabledInput): Promise<SettingsCommandResult>;
+  rotateFeatureKey(input: RotateFeatureKeyInput): Promise<SettingsCommandResult>;
+  copyText(text: string): Promise<void>;
 
   subscribe(listener: (batch: EventBatch) => void): () => void;
   subscribeConnection(listener: (state: ConnectionState) => void): () => void;

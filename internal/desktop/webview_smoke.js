@@ -424,11 +424,20 @@ void (async () => {
     const visibleSettings = Array.from(
       settingsPane.querySelectorAll(".settings-nav-item"),
     ).map((item) => (item.textContent || "").trim());
+    const mcpSwitch = await waitFor(
+      () => document.querySelector('.settings-switch[aria-label="MCP 服务开关"]'),
+      5000,
+      "MCP feature switch",
+    );
+    const apiKeyInput = document.querySelector('input[id="settings-api-key-mcp_server"]');
     const incrementalVisibility =
       visibleNav.length === 1 &&
       visibleNav[0] === "待办" &&
       visibleSettings.length === 1 &&
-      visibleSettings[0] === "常规";
+      visibleSettings[0] === "常规" &&
+      mcpSwitch.getAttribute("aria-checked") === "false" &&
+      Boolean(apiKeyInput && apiKeyInput.value.length >= 20) &&
+      !document.querySelector(".settings-card-grid");
     clickButton("收起设置分类栏");
     await waitFor(
       () =>

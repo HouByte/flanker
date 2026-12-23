@@ -530,8 +530,8 @@ export function App({ client = wailsClient }: AppProps) {
           {settingsOpen ? (
             <SettingsContent
               category={selectedSettingsCategory}
-              session={session}
-              connection={connection}
+              client={client}
+              notify={showToast}
             />
           ) : (
             <TodoWorkbench

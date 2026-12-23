@@ -60,7 +60,7 @@ make build
 make frontend-build
 go run ./cmd/flanker
 
-# 启动独立 HTTP/MCP 服务（需要先设置 FLANKER_API_TOKEN）
+# 启动独立 HTTP/MCP 服务（需要先设置 FLANKER_API_KEY）
 make server
 
 # 独立服务真实进程冒烟
@@ -86,22 +86,22 @@ make release-check
 启动独立服务：
 
 ```sh
-export FLANKER_API_TOKEN="$(openssl rand -hex 32)"
+export FLANKER_API_KEY="$(openssl rand -hex 32)"
 export FLANKER_SERVER_ADDR="127.0.0.1:8720"
 export FLANKER_API_SCOPES="workspace.read,workspace.todo.read,workspace.todo.write,workspace.todo.complete,workspace.tag.read,workspace.tag.write"
 export FLANKER_ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
 make server
 ```
 
-`FLANKER_API_TOKEN` 必填；服务只保存其 SHA-256 哈希，不写日志或错误响应。`FLANKER_API_SCOPES` 省略时授予全部已定义 Workspace Scope；每个路由仍按最小 Scope 检查。`FLANKER_ALLOWED_ORIGINS` 是精确来源白名单，不接受通配符；同源请求始终允许，未配置时仅允许同源访问。
+`FLANKER_API_KEY` 必填；服务只在进程内保存其 SHA-256 哈希，不写日志或错误响应。`FLANKER_API_SCOPES` 省略时授予全部已定义 Workspace Scope；每个路由仍按最小 Scope 检查。`FLANKER_ALLOWED_ORIGINS` 是精确来源白名单，不接受通配符；同源请求始终允许，未配置时仅允许同源访问。
 
-独立服务接口根为 `/flanker/api/v1`，所有请求都要求严格 `Authorization: Bearer <token>`；查询参数中的令牌不会生效，缺失或无效返回 `401`，Scope 不足返回 `403`，跨 Workspace 或不存在资源统一返回 `404`。业务错误使用 RFC 9457 `application/problem+json`，包含稳定 `code`、`request_id`、字段错误和必要的 `current_revision`；内部错误不返回 SQL、路径或堆栈。
+独立服务接口根为 `/flanker/api/v1`，所有请求都要求严格 `X-API-Key: <key>`；`Authorization`、Bearer、Basic 和查询参数中的凭据都不会生效，缺失或无效返回 `401`，Scope 不足返回 `403`，跨 Workspace 或不存在资源统一返回 `404`。业务错误使用 RFC 9457 `application/problem+json`，包含稳定 `code`、`request_id`、字段错误和必要的 `current_revision`；内部错误不返回 SQL、路径或堆栈。
 
 REST 覆盖：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/session` | Token 绑定的 Workspace、用户、角色和有效 Scope |
+| `GET` | `/session` | API Key 绑定的 Workspace、用户、角色和有效 Scope |
 | `GET, POST` | `/workspaces/{workspace_id}/todos` | 游标分页筛选/搜索与 Todo 创建 |
 | `GET` | `/workspaces/{workspace_id}/todos/events` | Todo 变更 SSE 流 |
 | `GET, PATCH, DELETE` | `/workspaces/{workspace_id}/todos/{todo_id}` | Todo 读取、部分更新与软删除 |
@@ -136,7 +136,7 @@ data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","agg
 
 MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
 
-MCP 会话同样要求 Bearer 认证，AK 解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。每个 AK 绑定一个 Workspace，不同 Workspace 使用不同 AK；MCP 工具参数和资源 URI 不携带 `workspace_id`，Workspace 由认证 Grant 自动确定。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`，Actor ID 是服务端 Grant 的稳定非秘密 SHA-256 指纹；`todo_create` 未显式指定来源时默认 `source_type=mcp` 并使用同一指纹作为 `source_id`，因此 `created_by_*`、活动与审计都记录 `mcp_client`。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
+MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。每个 API Key 绑定一个 Workspace，不同 Workspace 使用不同 Key；MCP 工具参数和资源 URI 不携带 `workspace_id`，Workspace 由认证 Grant 自动确定。桌面端设置中的「MCP 服务」开关默认关闭；开启后由 `internal/desktop` 启动本机服务，并跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`，Actor ID 是服务端 Grant 的稳定非秘密 SHA-256 指纹；`todo_create` 未显式指定来源时默认 `source_type=mcp` 并使用同一指纹作为 `source_id`，因此 `created_by_*`、活动与审计都记录 `mcp_client`。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
 
 | MCP 工具 | 对应能力 | 必需 Scope | 幂等 |
 |---|---|---|---|
@@ -151,6 +151,8 @@ MCP 会话同样要求 Bearer 认证，AK 解析出的 Principal、Workspace 与
 
 工具成功结果同时提供 JSON `content` 与 `structuredContent`；错误使用 `isError: true` 返回稳定 `code`、`message`、`field`、`current_revision`、`errors`，不暴露内部错误。工具发现结果在 `_meta["io.flanker/descriptor"]` 中附带对应能力描述、必需与条件 Scope、幂等要求、允许 Actor、事件和输出 Schema。
 
+本机桌面端设置由 `internal/settings` 统一管理：功能定义以注册表形式维护，开关和当前 Workspace 的 API Key 保存到 `FLANKER_DATA_DIR/settings.json`（Unix `0600`）。`settings.get`、`settings.set_feature_enabled`、`settings.rotate_feature_key` 只允许本地用户 Actor 调用；开关变更由 `internal/desktop` 的运行时启动或停止对应功能，主窗口关闭时统一停止。后续本地功能复用同一运行接口和设置行，不新增专用控制路径。API Key 只通过 Wails 本地设置响应返回，不写入审计、幂等表或 MCP/REST 响应。
+
 稳定资源模板为：
 
 ```text
@@ -164,7 +166,7 @@ flanker://todos/{todo_id}
 
 ```sh
 export FLANKER_MCP_URL="http://127.0.0.1:8720/flanker/mcp"
-export FLANKER_API_TOKEN="..."
+export FLANKER_API_KEY="<copied desktop API key>"
 ./scripts/mcp-inspect.sh list
 ./scripts/mcp-inspect.sh call todo_search \
   --tool-arg limit=10
@@ -175,7 +177,7 @@ export FLANKER_API_TOKEN="..."
 ```sh
 npx --yes @modelcontextprotocol/inspector@2.20.0 --cli \
   --transport http --server-url "$FLANKER_MCP_URL" \
-  --header "Authorization: Bearer $FLANKER_API_TOKEN" \
+  --header "X-API-Key: $FLANKER_API_KEY" \
   --method tools/list
 ```
 
@@ -238,7 +240,7 @@ make package-windows  # Windows Wails app（仅原生 Windows）
 make release-check    # 检查、race、服务冒烟、主机打包与真实 WebView 烟测
 ```
 
-发布脚本位于 `scripts/package-release.sh`，默认拒绝任何不干净的 Git 工作区；产物写入 `dist/`（不提交），包括二进制/应用、`RELEASE.json`、逐目标及根 `SHA256SUMS`，macOS 在可用时生成 `.zip`。`scripts/verify-release-artifacts.mjs` 校验每个文件哈希与版本/commit；`scripts/check-secrets.sh` 与 `internal/releasecheck` 扫描仓库、未跟踪未忽略文件、生成文件、日志、错误响应和备份中的原始测试 Token/幂等键；`scripts/smoke-server.sh` 扫描临时服务目录中的全部文件（含 `server.stdout`）并 fail-closed。完整发布流程与 CI 任务见 [release.md](release.md)；存储权限、认证、备份和日志边界见 [security-operations.md](security-operations.md)。
+发布脚本位于 `scripts/package-release.sh`，默认拒绝任何不干净的 Git 工作区；产物写入 `dist/`（不提交），包括二进制/应用、`RELEASE.json`、逐目标及根 `SHA256SUMS`，macOS 在可用时生成 `.zip`。`scripts/verify-release-artifacts.mjs` 校验每个文件哈希与版本/commit；`scripts/check-secrets.sh` 与 `internal/releasecheck` 扫描仓库、未跟踪未忽略文件、生成文件、日志、错误响应和备份中的原始测试 API Key/幂等键；`scripts/smoke-server.sh` 扫描临时服务目录中的全部文件（含 `server.stdout`）并 fail-closed。完整发布流程与 CI 任务见 [release.md](release.md)；存储权限、认证、备份和日志边界见 [security-operations.md](security-operations.md)。
 
 ## 检查
 
@@ -297,8 +299,8 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 |---|---|---|
 | `FLANKER_DATA_DIR` | 用户配置目录下的 `flanker` | 本地数据目录，覆盖值会规范化为绝对路径 |
 | `FLANKER_LOG_LEVEL` | `info` | 结构化 JSON 日志级别：`debug`、`info`、`warn` 或 `error` |
-| `FLANKER_API_TOKEN` | 独立服务必填 | Bearer Token；仅保存哈希，不写入日志或响应 |
-| `FLANKER_API_SCOPES` | 全部已定义 Scope | 逗号或空白分隔的 Token Scope，未知 Scope 会使启动失败 |
+| `FLANKER_API_KEY` | 独立服务必填 | 静态 API Key；通过 `X-API-Key` 发送，仅保存哈希 |
+| `FLANKER_API_SCOPES` | 全部已定义 Scope | 逗号或空白分隔的 API Key Scope，未知 Scope 会使启动失败 |
 | `FLANKER_SERVER_ADDR` | `127.0.0.1:8720` | 独立 HTTP/MCP 服务监听地址 |
 | `FLANKER_ALLOWED_ORIGINS` | 空 | 逗号分隔的精确浏览器来源白名单，禁止通配符和路径 |
 | `FLANKER_WEBVIEW_SMOKE` | 未设置 | 仅设为 `1` 时启用临时数据目录的 WebView 烟测 |
@@ -314,8 +316,8 @@ cmd/flanker-server/      独立 REST/SSE/MCP 服务入口
 cmd/flanker-backup/      数据库备份、校验和离线恢复 CLI
 internal/backup/         一致性快照容器、校验、迁移恢复与回滚
 internal/config/         环境配置、数据目录解析与权限收紧
-internal/auth/           Bearer Token 哈希存储、Workspace 绑定、Grant 与 Scope 解析
-internal/serverconfig/   独立服务地址、Token、Scope 与 CORS 来源配置
+internal/auth/           API Key 哈希存储、Workspace 绑定、Grant 与 Scope 解析
+internal/serverconfig/   独立服务地址、API Key、Scope 与 CORS 来源配置
 internal/httpapi/        REST 路由、严格 JSON/查询解析、Problem Details、CORS 与 SSE
 internal/mcpserver/      MCP SDK Streamable HTTP、工具、资源、订阅与资源通知 worker
 internal/platform/       ULID、Revision、时间与稳定错误类型
@@ -328,7 +330,8 @@ internal/gateway/        能力网关、幂等、审计、授权与事件同步
 internal/eventstream/    事件合并、批次类型与 Outbox Dispatcher
 internal/reminder/       提醒投影与定时扫描
 internal/core/           核心组合、生命周期与事件/提醒 worker
-internal/desktop/        Wails App、Invoke/Cancel 桥接、事件转发与可选 WebView 烟测
+internal/desktop/        Wails App、本地 MCP 运行时、Invoke/Cancel 桥接、事件转发与 WebView 烟测
+internal/settings/       通用本地功能设置、API Key 持久化与设置能力定义
 internal/releasecheck/   发布秘密扫描与敏感值边界集成测试
 internal/webui/          嵌入二进制的生产前端资源
 frontend/src/workbench/  稳定客户端接口、Wails 适配器、事件、错误与 ID 工具

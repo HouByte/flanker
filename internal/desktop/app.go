@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/HouByte/flanker/internal/buildinfo"
+	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/config"
 	"github.com/HouByte/flanker/internal/core"
 	"github.com/HouByte/flanker/internal/eventstream"
@@ -21,6 +22,7 @@ import (
 	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/logging"
 	"github.com/HouByte/flanker/internal/platform"
+	"github.com/HouByte/flanker/internal/settings"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -48,9 +50,10 @@ type AppInfo struct {
 
 // App is the Wails binding surface for desktop infrastructure.
 type App struct {
-	logger *slog.Logger
-	core   desktopCore
-	smoke  *webViewSmoke
+	logger   *slog.Logger
+	core     desktopCore
+	settings *settings.Service
+	smoke    *webViewSmoke
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -148,8 +151,16 @@ func (a *App) startup(ctx context.Context) {
 	if a.core == nil {
 		return
 	}
-	if err := a.core.Start(ctx, wailsEventSink{ctx: ctx}); err != nil && a.logger != nil {
-		a.logger.Error("start local core pipelines failed", "error", err)
+	if err := a.core.Start(ctx, wailsEventSink{ctx: ctx}); err != nil {
+		if a.logger != nil {
+			a.logger.Error("start local core pipelines failed", "error", err)
+		}
+		return
+	}
+	if a.settings != nil {
+		if err := a.settings.Initialize(ctx, a.core.Principal()); err != nil && a.logger != nil {
+			a.logger.Error("start local features failed", "error", err)
+		}
 	}
 }
 
@@ -157,6 +168,11 @@ func (a *App) shutdown(_ context.Context) {
 	a.cancelAll()
 	if a.core != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if a.settings != nil {
+			if err := a.settings.Close(closeCtx); err != nil && a.logger != nil {
+				a.logger.Error("shutdown local features failed", "error", err)
+			}
+		}
 		if err := a.core.Shutdown(closeCtx); err != nil && a.logger != nil {
 			a.logger.Error("shutdown local core failed", "error", err)
 		}
@@ -270,8 +286,8 @@ func (s wailsEventSink) Publish(ctx context.Context, batches []eventstream.Batch
 	return nil
 }
 
-func openDesktopCore(cfg config.Config, logger *slog.Logger) (*core.Core, error) {
-	return core.Open(context.Background(), cfg, core.Options{Logger: logger})
+func openDesktopCore(cfg config.Config, logger *slog.Logger, extra ...capability.Definition) (*core.Core, error) {
+	return core.Open(context.Background(), cfg, core.Options{Logger: logger, ExtraDefinitions: extra})
 }
 
 func desktopWindowOptions(app *App, assets fs.FS) *options.App {
@@ -324,16 +340,39 @@ func Run(assets fs.FS) error {
 		}
 		logger.Info("starting desktop application", "version", appVersion, "data_dir", cfg.DataDir)
 
-		localCore, err = openDesktopCore(cfg, logger)
+		settingsService, err := settings.NewService(cfg.DataDir, logger)
+		if err != nil {
+			return fault.Wrap(err, "load local settings")
+		}
+		localCore, err = openDesktopCore(cfg, logger, settings.CapabilityDefinitions(settingsService)...)
 		if err != nil {
 			return fault.Wrap(err, "open local core")
 		}
+		if _, err := settingsService.EnsureKey(localCore.Principal()); err != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = localCore.Shutdown(closeCtx)
+			cancel()
+			return fault.Wrap(err, "initialize local API key")
+		}
+		if err := settingsService.AttachRuntime(
+			settings.FeatureMCPServer,
+			newLocalMCPRuntime(localCore, defaultMCPListenAddr, logger),
+		); err != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = localCore.Shutdown(closeCtx)
+			cancel()
+			return fault.Wrap(err, "attach local MCP runtime")
+		}
 		app.core = localCore
+		app.settings = settingsService
 	}
 
 	runErr := wails.Run(desktopWindowOptions(app, assets))
 	if localCore != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if app.settings != nil {
+			_ = app.settings.Close(closeCtx)
+		}
 		_ = localCore.Shutdown(closeCtx)
 		cancel()
 	}

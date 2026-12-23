@@ -69,7 +69,7 @@ EOF
   return 1
 }
 
-high_confidence='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-(proj-)?[A-Za-z0-9_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Authorization:[[:space:]]*Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{24,}|FLANKER_API_TOKEN=[A-Za-z0-9._~+/=-]{24,}'
+high_confidence='AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-(proj-)?[A-Za-z0-9_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|Authorization:[[:space:]]*Bearer[[:space:]]+[A-Za-z0-9._~+/=-]{24,}|X-API-Key:[[:space:]]*[A-Za-z0-9._~+/=-]{24,}|FLANKER_API_KEY=[A-Za-z0-9._~+/=-]{24,}'
 if scan_pattern "$high_confidence" "high-confidence credential" 0 0; then
   :
 else
@@ -79,8 +79,8 @@ else
   fi
 fi
 
-token_pattern='flanker-[A-Za-z0-9_-]{20,}'
-if scan_pattern "$token_pattern" "raw Flanker token outside test fixtures" 1 1; then
+key_pattern='flanker-[A-Za-z0-9_-]{20,}'
+if scan_pattern "$key_pattern" "raw Flanker API key outside test fixtures" 1 1; then
   :
 else
   rc=$?

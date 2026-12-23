@@ -16,12 +16,12 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-const maxTokenLength = 512
+const maxAPIKeyLength = 512
 
-// ErrUnauthenticated hides whether a bearer token is missing, malformed, or unknown.
+// ErrUnauthenticated hides whether an API key is missing, malformed, or unknown.
 var ErrUnauthenticated = errors.New("unauthenticated")
 
-// Grant is the server-owned authorization bound to an authenticated bearer token.
+// Grant is the server-owned authorization bound to an authenticated API key.
 type Grant struct {
 	Principal identity.Principal
 	Scopes    []capability.Scope
@@ -87,66 +87,91 @@ func (g Grant) Fingerprint() string {
 	return hex.EncodeToString(sum[:])
 }
 
-type tokenRecord struct {
+type keyRecord struct {
 	hash  [sha256.Size]byte
 	grant Grant
 }
 
-// Store resolves bearer tokens from in-memory hashed records.
+// Store resolves API keys from in-memory hashed records.
 type Store struct {
 	mu      sync.RWMutex
-	records []tokenRecord
+	records []keyRecord
 }
 
-// NewStore creates an empty token store.
+// NewStore creates an empty API key store.
 func NewStore() *Store {
 	return &Store{}
 }
 
-// AddToken hashes token and binds it to grant. Raw tokens are never retained.
-func (s *Store) AddToken(token string, grant Grant) error {
+// AddKey hashes an API key and binds it to grant. Raw keys are never retained.
+func (s *Store) AddKey(key string, grant Grant) error {
 	if s == nil {
 		return errors.New("auth store is nil")
 	}
-	if !validToken(token) {
-		return errors.New("token must be 1-512 printable ASCII characters without whitespace")
+	if !validAPIKey(key) {
+		return errors.New("API key must be 1-512 printable ASCII characters without whitespace")
 	}
 	grant = grant.Clone()
 	if err := grant.Validate(); err != nil {
 		return err
 	}
-	sum := sha256.Sum256([]byte(token))
+	sum := sha256.Sum256([]byte(key))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.records {
 		if subtle.ConstantTimeCompare(s.records[i].hash[:], sum[:]) == 1 {
 			if s.records[i].grant.Fingerprint() != grant.Fingerprint() {
-				return errors.New("token is already bound to a different grant")
+				return errors.New("API key is already bound to a different grant")
 			}
 			s.records[i].grant = grant
 			return nil
 		}
 	}
-	s.records = append(s.records, tokenRecord{hash: sum, grant: grant})
+	s.records = append(s.records, keyRecord{hash: sum, grant: grant})
 	return nil
 }
 
-// ResolveAuthorization resolves one strict Authorization header value.
-func (s *Store) ResolveAuthorization(values []string) (Grant, error) {
-	token, ok := ParseAuthorizationHeader(values)
+// ReplaceKey atomically swaps one API key while preserving its grant.
+func (s *Store) ReplaceKey(oldKey, newKey string) error {
+	if s == nil || !validAPIKey(oldKey) || !validAPIKey(newKey) {
+		return ErrUnauthenticated
+	}
+	oldSum := sha256.Sum256([]byte(oldKey))
+	newSum := sha256.Sum256([]byte(newKey))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	matched := -1
+	for i := range s.records {
+		if subtle.ConstantTimeCompare(s.records[i].hash[:], newSum[:]) == 1 {
+			return errors.New("API key is already registered")
+		}
+		if subtle.ConstantTimeCompare(s.records[i].hash[:], oldSum[:]) == 1 {
+			matched = i
+		}
+	}
+	if matched < 0 {
+		return ErrUnauthenticated
+	}
+	s.records[matched].hash = newSum
+	return nil
+}
+
+// ResolveAPIKey resolves one strict X-API-Key header value.
+func (s *Store) ResolveAPIKey(values []string) (Grant, error) {
+	key, ok := ParseAPIKeyHeader(values)
 	if !ok {
 		return Grant{}, ErrUnauthenticated
 	}
-	return s.ResolveToken(token)
+	return s.ResolveKey(key)
 }
 
-// ResolveToken resolves a raw bearer token without retaining it.
-func (s *Store) ResolveToken(token string) (Grant, error) {
-	if s == nil || !validToken(token) {
+// ResolveKey resolves a raw API key without retaining it.
+func (s *Store) ResolveKey(key string) (Grant, error) {
+	if s == nil || !validAPIKey(key) {
 		return Grant{}, ErrUnauthenticated
 	}
-	sum := sha256.Sum256([]byte(token))
+	sum := sha256.Sum256([]byte(key))
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -176,28 +201,23 @@ func (s *Store) Grants() []Grant {
 	return grants
 }
 
-// ParseAuthorizationHeader parses exactly one strict "Bearer <token>" header.
-func ParseAuthorizationHeader(values []string) (string, bool) {
+// ParseAPIKeyHeader parses exactly one raw X-API-Key header value.
+func ParseAPIKeyHeader(values []string) (string, bool) {
 	if len(values) != 1 {
 		return "", false
 	}
-	raw := values[0]
-	const prefix = "bearer "
-	if len(raw) <= len(prefix) || !strings.EqualFold(raw[:len(prefix)], prefix) {
+	key := values[0]
+	if !validAPIKey(key) {
 		return "", false
 	}
-	token := raw[len(prefix):]
-	if !validToken(token) {
-		return "", false
-	}
-	return token, true
+	return key, true
 }
 
-func validToken(token string) bool {
-	if token == "" || len(token) > maxTokenLength {
+func validAPIKey(key string) bool {
+	if key == "" || len(key) > maxAPIKeyLength {
 		return false
 	}
-	for _, r := range token {
+	for _, r := range key {
 		if r > unicode.MaxASCII || unicode.IsSpace(r) || unicode.IsControl(r) {
 			return false
 		}

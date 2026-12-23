@@ -140,12 +140,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) protect(next http.Handler) http.Handler {
-	verifier := func(ctx context.Context, token string, req *http.Request) (*sdkauth.TokenInfo, error) {
-		strictToken, ok := auth.ParseAuthorizationHeader(req.Header.Values("Authorization"))
-		if !ok || strictToken != token {
-			return nil, sdkauth.ErrInvalidToken
-		}
-		grant, err := s.auth.ResolveToken(token)
+	bridge := sdkauth.RequireBearerToken(func(_ context.Context, key string, _ *http.Request) (*sdkauth.TokenInfo, error) {
+		grant, err := s.auth.ResolveKey(key)
 		if err != nil {
 			return nil, sdkauth.ErrInvalidToken
 		}
@@ -154,10 +150,7 @@ func (s *Server) protect(next http.Handler) http.Handler {
 			Scopes: grant.ScopeStrings(),
 			Extra:  map[string]any{grantExtraKey: grant},
 		}, nil
-	}
-	authenticated := sdkauth.RequireBearerToken(verifier, &sdkauth.RequireBearerTokenOptions{
-		AllowMissingExpiration: true,
-	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}, &sdkauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := sdkauth.TokenInfoFromContext(r.Context())
 		if info == nil {
 			http.Error(w, "unauthenticated", http.StatusUnauthorized)
@@ -170,7 +163,26 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithGrant(r.Context(), grant)))
 	}))
-	return authenticated
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key, ok := auth.ParseAPIKeyHeader(r.Header.Values("X-API-Key"))
+		if !ok {
+			http.Error(w, "invalid API key", http.StatusUnauthorized)
+			return
+		}
+		if _, err := s.auth.ResolveKey(key); err != nil {
+			http.Error(w, "invalid API key", http.StatusUnauthorized)
+			return
+		}
+		// The SDK's bearer middleware owns session-hijack context. Feed it a
+		// synthetic internal header only; clients authenticate exclusively with
+		// X-API-Key and any client-supplied Authorization header is discarded.
+		internal := r.Clone(r.Context())
+		internal.Header = r.Header.Clone()
+		internal.Header.Del("Authorization")
+		internal.Header.Set("Authorization", "Bearer "+key)
+		bridge.ServeHTTP(w, internal)
+	})
 }
 
 func (s *Server) getServer(req *http.Request) *mcp.Server {

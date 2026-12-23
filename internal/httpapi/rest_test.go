@@ -24,7 +24,7 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 	if headers.Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("problem Content-Type = %q", headers.Get("Content-Type"))
 	}
-	if !strings.Contains(headers.Get("WWW-Authenticate"), "Bearer") {
+	if headers.Get("WWW-Authenticate") != "" {
 		t.Fatalf("WWW-Authenticate = %q", headers.Get("WWW-Authenticate"))
 	}
 	problem := decodeProblem(t, body)
@@ -70,7 +70,7 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 	preflightHeaders := map[string]string{
 		"Origin":                         "https://portal.example.test",
 		"Access-Control-Request-Method":  "GET",
-		"Access-Control-Request-Headers": "Authorization, Content-Type",
+		"Access-Control-Request-Headers": "X-API-Key, Content-Type",
 	}
 	status, headers, body = h.request(http.MethodOptions, "/flanker/api/v1/session", "", preflightHeaders, nil)
 	if status != http.StatusNoContent || len(body) != 0 {
@@ -82,7 +82,7 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 	if strings.Contains(headers.Get("Access-Control-Allow-Origin"), "*") || !strings.Contains(headers.Get("Vary"), "Origin") {
 		t.Fatalf("preflight CORS headers = %v", headers)
 	}
-	if !strings.Contains(strings.ToLower(headers.Get("Access-Control-Allow-Headers")), "authorization") {
+	if !strings.Contains(strings.ToLower(headers.Get("Access-Control-Allow-Headers")), "x-api-key") {
 		t.Fatalf("preflight allowed headers = %q", headers.Get("Access-Control-Allow-Headers"))
 	}
 

@@ -66,6 +66,13 @@ describe("workbench visual tokens", () => {
     expect(css).not.toContain("data-theme");
   });
 
+  it("keeps settings in a single column with 51x31 iOS-style switches", () => {
+    expect(css).toMatch(/\.settings-stack\s*\{[^}]*flex-direction:\s*column;/s);
+    expect(css).toMatch(/\.settings-switch\s*\{[^}]*width:\s*51px;[^}]*height:\s*31px;/s);
+    expect(css).toMatch(/\.settings-switch-thumb\s*\{[^}]*width:\s*27px;[^}]*height:\s*27px;/s);
+    expect(css).not.toContain(".settings-card-grid");
+  });
+
   it("keeps account popovers above overlay scrims and side panes", () => {
     const railZ = Math.max(...zIndexValues(".global-rail"));
     const paneZ = Math.max(...zIndexValues(".side-pane"));

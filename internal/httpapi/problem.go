@@ -106,7 +106,7 @@ func gatewayErrorStatus(apiErr *gateway.Error) (int, string, string) {
 	detail := strings.TrimSpace(apiErr.Message)
 	switch apiErr.Code {
 	case gateway.CodeUnauthenticated:
-		return http.StatusUnauthorized, "Authentication required", "a valid bearer token is required"
+		return http.StatusUnauthorized, "Authentication required", "a valid X-API-Key header is required"
 	case gateway.CodePermissionDenied:
 		return http.StatusForbidden, "Permission denied", "the token lacks the required workspace scope"
 	case gateway.CodeActorNotAllowed:

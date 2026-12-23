@@ -18,9 +18,9 @@ var allowedCORSMethods = map[string]struct{}{
 
 var allowedCORSHeaders = map[string]struct{}{
 	"accept":               {},
-	"authorization":        {},
 	"content-type":         {},
 	"idempotency-key":      {},
+	"x-api-key":            {},
 	"if-match":             {},
 	"last-event-id":        {},
 	"mcp-protocol-version": {},

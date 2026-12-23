@@ -1,5 +1,5 @@
 import { Cancel, Info, Invoke } from "../../wailsjs/go/desktop/App";
-import { EventsOn } from "../../wailsjs/runtime/runtime";
+import { ClipboardSetText, EventsOn } from "../../wailsjs/runtime/runtime";
 import type {
   AddActivityInput,
   AppInfo,
@@ -22,8 +22,12 @@ import type {
   ReplaceTodoTagsInput,
   RequestOptions,
   RevisionActionInput,
+  RotateFeatureKeyInput,
   SearchTagsInput,
   Session,
+  SetFeatureEnabledInput,
+  SettingsCommandResult,
+  SettingsSnapshot,
   Tag,
   Todo,
   TodoActivity,
@@ -56,6 +60,7 @@ export interface WailsBridge {
   invoke(requestJSON: string): Promise<string> | string;
   cancel(requestID: string): Promise<void> | void;
   subscribe(eventName: string, listener: (payload: unknown) => void): () => void;
+  copyText?(text: string): Promise<void> | void;
 }
 
 export interface WailsClientOptions {
@@ -77,6 +82,12 @@ export const defaultWailsBridge: WailsBridge = {
   },
   subscribe(eventName: string, listener: (payload: unknown) => void) {
     return EventsOn(eventName, listener);
+  },
+  async copyText(text: string) {
+    const copied = await ClipboardSetText(text);
+    if (!copied) {
+      throw new Error("clipboard unavailable");
+    }
   },
 };
 
@@ -328,6 +339,43 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       throw invalidResponseError("capability list was malformed");
     }
     return result.capabilities as CapabilityDescriptor[];
+  }
+
+  settings(): Promise<SettingsSnapshot> {
+    return this.invokeCapability<SettingsSnapshot>("settings.get", {}, {
+      workspaceScoped: true,
+      retryable: true,
+    });
+  }
+
+  setFeatureEnabled(input: SetFeatureEnabledInput): Promise<SettingsCommandResult> {
+    return this.invokeCapability<SettingsCommandResult>("settings.set_feature_enabled", input, {
+      workspaceScoped: true,
+      retryable: false,
+    });
+  }
+
+  rotateFeatureKey(input: RotateFeatureKeyInput): Promise<SettingsCommandResult> {
+    return this.invokeCapability<SettingsCommandResult>("settings.rotate_feature_key", input, {
+      workspaceScoped: true,
+      retryable: false,
+    });
+  }
+
+  async copyText(text: string): Promise<void> {
+    try {
+      if (this.bridge.copyText) {
+        await this.bridge.copyText(text);
+        return;
+      }
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+    } catch {
+      throw new WorkbenchError("bridge_unavailable", "无法写入剪贴板");
+    }
+    throw new WorkbenchError("bridge_unavailable", "当前环境不支持剪贴板");
   }
 
   subscribe(listener: (batch: EventBatch) => void): () => void {

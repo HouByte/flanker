@@ -56,7 +56,7 @@ func TestSlowAuthenticatedBodyDoesNotBlockShutdownPastReadTimeout(t *testing.T) 
 	}
 	defer conn.Close()
 	rawRequest := fmt.Sprintf(
-		"POST /flanker/mcp HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer slow-test-token\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n{",
+		"POST /flanker/mcp HTTP/1.1\r\nHost: %s\r\nX-API-Key: slow-test-key\r\nContent-Type: application/json\r\nContent-Length: 8\r\n\r\n{",
 		listener.Addr().String(),
 	)
 	if _, err := io.WriteString(conn, rawRequest); err != nil {

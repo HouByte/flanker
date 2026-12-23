@@ -48,7 +48,7 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 4. `tag_filter`：用真实 `#冒烟` 标签筛选 Todo、验证结果并清除筛选。
 5. `drag_pointer_selection`：验证 WebView 的 pointer、drag 和文本 Selection/Range 事件链路（产品暂时没有拖拽排序，但事件链不能静默跳过）。
 6. `nav_collapse_persistence`：全局导航收起状态持久化。
-7. `settings_pane_persistence`：设置分类栏收起/展开状态跨关闭与重开设置保持，并校验当前可用导航只包含「待办」、设置分类只包含「常规」。
+7. `settings_pane_persistence`：设置分类栏收起/展开状态跨关闭与重开设置保持，并校验当前可用导航只包含「待办」、设置分类只包含「常规」，且设置页为单列并展示 MCP 开关与 API Key。
 8. `shortcut_meta_k`：`⌘K` 打开命令面板。
 9. `shortcut_ctrl_k`：`Ctrl+K` 打开命令面板。
 10. `shortcut_meta_comma`：`⌘,` 打开设置。
@@ -65,7 +65,7 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 
 ## CI 与诊断
 
-CI 在 `macos-latest` 和 `windows-latest` 分别执行原生 Wails 构建与冒烟。两个任务都会打印操作系统信息；烟测日志输出 WebView 报告中的检查布尔值，不包含 Bearer Token 或其他 Secret。
+CI 在 `macos-latest` 和 `windows-latest` 分别执行原生 Wails 构建与冒烟。两个任务都会打印操作系统信息；烟测日志输出 WebView 报告中的检查布尔值，不包含 API Key 或其他 Secret。
 
 如果托管 runner 没有可用的交互式 WebView/桌面会话，应用可能无法启动或无法收到脚本报告；该 job 会失败并保留应用标准错误日志，而不是静默跳过。检查要点：
 

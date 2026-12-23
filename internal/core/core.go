@@ -56,6 +56,7 @@ type Options struct {
 	OutboxBatchSize    int
 	ReminderInterval   time.Duration
 	ReminderBatchSize  int
+	ExtraDefinitions   []capability.Definition
 }
 
 // Core owns the local database, capability gateway, event dispatcher, and reminder scheduler.
@@ -157,6 +158,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	tagService := todo.NewTagService(tagStore, options.IDs, options.Clock)
 	linkService := todo.NewLinkService(todoStore, todoStore, options.IDs, options.Clock)
 	definitions := todo.CapabilityDefinitions(todoService, tagService, linkService)
+	definitions = append(definitions, options.ExtraDefinitions...)
 	capsGateway, err := gateway.New(definitions, gatewayStore, gateway.Options{
 		Clock:  options.Clock,
 		IDs:    options.IDs,

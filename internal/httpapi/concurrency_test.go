@@ -402,7 +402,7 @@ func raceHTTP(url, method, token string, headers map[string]string, body any) (i
 	if err != nil {
 		return 0, nil, err
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("X-API-Key", token)
 	for key, value := range headers {
 		request.Header.Set(key, value)
 	}

@@ -41,17 +41,17 @@ func testGrant(t *testing.T, scopes ...capability.Scope) Grant {
 	}
 }
 
-func TestStoreResolvesStrictBearerTokens(t *testing.T) {
+func TestStoreResolvesStrictAPIKeys(t *testing.T) {
 	t.Parallel()
 	store := NewStore()
 	grant := testGrant(t, capability.ScopeTodoRead, capability.ScopeTodoWrite)
-	if err := store.AddToken("flanker-secret-token", grant); err != nil {
-		t.Fatalf("AddToken(): %v", err)
+	if err := store.AddKey("flanker-secret-key", grant); err != nil {
+		t.Fatalf("AddKey(): %v", err)
 	}
 
-	resolved, err := store.ResolveAuthorization([]string{"Bearer flanker-secret-token"})
+	resolved, err := store.ResolveAPIKey([]string{"flanker-secret-key"})
 	if err != nil {
-		t.Fatalf("ResolveAuthorization(): %v", err)
+		t.Fatalf("ResolveAPIKey(): %v", err)
 	}
 	if resolved.Principal.WorkspaceID() != grant.Principal.WorkspaceID() || !resolved.HasScope(capability.ScopeTodoRead) {
 		t.Fatalf("resolved grant = %+v", resolved)
@@ -60,33 +60,53 @@ func TestStoreResolvesStrictBearerTokens(t *testing.T) {
 	cases := [][]string{
 		nil,
 		{""},
-		{"Basic flanker-secret-token"},
-		{"Bearer"},
-		{"Bearer "},
-		{"Bearer  flanker-secret-token"},
-		{"Bearer flanker-secret-token extra"},
-		{"Bearer\tflanker-secret-token"},
-		{"Bearer wrong-token"},
-		{"Bearer flanker-secret-token", "Bearer flanker-secret-token"},
+		{"Bearer flanker-secret-key"},
+		{"Basic flanker-secret-key"},
+		{"flanker-secret-key extra"},
+		{"flanker\tsecret-key"},
+		{"wrong-key"},
+		{"flanker-secret-key", "flanker-secret-key"},
 	}
 	for _, values := range cases {
-		if _, err := store.ResolveAuthorization(values); !errors.Is(err, ErrUnauthenticated) {
-			t.Errorf("ResolveAuthorization(%q) error = %v, want unauthenticated", values, err)
+		if _, err := store.ResolveAPIKey(values); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("ResolveAPIKey(%q) error = %v, want unauthenticated", values, err)
 		}
 	}
 }
 
-func TestStoreRejectsTokenRebinding(t *testing.T) {
+func TestStoreReplacesKeyWithoutChangingGrant(t *testing.T) {
+	t.Parallel()
+	store := NewStore()
+	grant := testGrant(t, capability.ScopeTodoRead)
+	if err := store.AddKey("old-api-key", grant); err != nil {
+		t.Fatalf("AddKey(): %v", err)
+	}
+	if err := store.ReplaceKey("old-api-key", "new-api-key"); err != nil {
+		t.Fatalf("ReplaceKey(): %v", err)
+	}
+	if _, err := store.ResolveKey("old-api-key"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("old key error = %v, want unauthenticated", err)
+	}
+	resolved, err := store.ResolveKey("new-api-key")
+	if err != nil || resolved.Principal.WorkspaceID() != grant.Principal.WorkspaceID() {
+		t.Fatalf("new key resolution = %+v, %v", resolved, err)
+	}
+	if err := store.ReplaceKey("wrong-key", "another-key"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("ReplaceKey(wrong) error = %v, want unauthenticated", err)
+	}
+}
+
+func TestStoreRejectsKeyRebinding(t *testing.T) {
 	t.Parallel()
 	store := NewStore()
 	first := testGrant(t, capability.ScopeTodoRead)
 	second := first.Clone()
 	second.Scopes = []capability.Scope{capability.ScopeTodoRead, capability.ScopeTodoWrite}
-	if err := store.AddToken("same-token", first); err != nil {
-		t.Fatalf("AddToken(first): %v", err)
+	if err := store.AddKey("same-token", first); err != nil {
+		t.Fatalf("AddKey(first): %v", err)
 	}
-	if err := store.AddToken("same-token", second); err == nil {
-		t.Fatal("AddToken(second) succeeded for token rebound to a different grant")
+	if err := store.AddKey("same-token", second); err == nil {
+		t.Fatal("AddKey(second) succeeded for key rebound to a different grant")
 	}
 }
 

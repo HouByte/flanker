@@ -4,13 +4,13 @@ info:
   version: 0.1.0
   description: |
     Workspace-scoped HTTP contract for the FLANKER Go core. All mutations enter the
-    capability gateway with server-derived Bearer token scopes, optimistic revision
+    capability gateway with server-derived API key scopes, optimistic revision
     checks, idempotency, auditing, and durable outbox events.
 servers:
   - url: /flanker/api/v1
     description: Local FLANKER API namespace
 security:
-  - bearerAuth: []
+  - apiKeyAuth: []
 tags:
   - name: Session
     description: Authenticated caller session and effective scopes.
@@ -20,19 +20,19 @@ tags:
     description: Workspace tag management.
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: opaque
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
       description: |
-        Server-provisioned opaque bearer token. Tokens must be sent only in the
-        Authorization header and are never accepted from query parameters.
+        Server-provisioned opaque API key. Keys must be sent only in the
+        X-API-Key header and are never accepted from query parameters.
   parameters:
     WorkspaceID:
       name: workspace_id
       in: path
       required: true
-      description: Workspace bound to the authenticated token.
+      description: Workspace bound to the authenticated API key.
       schema:
         type: string
         pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
@@ -257,24 +257,19 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Unauthorized:
-      description: Missing, malformed, or invalid bearer token.
-      headers:
-        WWW-Authenticate:
-          description: Bearer authentication challenge.
-          schema:
-            type: string
+      description: Missing, malformed, or invalid X-API-Key header.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Forbidden:
-      description: Authenticated token lacks a required Workspace scope or actor permission.
+      description: Authenticated API key lacks a required Workspace scope or actor permission.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     NotFound:
-      description: Missing target or target outside the token's Workspace.
+      description: Missing target or target outside the API key's Workspace.
       content:
         application/problem+json:
           schema:
@@ -754,7 +749,7 @@ paths:
       tags: [Session]
       operationId: getSession
       summary: Read authenticated session
-      description: Returns the token-bound Workspace, principal, role, and effective server-owned scopes.
+      description: Returns the API key-bound Workspace, principal, role, and effective server-owned scopes.
       x-required-scopes: [workspace.read]
       responses:
         '200':
@@ -892,7 +887,7 @@ paths:
       x-required-scopes: [workspace.todo.read]
       responses:
         '200':
-          description: Todo resource in the token-bound Workspace.
+          description: Todo resource in the API key-bound Workspace.
           headers:
             ETag: {$ref: '#/components/headers/ETag'}
           content:

@@ -1004,6 +1004,61 @@ describe("WailsWorkbenchClient", () => {
     expect(request?.idempotency_key).toBeUndefined();
   });
 
+  it("uses workspace-scoped settings capabilities and the bridge clipboard", async () => {
+    const feature = {
+      id: "mcp_server",
+      title: "MCP 服务",
+      description: "主窗口打开时自动启动，关闭时自动停止。",
+      enabled: false,
+      status: "stopped",
+      api_key: "flk_test_workspace_key",
+      can_rotate_key: true,
+    };
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "settings.get") {
+        return envelope(request.request_id, { features: [feature] });
+      }
+      if (
+        request.capability === "settings.set_feature_enabled" ||
+        request.capability === "settings.rotate_feature_key"
+      ) {
+        return envelope(request.request_id, { ok: true, feature_id: "mcp_server" });
+      }
+      return envelope(request.request_id, {});
+    });
+    const copyText = vi.fn(async () => undefined);
+    const client = new WailsWorkbenchClient({
+      bridge: { ...harness.bridge, copyText },
+    });
+
+    await client.session();
+    expect(await client.settings()).toEqual({ features: [feature] });
+    expect(
+      await client.setFeatureEnabled({ feature_id: "mcp_server", enabled: true }),
+    ).toEqual({ ok: true, feature_id: "mcp_server" });
+    expect(await client.rotateFeatureKey({ feature_id: "mcp_server" })).toEqual({
+      ok: true,
+      feature_id: "mcp_server",
+    });
+    await client.copyText("flk_test_workspace_key");
+
+    const settingsRequest = harness.requests.find(
+      (request) => request.capability === "settings.get",
+    );
+    expect(settingsRequest?.workspace_id).toBe(session.workspace.id);
+    expect(settingsRequest?.input).toEqual({});
+    const toggleRequest = harness.requests.find(
+      (request) => request.capability === "settings.set_feature_enabled",
+    );
+    expect(toggleRequest?.workspace_id).toBe(session.workspace.id);
+    expect(toggleRequest?.input).toEqual({ feature_id: "mcp_server", enabled: true });
+    expect(toggleRequest?.idempotency_key).toBeUndefined();
+    expect(copyText).toHaveBeenCalledWith("flk_test_workspace_key");
+  });
+
   it("restores ready state when an AbortSignal cancels during retry backoff", async () => {
     let listRequests = 0;
     const harness = createHarness((request) => {
