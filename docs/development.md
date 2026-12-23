@@ -132,6 +132,8 @@ data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","agg
 
 ### MCP Server
 
+完整启动、客户端连接、工具调用、资源读取与排障步骤见 [mcp.md](mcp.md)。
+
 MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
 
 MCP 会话同样要求 Bearer 认证，令牌解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`，Actor ID 是服务端 Grant 的稳定非秘密 SHA-256 指纹；`todo_create` 未显式指定来源时默认 `source_type=mcp` 并使用同一指纹作为 `source_id`，因此 `created_by_*`、活动与审计都记录 `mcp_client`。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具参数必须显式包含 `workspace_id`，并且只接受工具 Schema 声明的字段：
@@ -140,7 +142,7 @@ MCP 会话同样要求 Bearer 认证，令牌解析出的 Principal、Workspace 
 |---|---|---|---|
 | `todo_search` | `todo.list` | `workspace.todo.read` | 无 |
 | `todo_read` | `todo.get` | `workspace.todo.read` | 无 |
-| `todo_create` | `todo.create` | `workspace.todo.write` | 必需，且新建标签需要 `workspace.tag.write` |
+| `todo_create` | `todo.create` | `workspace.todo.write` | 必需；`tag_names` 仅可引用已有标签，MCP 不新增标签 |
 | `todo_update` | `todo.update` | `workspace.todo.write` | 可选 |
 | `todo_complete` | `todo.complete` | `workspace.todo.complete` | 可选 |
 | `todo_reopen` | `todo.reopen` | `workspace.todo.complete` | 可选 |
