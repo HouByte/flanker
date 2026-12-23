@@ -24,6 +24,19 @@ sudo apt-get update
 sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.0-dev
 ```
 
+## 分支与提交
+
+开发可在独立分支进行，合入 `main` 时必须保持单线线性历史：
+
+```sh
+git switch <branch>
+git rebase main
+git switch main
+git merge --ff-only <branch>
+```
+
+不要使用 merge commit。提交描述采用 Conventional Commits，只说明本次实际改动，不写 `M0`、`M1` 等里程碑或阶段编号。除非用户明确要求，不推送远端。
+
 ## 初始化
 
 在仓库根目录执行：
