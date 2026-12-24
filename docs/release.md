@@ -1,6 +1,6 @@
 # 发布与打包
 
-本文记录 Flanker 的可重复常规发布流程、产物布局和门禁。版本号来自 `wails.json` 的 `info.productVersion`；当前首版版本为 `0.1.0`。
+本文记录 Flanker 的可重复常规发布流程、产物布局和门禁。版本号来自 `wails.json` 的 `info.productVersion`；当前首版版本为 `0.0.1`。
 
 ## 环境
 
@@ -93,6 +93,19 @@ Linux 上运行该门禁只验证独立服务和通用检查；桌面构建与�
 - `OpenAPI`：Redocly 校验与生成客户端漂移检查。
 
 macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交互式 WebView，对应 job 会以可诊断日志和非零退出码失败。
+
+## GitHub Release
+
+版本发布先将 `wails.json`、应用运行时、OpenAPI、npm 包与文档中的版本统一，再以 `release/*` PR 合入并创建 `v<version>` 标签。推送标签会触发 `.github/workflows/release.yml`，在原生 macOS/Windows runner 与 Ubuntu 上分别构建桌面和独立服务产物，校验归档与打包元数据，并创建 GitHub Release。
+
+Release 附件固定包含：
+
+- `flanker-<version>-macos-<arch>.zip`：便携式 `.app` 及发布元数据。
+- `flanker-<version>-windows-amd64.zip`：便携式 `flanker.exe` 及发布元数据。
+- `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`。
+- `SHA256SUMS`：上述 Release ZIP 的 SHA-256。
+
+`workflow_dispatch` 会执行相同的构建、校验和附件汇总，但只有 `v*` 标签运行会发布 GitHub Release。
 
 ## 秘密与日志边界
 
