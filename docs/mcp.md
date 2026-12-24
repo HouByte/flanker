@@ -1,10 +1,10 @@
 # MCP 接入与使用
 
-FLANKER 在本机提供一个轻量 MCP Server，默认关闭。外部 MCP Client 使用 Streamable HTTP 连接 `/flanker/mcp`，通过单个 API Key 放在 `X-API-Key` 请求头认证。一个 Key 绑定一个 Workspace；不需要换取 Token，不需要 Basic Auth 或 Bearer，也不需要获取或传递 `workspace_id`。
+Flanker 在本机提供一个轻量 MCP Server，默认关闭。外部 MCP Client 使用 Streamable HTTP 连接 `/flanker/mcp`，通过单个 API Key 放在 `X-API-Key` 请求头认证。一个 Key 绑定一个 Workspace；不需要换取 Token，不需要 Basic Auth 或 Bearer，也不需要获取或传递 `workspace_id`。
 
 ## 1. 在设置中启用
 
-1. 打开 FLANKER 主窗口，点击左下角账户菜单中的「设置」。
+1. 打开 Flanker 主窗口，点击左下角账户菜单中的「设置」。
 2. 进入「常规」，打开「MCP 服务」开关。
 3. 开启后服务跟随主窗口运行：主窗口启动时自动启动，关闭时自动停止；下次启动会恢复上次开关状态。
 4. 设置页会显示服务地址和默认掩码的 API Key。服务地址输入框内只集成一个复制图标；API Key 输入框内集成显示/隐藏、复制和重置三个图标，悬停时显示功能提示。另有「复制接入提示词」主按钮，只携带连接信息，可直接交给 AI 客户端。重置后旧 Key 立即失效。

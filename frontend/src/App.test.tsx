@@ -437,7 +437,7 @@ describe("App workbench shell", () => {
     const prompt = copyText.mock.calls[0]?.[0] ?? "";
     expect(prompt).toBe(
       [
-        "请在当前 AI 客户端配置并连接 FLANKER 的「MCP 服务」，连接后按服务端说明使用：",
+        "请在当前 AI 客户端配置并连接 Flanker 的「MCP 服务」，连接后按服务端说明使用：",
         "",
         "- Transport: Streamable HTTP",
         "- URL: http://127.0.0.1:8720/flanker/mcp",

@@ -13,7 +13,7 @@ const (
 	// DefaultWorkspaceSlug is the stable preset lookup key for local deployments.
 	DefaultWorkspaceSlug = "default"
 	// DefaultWorkspaceName is the display name of the preset workspace.
-	DefaultWorkspaceName = "FLANKER"
+	DefaultWorkspaceName = "Flanker"
 	// DefaultWorkspaceTimezone is used until a workspace timezone is configured.
 	DefaultWorkspaceTimezone = "UTC"
 	// DefaultLocalUserDisplayName is the local user's initial display name.

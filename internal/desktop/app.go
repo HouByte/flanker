@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	appName    = "FLANKER"
+	appName    = "Flanker"
 	appVersion = "0.1.0"
 )
 

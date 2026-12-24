@@ -19,7 +19,7 @@ interface SentRequest {
 const session: Session = {
   workspace: {
     id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-    name: "FLANKER",
+    name: "Flanker",
     slug: "default",
     status: "active",
     default_timezone: "UTC",
@@ -197,7 +197,7 @@ function createHarness(
 
   return {
     bridge: {
-      info: vi.fn(async () => ({ name: "FLANKER", version: "0.1.0" })),
+      info: vi.fn(async () => ({ name: "Flanker", version: "0.1.0" })),
       invoke,
       cancel,
       subscribe,

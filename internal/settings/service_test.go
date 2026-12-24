@@ -77,7 +77,7 @@ func testPrincipal(t *testing.T) identity.Principal {
 	now := time.Unix(1700000000, 0).UTC()
 	return identity.Principal{
 		Workspace: identity.Workspace{
-			ID: workspaceID, Name: "FLANKER", Slug: "default", Status: identity.WorkspaceActive,
+			ID: workspaceID, Name: "Flanker", Slug: "default", Status: identity.WorkspaceActive,
 			DefaultTimezone: "UTC", Revision: 1, CreatedAt: now, UpdatedAt: now,
 		},
 		User: identity.User{

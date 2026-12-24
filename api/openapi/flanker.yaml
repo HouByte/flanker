@@ -1,14 +1,14 @@
 openapi: 3.1.0
 info:
-  title: FLANKER API
+  title: Flanker API
   version: 0.1.0
   description: |
-    Workspace-scoped HTTP contract for the FLANKER Go core. All mutations enter the
+    Workspace-scoped HTTP contract for the Flanker Go core. All mutations enter the
     capability gateway with server-derived API key scopes, optimistic revision
     checks, idempotency, auditing, and durable outbox events.
 servers:
   - url: /flanker/api/v1
-    description: Local FLANKER API namespace
+    description: Local Flanker API namespace
 security:
   - apiKeyAuth: []
 tags:

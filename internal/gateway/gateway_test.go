@@ -90,7 +90,7 @@ func testPrincipal() identity.Principal {
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	return identity.Principal{
 		Workspace: identity.Workspace{
-			ID: workspaceID, Name: "FLANKER", Slug: "default",
+			ID: workspaceID, Name: "Flanker", Slug: "default",
 			Status: identity.WorkspaceActive, DefaultTimezone: "UTC",
 			Revision: 1, CreatedAt: now, UpdatedAt: now,
 		},

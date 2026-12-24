@@ -1,4 +1,4 @@
-# FLANKER 开发指南
+# Flanker 开发指南
 
 当前工程具备 Wails 桌面壳、SQLite 本地事实层、Todo/标签领域与能力网关、事件同步与提醒调度、独立运行的 REST/SSE 与 MCP 传输层，以及备份恢复、WebView 烟测和发布打包命令。产品范围与整体架构边界以根目录 `README.md` 和 `AGENTS.md` 为准；本文记录本地环境、启动链路、模块边界与验证方式。
 

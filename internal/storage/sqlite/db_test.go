@@ -306,7 +306,8 @@ func TestMigrateSetRollsBackFailedMigrationTransaction(t *testing.T) {
 func TestBootstrapIsIdempotentAndPersistsAcrossReopen(t *testing.T) {
 	env := newTestEnv(t)
 	first := env.principal
-	if first.Workspace.ID == "" || first.User.ID == "" || first.Membership.WorkspaceID != first.Workspace.ID {
+	if first.Workspace.ID == "" || first.User.ID == "" || first.Membership.WorkspaceID != first.Workspace.ID ||
+		first.Workspace.Name != "Flanker" {
 		t.Fatalf("unexpected bootstrap principal: %+v", first)
 	}
 
@@ -352,6 +353,36 @@ func TestBootstrapIsIdempotentAndPersistsAcrossReopen(t *testing.T) {
 	}
 	if wsStatus != "active" || role != "owner" || memberStatus != "active" {
 		t.Fatalf("bootstrap rows = %q/%q/%q", wsStatus, role, memberStatus)
+	}
+}
+
+func TestBootstrapMigratesLegacyDefaultWorkspaceName(t *testing.T) {
+	env := newTestEnv(t)
+	if err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(
+			context.Background(),
+			`UPDATE workspaces SET name = 'FLANKER', revision = 2, updated_at_ms = 1234 WHERE id = ?`,
+			env.principal.Workspace.ID.String(),
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("seed legacy workspace name: %v", err)
+	}
+
+	principal, err := env.bootstrapper.Run(context.Background())
+	if err != nil {
+		t.Fatalf("bootstrap legacy workspace: %v", err)
+	}
+	if principal.Workspace.Name != "Flanker" || principal.Workspace.Revision != 3 {
+		t.Fatalf("migrated workspace = %+v", principal.Workspace)
+	}
+
+	again, err := env.bootstrapper.Run(context.Background())
+	if err != nil {
+		t.Fatalf("repeat bootstrap: %v", err)
+	}
+	if again.Workspace.Name != "Flanker" || again.Workspace.Revision != 3 {
+		t.Fatalf("repeated bootstrap changed workspace = %+v", again.Workspace)
 	}
 }
 

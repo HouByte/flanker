@@ -1,4 +1,4 @@
-# FLANKER · 个人工作台
+# Flanker · 个人工作台
 
 ## Todo
 
@@ -69,7 +69,13 @@ flowchart TB
 
 - Go 核心是业务状态和权限的唯一所有者，可以独立部署。Wails 是管理员客户端，Agent Portal 是普通用户入口。
 - 所有调用经过能力网关。内置 Agent、工作台和外部 MCP Client 使用相同的权限、审批、审计和幂等规则，不能绕过能力网关直接访问模块存储。
-- Agent Runtime 使用 CloudWeGo Eino 完成模型调用、Graph/ADK 编排、工具循环和中断恢复；FLANKER 自己拥有 Agent 定义、Run、持久化和对外事件。
+- Agent Runtime 使用 CloudWeGo Eino 完成模型调用、Graph/ADK 编排、工具循环和中断恢复；Flanker 自己拥有 Agent 定义、Run、持久化和对外事件。
 - 知识库拥有文档、索引和引用；连接器只负责外部协议和访问。平台的原始消息格式不进入 Todo、知识库或 Agent 的领域模型。
 - Connector Ingress 是外部渠道入口，MCP Server Adapter 是机器调用入口，Connector Runtime 承担对外连接；三者共享授权和审计，但不是同一个概念。
 - 其他工作台模块暂不预设领域职责。发布顺序不写进架构，Todo 可以作为优先实现的功能切片。
+
+## 许可
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。
+
+第三方依赖及内置上游技能保留各自许可；仓库内直接包含的第三方运行时和技能许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。Apache-2.0 不授予 Flanker 名称、商标或 Logo 的使用权。

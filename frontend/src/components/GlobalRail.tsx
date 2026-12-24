@@ -70,7 +70,7 @@ export function GlobalRail({
       <div className="rail-header">
         <div className="rail-brand" aria-hidden="true">
           <span className="rail-mark">F</span>
-          <span className="rail-wordmark">FLANKER</span>
+          <span className="rail-wordmark">Flanker</span>
         </div>
         <button
           className="rail-collapse"

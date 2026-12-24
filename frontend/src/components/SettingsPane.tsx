@@ -249,7 +249,7 @@ function selectAll(event: ReactFocusEvent<HTMLInputElement>) {
 
 function featureSetupPrompt(feature: SettingsFeature): string {
   return [
-    `请在当前 AI 客户端配置并连接 FLANKER 的「${feature.title}」，连接后按服务端说明使用：`,
+    `请在当前 AI 客户端配置并连接 Flanker 的「${feature.title}」，连接后按服务端说明使用：`,
     "",
     "- Transport: Streamable HTTP",
     `- URL: ${feature.endpoint ?? ""}`,

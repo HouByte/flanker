@@ -24,7 +24,7 @@ func testGrant(t *testing.T, scopes ...capability.Scope) Grant {
 	return Grant{
 		Principal: identity.Principal{
 			Workspace: identity.Workspace{
-				ID: workspaceID, Name: "FLANKER", Slug: "default", Status: identity.WorkspaceActive,
+				ID: workspaceID, Name: "Flanker", Slug: "default", Status: identity.WorkspaceActive,
 				DefaultTimezone: "UTC", Revision: 1, CreatedAt: now, UpdatedAt: now,
 			},
 			User: identity.User{

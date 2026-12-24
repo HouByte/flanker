@@ -172,6 +172,6 @@ describe("workbench visual tokens", () => {
     expect(indexHtml).toContain(
       '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />',
     );
-    expect(indexHtml).toContain("<title>FLANKER · 个人 Agent 工作台</title>");
+    expect(indexHtml).toContain("<title>Flanker · 个人 Agent 工作台</title>");
   });
 });

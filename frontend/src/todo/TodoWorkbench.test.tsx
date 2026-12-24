@@ -613,7 +613,7 @@ function createHarness(options: HarnessOptions = {}) {
     get connectionState() {
       return state.connection;
     },
-    info: vi.fn(async () => ({ name: "FLANKER", version: "0.1.0" })),
+    info: vi.fn(async () => ({ name: "Flanker", version: "0.1.0" })),
     session: vi.fn(async () => session),
     capabilities: vi.fn(async () => []),
     reconnect: vi.fn(async () => session),

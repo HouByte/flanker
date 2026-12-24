@@ -50,6 +50,10 @@ func (s *IdentityStore) EnsureBootstrap(ctx context.Context, req identity.Bootst
 		if err != nil {
 			return err
 		}
+		workspace, err = migrateLegacyDefaultWorkspaceTx(ctx, tx, workspace, req)
+		if err != nil {
+			return err
+		}
 		if workspace.Status != identity.WorkspaceActive {
 			return platform.NewValidation("workspace_id", "inactive", "default workspace is not active")
 		}
@@ -92,6 +96,37 @@ func (s *IdentityStore) EnsureBootstrap(ctx context.Context, req identity.Bootst
 		return identity.Principal{}, err
 	}
 	return principal, nil
+}
+
+func migrateLegacyDefaultWorkspaceTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	workspace identity.Workspace,
+	req identity.BootstrapRequest,
+) (identity.Workspace, error) {
+	if workspace.Slug != identity.DefaultWorkspaceSlug || workspace.Name != "FLANKER" ||
+		req.WorkspaceName != identity.DefaultWorkspaceName {
+		return workspace, nil
+	}
+	nextRevision := workspace.Revision.Next()
+	updatedAt := platform.NormalizeTime(req.Now)
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE workspaces
+		 SET name = ?, revision = ?, updated_at_ms = ?
+		 WHERE id = ? AND revision = ?`,
+		req.WorkspaceName,
+		int64(nextRevision),
+		platform.UnixMillis(updatedAt),
+		workspace.ID.String(),
+		int64(workspace.Revision),
+	); err != nil {
+		return identity.Workspace{}, fault.Wrap(err, "migrate legacy default workspace name")
+	}
+	workspace.Name = req.WorkspaceName
+	workspace.Revision = nextRevision
+	workspace.UpdatedAt = updatedAt
+	return workspace, nil
 }
 
 type ownerRecord struct {
