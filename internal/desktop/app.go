@@ -32,7 +32,7 @@ import (
 
 const (
 	appName    = "Flanker"
-	appVersion = "0.1.0"
+	appVersion = "0.0.1"
 )
 
 type desktopCore interface {
