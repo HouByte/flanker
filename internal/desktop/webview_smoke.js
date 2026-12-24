@@ -429,14 +429,15 @@ void (async () => {
       5000,
       "MCP feature switch",
     );
-    const apiKeyInput = document.querySelector('input[id="settings-api-key-mcp_server"]');
     const incrementalVisibility =
       visibleNav.length === 1 &&
       visibleNav[0] === "待办" &&
       visibleSettings.length === 1 &&
       visibleSettings[0] === "常规" &&
       mcpSwitch.getAttribute("aria-checked") === "false" &&
-      Boolean(apiKeyInput && apiKeyInput.value.length >= 20) &&
+      !document.querySelector('input[id="settings-endpoint-mcp_server"]') &&
+      !document.querySelector('input[id="settings-api-key-mcp_server"]') &&
+      !document.querySelector('button[aria-label*="接入提示词"]') &&
       !document.querySelector(".settings-card-grid");
     clickButton("收起设置分类栏");
     await waitFor(
@@ -471,7 +472,7 @@ void (async () => {
     requireCheck(
       "settings_pane_persistence",
       incrementalVisibility && settingsPanePersisted,
-      "settings pane collapse or available navigation visibility did not persist",
+      "settings pane persistence or disabled credential visibility changed",
     );
     progress("settings-pane-check-passed");
 
