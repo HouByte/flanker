@@ -45,7 +45,9 @@ jobs:
           if-no-files-found: error
 
   desktop-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
+    env:
+      FLANKER_TARGET_ARCH: universal
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -205,7 +207,7 @@ jobs:
           Flanker $VERSION 首个公开版本。
 
           包含：
-          - macOS arm64 桌面应用
+          - macOS universal 桌面应用
           - Windows amd64 便携版
           - 独立服务多平台包
 

@@ -95,7 +95,9 @@ jobs:
 
   desktop-macos:
     name: Desktop macOS
-    runs-on: macos-15
+    runs-on: macos-15-intel
+    env:
+      FLANKER_TARGET_ARCH: universal
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
