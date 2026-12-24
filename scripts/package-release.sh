@@ -223,7 +223,7 @@ package_windows() {
   target_arch="${FLANKER_TARGET_ARCH:-amd64}"
   platform="windows/$target_arch"
   echo "building Wails Windows app ($platform)"
-  wails build -clean -trimpath -ldflags "-s -w -buildid=" -platform "$platform" -webview2 embed -o flanker
+  wails build -clean -trimpath -ldflags "-s -w -buildid=" -platform "$platform" -webview2 embed -o flanker.exe
   source_exe=""
   for candidate in "$ROOT/build/bin/flanker.exe" "$ROOT/build/bin/flanker-$target_arch.exe" "$ROOT/build/bin/flanker-windows-$target_arch.exe"; do
     if [ -s "$candidate" ]; then
