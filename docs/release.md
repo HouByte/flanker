@@ -34,6 +34,7 @@ make package-all
 脚本为 `scripts/package-release.sh`，不接受未知目标；每次调用会先清空 `dist/` 再构建，避免把旧提交产物混入校验。`make package-all` 在同一 `dist/` 中依次生成独立服务和当前主机的桌面产物，并最后统一生成根 `dist/SHA256SUMS`。所有发布目标在清除和重建 `dist/` 前运行 `scripts/require-clean-release.sh`：工作区只要存在已修改、未跟踪或未忽略文件就默认拒绝，避免把未提交源码编译进标记为 HEAD 的产物。需要开发态临时构建请使用 `make build`/`make dev` 等非发布命令，不要绕过发布门禁。macOS 使用 `wails build -clean -trimpath`；Windows 使用 `wails build -clean -trimpath -webview2 embed`，两个桌面目标都会校验 `frontend/wailsjs` 无生成漂移。Windows 桌面应用不在 macOS/Linux 上伪装成已打包产物：脚本会立即失败并提示使用原生 Windows CI 任务。
 
 独立服务通过 `CGO_ENABLED=0` 构建 `darwin/arm64`、`darwin/amd64`、`windows/amd64` 和 `linux/amd64`，使用 `-trimpath -buildvcs=true -ldflags "-s -w -buildid="`。相同源码、提交、工具链和锁文件可按相同命令重复构建；构建后 `go version -m` 会验证模块路径。
+macOS 发布任务在 `macos-15-intel` runner 上设置 `FLANKER_TARGET_ARCH=universal`，用 Wails 生成同时包含 arm64 与 amd64 的 universal `.app`。
 
 ## 产物布局
 
