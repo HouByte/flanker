@@ -109,6 +109,9 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 
 ## Git 协作约定
 
-- 开发可以在独立分支进行；合入 `main` 前先将分支 rebase 到当前 `main`，再使用 `git merge --ff-only` 快进合入。`main` 必须保持单线线性历史，不创建 merge commit。
-- 提交描述采用 Conventional Commits，只说明本次实际改动；不写 `M0`、`M1` 等里程碑或阶段编号，也不添加与本次改动无关的过程说明。
+- 每个逻辑改动从最新 `main` 建立 `<type>/<slug>` 分支；`type` 使用 `feat`、`fix`、`docs`、`ci`、`chore` 或 `release`，`slug` 使用小写 kebab-case。不要直接修改 `main`。
+- 每个提交只承载一个逻辑改动，使用英文 Conventional Commits：祈使句、标题不超过 72 字符、不加结尾句号；只说明实际改动，不写 `M0`、`M1` 等里程碑或阶段编号。
+- 每个提交都应保持工作树绿色：提交前运行 `make check`；涉及桌面打包、发布脚本或生成绑定时，再运行对应构建或发布校验。
+- 合入前将分支 rebase 到最新 `main` 并清理 fixup/过程性提交。本地未推送阶段使用 `git merge --ff-only` 快进合入；远端启用分支保护后通过 pull request 合入。`main` 始终是单线线性历史，不创建 merge commit。
+- 远端启用后只使用 GitHub 的 Rebase and merge；禁用 merge commit 和 squash merge，合入后自动删除分支。`main` 分支保护要求当前 CI 全部通过，并禁止 force-push、删除和直接推送。
 - 除非用户明确要求，不推送远端。推送前核对工作区、提交序列和远端状态；未完成或未确认的计划不得直接推送到 `main`。

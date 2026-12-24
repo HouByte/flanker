@@ -26,7 +26,15 @@ sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.0-d
 
 ## 分支与提交
 
-开发可在独立分支进行，合入 `main` 时必须保持单线线性历史：
+每个逻辑改动从最新 `main` 建立 `<type>/<slug>` 分支；`type` 使用 `feat`、`fix`、`docs`、`ci`、`chore` 或 `release`，`slug` 使用小写 kebab-case。一个分支或 PR 只处理一个逻辑改动。提交使用英文 Conventional Commits（祈使句、标题不超过 72 字符、无结尾句号），不写阶段编号或无关过程说明。
+
+提交前运行本地门禁；涉及桌面打包、发布脚本或生成绑定时，再运行对应构建或发布校验：
+
+```sh
+make check
+```
+
+合入前先将分支 rebase 到最新 `main` 并清理过程性提交：
 
 ```sh
 git switch <branch>
@@ -35,7 +43,7 @@ git switch main
 git merge --ff-only <branch>
 ```
 
-不要使用 merge commit。提交描述采用 Conventional Commits，只说明本次实际改动，不写 `M0`、`M1` 等里程碑或阶段编号。除非用户明确要求，不推送远端。
+本地未推送阶段使用快进合入。远端启用分支保护后通过 pull request 合入，只使用 GitHub 的 Rebase and merge；禁用 merge commit 和 squash merge，合入后自动删除分支。`main` 分支保护要求 CI 全部通过，并禁止 force-push、删除和直接推送。除非用户明确要求，不推送远端。
 
 ## 初始化
 
@@ -352,14 +360,13 @@ scripts/                 技能同步、MCP Inspector、秘密扫描、服务烟
 
 ## 持续集成
 
-`.github/workflows/ci.yml` 在提交和合并请求上执行：
+`.github/workflows/ci.yml` 只在 `pull_request` 上执行；同一分支的旧运行会被新提交取消。以下六个 job 是 `main` 的必需检查：
 
-- Ubuntu Go 格式、静态检查、单元/集成测试、race、秘密扫描、发布脚本/产物校验器测试、脚本语法与独立服务冒烟
-- Windows 纯 Go 内部包、`cmd/flanker-server` 与 `cmd/flanker-backup` 测试（`CGO_ENABLED=0`）
-- 前端 lint、类型检查、Vitest（含 IME、键盘流程、390px、焦点、reduced-motion）与生产构建
-- macOS 原生 Wails 桌面构建、清洁工作区门禁、绑定漂移检查、dist/SHA256SUMS 与 RELEASE.json 校验、从 dist app 运行 WKWebView 真实烟测与产物上传
-- Windows 原生 Wails 桌面构建、清洁工作区门禁、绑定漂移检查、dist/SHA256SUMS 与 RELEASE.json 校验、从 dist exe 运行 WebView2 真实烟测与产物上传
-- macOS 技能同步脚本语法、目录替换测试与符号链接校验
-- OpenAPI 3.1 契约校验与生成客户端漂移检查
+- `Go (Linux)`：格式、静态检查、单元/集成测试、race、秘密扫描、发布脚本/产物校验器测试、脚本语法与独立服务冒烟
+- `Go (Windows)`：纯 Go 内部包、`cmd/flanker-server` 与 `cmd/flanker-backup` 测试（`CGO_ENABLED=0`）
+- `Frontend`：lint、类型检查、Vitest（含 IME、键盘流程、390px、焦点、reduced-motion）与生产构建
+- `Desktop macOS`：原生 Wails 桌面构建、清洁工作区门禁、绑定漂移检查、dist/SHA256SUMS 与 RELEASE.json 校验、从 dist app 运行 WKWebView 真实烟测与产物上传
+- `Desktop Windows`：原生 Wails 桌面构建、清洁工作区门禁、绑定漂移检查、dist/SHA256SUMS 与 RELEASE.json 校验、从 dist exe 运行 WebView2 真实烟测与产物上传
+- `OpenAPI`：3.1 契约校验与生成客户端漂移检查；macOS 技能同步脚本语法、目录替换测试与符号链接校验在 `Desktop macOS` 中执行
 
 CI 不连接真实用户数据目录，也不提交任何 `docs/drafts/` 草稿文件。

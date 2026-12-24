@@ -81,14 +81,14 @@ Linux 上运行该门禁只验证独立服务和通用检查；桌面构建与�
 
 ## CI 布局
 
-`.github/workflows/ci.yml` 包含：
+`.github/workflows/ci.yml` 只在 pull request 上执行；同一分支的旧运行会被新提交取消。以下六个 job 是合入 `main` 前的必需检查：
 
-- Ubuntu Go：格式、vet、测试、race、秘密扫描、脚本语法与独立服务冒烟。
-- Windows 纯 Go：全部内部包、`cmd/flanker-server` 和 `cmd/flanker-backup` 测试，不依赖 CGO。
-- Frontend：lint、typecheck、Vitest、生产构建。
-- Desktop macOS：原生 Wails 构建、绑定漂移检查、dist 产物校验、从打包 app 运行 WKWebView 真实烟测与产物上传。
-- Desktop Windows：原生 Wails 构建、绑定漂移检查、dist 产物校验、从打包 exe 运行 WebView2 真实烟测与产物上传。
-- OpenAPI：Redocly 校验与生成客户端漂移检查。
+- `Go (Linux)`：格式、vet、测试、race、秘密扫描、脚本语法与独立服务冒烟。
+- `Go (Windows)`：全部内部包、`cmd/flanker-server` 和 `cmd/flanker-backup` 测试，不依赖 CGO。
+- `Frontend`：lint、typecheck、Vitest、生产构建。
+- `Desktop macOS`：原生 Wails 构建、技能同步校验、绑定漂移检查、dist 产物校验、从打包 app 运行 WKWebView 真实烟测与产物上传。
+- `Desktop Windows`：原生 Wails 构建、绑定漂移检查、dist 产物校验、从打包 exe 运行 WebView2 真实烟测与产物上传。
+- `OpenAPI`：Redocly 校验与生成客户端漂移检查。
 
 macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交互式 WebView，对应 job 会以可诊断日志和非零退出码失败。
 
