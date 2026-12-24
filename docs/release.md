@@ -58,6 +58,8 @@ dist/
     SHA256SUMS
 ```
 
+当前桌面分发使用便携产物，不生成安装器：macOS 输出 `.app` 应用包及 ZIP，Windows 输出单个 `flanker.exe`；独立服务输出各目标平台的裸二进制。DMG/PKG、MSI/NSIS 等安装器尚未实现。
+
 `RELEASE.json` 记录版本、组件、目标 OS/架构、产物文件名、SHA-256、提交短/长 SHA、提交时间和 Go/Node 版本。每个目标目录和 `dist/` 根都有 `SHA256SUMS`；`scripts/verify-release-artifacts.mjs` 会校验每一条哈希、`RELEASE.json` 中的 artifact/archive 哈希、版本和当前 HEAD commit。打包脚本成功后自动运行该校验，`check-release` 也会再次校验。`dist/` 不提交到版本控制。
 
 ## 发布门禁
