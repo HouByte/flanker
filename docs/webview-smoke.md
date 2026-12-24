@@ -65,7 +65,7 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 
 ## CI 与诊断
 
-CI 在 `macos-latest` 和 `windows-latest` 分别执行原生 Wails 构建与冒烟。两个任务都会打印操作系统信息；烟测日志输出 WebView 报告中的检查布尔值，不包含 API Key 或其他 Secret。
+CI 在 `macos-15` 和 `windows-latest` 分别执行原生 Wails 构建与冒烟。两个任务都会打印操作系统信息；烟测日志输出 WebView 报告中的检查布尔值，不包含 API Key 或其他 Secret。
 
 如果托管 runner 没有可用的交互式 WebView/桌面会话，应用可能无法启动或无法收到脚本报告；该 job 会失败并保留应用标准错误日志，而不是静默跳过。检查要点：
 
