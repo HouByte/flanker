@@ -16,6 +16,16 @@ cd "$ROOT"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/flanker-webview-smoke.XXXXXX")"
 chmod 700 "$TMP_ROOT"
 APP_PID=""
+remove_temp_tree() {
+  attempts=0
+  while [ -e "$1" ] && [ "$attempts" -lt 10 ]; do
+    attempts=$((attempts + 1))
+    rm -rf "$1" 2>/dev/null || true
+    [ ! -e "$1" ] && return 0
+    sleep 1
+  done
+  [ ! -e "$1" ]
+}
 cleanup() {
   if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then
     kill -TERM "$APP_PID" 2>/dev/null || true
@@ -28,7 +38,7 @@ cleanup() {
     fi
     wait "$APP_PID" 2>/dev/null || true
   fi
-  rm -rf "$TMP_ROOT"
+  remove_temp_tree "$TMP_ROOT" || true
 }
 trap cleanup EXIT INT TERM
 
@@ -143,8 +153,7 @@ if [ ! -d "$PROFILE_DIR" ]; then
   echo "webview smoke: temporary WebView profile directory disappeared before cleanup" >&2
   exit 1
 fi
-rm -rf "$PROFILE_DIR" "$DATA_DIR"
-if [ -e "$PROFILE_DIR" ] || [ -e "$DATA_DIR" ]; then
+if ! remove_temp_tree "$PROFILE_DIR" || ! remove_temp_tree "$DATA_DIR"; then
   echo "webview smoke: failed to clean temporary profile or data directory" >&2
   exit 1
 fi
