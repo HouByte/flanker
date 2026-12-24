@@ -98,11 +98,10 @@ export interface Todo {
   closed_at_ms: number | null;
   deleted_at_ms: number | null;
   tags: Tag[];
-}
-
-export interface TodoDetail extends Todo {
   links?: TodoLink[];
 }
+
+export interface TodoDetail extends Todo {}
 
 export interface TodoActivity {
   id: string;
@@ -337,6 +336,7 @@ export interface WorkbenchClient {
   setFeatureEnabled(input: SetFeatureEnabledInput): Promise<SettingsCommandResult>;
   rotateFeatureKey(input: RotateFeatureKeyInput): Promise<SettingsCommandResult>;
   copyText(text: string): Promise<void>;
+  openExternalURL(url: string): Promise<void>;
 
   subscribe(listener: (batch: EventBatch) => void): () => void;
   subscribeConnection(listener: (state: ConnectionState) => void): () => void;

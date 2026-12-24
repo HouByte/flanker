@@ -130,6 +130,9 @@ export interface TodoController {
   activitiesError: string | null;
   reloadActivities: () => Promise<void>;
   addComment: (body: string) => Promise<Todo>;
+  openExternalURL: (url: string) => Promise<void>;
+  addWebsiteLink: (url: string, label?: string | null) => Promise<void>;
+  removeWebsiteLink: (linkId: string) => Promise<void>;
   pendingTodoIds: string[];
   todoErrors: Record<string, string>;
   undo: TodoUndoState | null;
@@ -184,7 +187,8 @@ type IdempotencyAction =
   | "todo.complete"
   | "todo.reopen"
   | "todo.reopen.undo"
-  | "todo.add_activity";
+  | "todo.add_activity"
+  | "todo.link";
 
 interface CachedIdempotencyKey {
   key: string;
@@ -240,9 +244,7 @@ function isNotFoundError(error: unknown): boolean {
 }
 
 function todoFromDetail(detail: TodoDetail): Todo {
-  const { links, ...todo } = detail;
-  void links;
-  return todo;
+  return { ...detail };
 }
 
 function makeQuerySignature(
@@ -535,10 +537,15 @@ export function useTodoController({
 
   const replaceTodoInList = useCallback(
     (todo: Todo | TodoDetail) => {
-      const plain = todoFromDetail(todo);
+      const incoming = todoFromDetail(todo);
       const existing = todosRef.current;
-      if (existing.some((item) => item.id === plain.id)) {
-        setTodosState(existing.map((item) => (item.id === plain.id ? plain : item)));
+      const current = existing.find((item) => item.id === incoming.id);
+      if (current) {
+        const next =
+          incoming.links === undefined && current.links !== undefined
+            ? { ...incoming, links: current.links }
+            : incoming;
+        setTodosState(existing.map((item) => (item.id === next.id ? next : item)));
       }
     },
     [setTodosState],
@@ -1482,17 +1489,23 @@ export function useTodoController({
     [persistCacheNow, refreshIncompleteCount, setTodosState],
   );
 
-  const commitServerTodo = useCallback(
-    (todo: Todo) => {
-      const links = selectedDetailRef.current?.links ?? [];
-      const detail: TodoDetail = { ...todo, links };
+  const commitServerDetail = useCallback(
+    (detail: TodoDetail) => {
       setSelectedDetail(detail);
-      replaceTodoInList(todo);
+      replaceTodoInList(detail);
       if (cacheEligibleRef.current) {
         persistCacheNow({ todos: todosRef.current });
       }
     },
     [persistCacheNow, replaceTodoInList, setSelectedDetail],
+  );
+
+  const commitServerTodo = useCallback(
+    (todo: Todo) => {
+      const links = selectedDetailRef.current?.links ?? [];
+      commitServerDetail({ ...todo, links });
+    },
+    [commitServerDetail],
   );
 
   const applyTagTransformToLocalData = useCallback(
@@ -2555,6 +2568,98 @@ export function useTodoController({
     ],
   );
 
+  const openExternalURL = useCallback(async (url: string): Promise<void> => {
+    const currentClient = clientRef.current;
+    if (!currentClient) {
+      throw new Error("本地服务尚未连接");
+    }
+    try {
+      await currentClient.openExternalURL(url);
+    } catch (error) {
+      notifyRef.current(errorMessage(error));
+      throw error;
+    }
+  }, []);
+
+  const addWebsiteLink = useCallback(
+    async (url: string, label?: string | null): Promise<void> => {
+      const currentClient = clientRef.current;
+      const todoId = selectedIdRef.current;
+      const detail = selectedDetailRef.current;
+      if (!currentClient || !todoId || !detail) {
+        throw new Error("没有选中的待办");
+      }
+      const payload = {
+        relation: "related",
+        target_type: "url",
+        target_id: url,
+        label_snapshot: label?.trim() || null,
+      };
+      const key = getIdempotencyKey("todo.link", todoId, detail.revision, payload);
+      try {
+        const result = await currentClient.linkTodo(
+          {
+            todo_id: todoId,
+            expected_revision: detail.revision,
+            ...payload,
+          },
+          { idempotencyKey: key },
+        );
+        clearIdempotencyKey("todo.link", todoId, key);
+        const links = [...(selectedDetailRef.current?.links ?? []), result.link];
+        commitServerDetail({ ...result.todo, links });
+        void refreshActivities(todoId);
+        setRefreshNonce((value) => value + 1);
+        notifyRef.current("已添加网站链接");
+      } catch (error) {
+        releaseIdempotencyKeyAfterError("todo.link", todoId, key, error);
+        if (isRevisionConflict(error)) {
+          await handleRevisionConflict(detail.revision);
+        }
+        throw error;
+      }
+    },
+    [
+      clearIdempotencyKey,
+      commitServerDetail,
+      getIdempotencyKey,
+      handleRevisionConflict,
+      refreshActivities,
+      releaseIdempotencyKeyAfterError,
+    ],
+  );
+
+  const removeWebsiteLink = useCallback(
+    async (linkId: string): Promise<void> => {
+      const currentClient = clientRef.current;
+      const todoId = selectedIdRef.current;
+      const detail = selectedDetailRef.current;
+      if (!currentClient || !todoId || !detail) {
+        throw new Error("没有选中的待办");
+      }
+      try {
+        const result = await currentClient.unlinkTodo({
+          todo_id: todoId,
+          link_id: linkId,
+          expected_revision: detail.revision,
+        });
+        const links = (selectedDetailRef.current?.links ?? []).filter(
+          (link) => link.id !== result.removed_link_id,
+        );
+        commitServerDetail({ ...result.todo, links });
+        void refreshActivities(todoId);
+        setRefreshNonce((value) => value + 1);
+        notifyRef.current("已移除链接");
+      } catch (error) {
+        if (isRevisionConflict(error)) {
+          await handleRevisionConflict(detail.revision);
+        }
+        throw error;
+      }
+    },
+    [commitServerDetail, handleRevisionConflict, refreshActivities],
+  );
+
   useEffect(() => {
     handleEventBatchRef.current = (batch: EventBatch) => {
     if (!workspaceId || batch.workspace_id !== workspaceId) {
@@ -2753,6 +2858,9 @@ export function useTodoController({
     activitiesError,
     reloadActivities: reloadSelectedActivities,
     addComment,
+    openExternalURL,
+    addWebsiteLink,
+    removeWebsiteLink,
     pendingTodoIds,
     todoErrors,
     undo,

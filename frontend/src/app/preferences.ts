@@ -7,7 +7,10 @@ import {
   type WorkbenchView,
 } from "./navigation";
 
+export type ThemeMode = "system" | "light" | "dark";
+
 export interface WorkbenchPreferences {
+  theme: ThemeMode;
   navCollapsed: boolean;
   conversationCollapsed: boolean;
   settingsCollapsed: boolean;
@@ -19,6 +22,7 @@ export interface WorkbenchPreferences {
 export const PREFERENCES_STORAGE_KEY = "flanker.workbench.preferences.v1";
 
 export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
+  theme: "system",
   navCollapsed: false,
   conversationCollapsed: false,
   settingsCollapsed: false,
@@ -49,6 +53,10 @@ function pickBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return value === "system" || value === "light" || value === "dark";
+}
+
 export function loadPreferences(storage?: Storage): WorkbenchPreferences {
   const target = resolveStorage(storage);
   if (!target) {
@@ -65,6 +73,7 @@ export function loadPreferences(storage?: Storage): WorkbenchPreferences {
       return { ...DEFAULT_PREFERENCES };
     }
     return {
+      theme: isThemeMode(parsed.theme) ? parsed.theme : DEFAULT_PREFERENCES.theme,
       navCollapsed: pickBoolean(parsed.navCollapsed, DEFAULT_PREFERENCES.navCollapsed),
       conversationCollapsed: pickBoolean(
         parsed.conversationCollapsed,

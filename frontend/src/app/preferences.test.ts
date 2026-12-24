@@ -14,6 +14,7 @@ import {
 describe("workbench preferences", () => {
   it("returns todos and general as defaults when no saved value exists", () => {
     expect(loadPreferences()).toEqual(DEFAULT_PREFERENCES);
+    expect(DEFAULT_PREFERENCES.theme).toBe("system");
     expect(DEFAULT_PREFERENCES.activeView).toBe("todos");
     expect(DEFAULT_PREFERENCES.previousWorkbenchView).toBe("todos");
     expect(DEFAULT_PREFERENCES.selectedSettingsCategory).toBe("general");
@@ -30,6 +31,7 @@ describe("workbench preferences", () => {
     window.localStorage.setItem(
       PREFERENCES_STORAGE_KEY,
       JSON.stringify({
+        theme: "dark",
         navCollapsed: "yes",
         conversationCollapsed: true,
         settingsCollapsed: 1,
@@ -40,6 +42,7 @@ describe("workbench preferences", () => {
     );
 
     expect(loadPreferences()).toEqual({
+      theme: "dark",
       navCollapsed: false,
       conversationCollapsed: true,
       settingsCollapsed: false,
@@ -53,6 +56,7 @@ describe("workbench preferences", () => {
     window.localStorage.setItem(
       PREFERENCES_STORAGE_KEY,
       JSON.stringify({
+        theme: "unknown",
         navCollapsed: true,
         conversationCollapsed: true,
         settingsCollapsed: true,
@@ -63,6 +67,7 @@ describe("workbench preferences", () => {
     );
 
     expect(loadPreferences()).toEqual({
+      theme: "system",
       navCollapsed: true,
       conversationCollapsed: true,
       settingsCollapsed: true,
@@ -93,6 +98,7 @@ describe("workbench preferences", () => {
 
   it("round-trips available preferences and collapse flags", () => {
     const preferences: WorkbenchPreferences = {
+      theme: "light",
       navCollapsed: true,
       conversationCollapsed: true,
       settingsCollapsed: true,

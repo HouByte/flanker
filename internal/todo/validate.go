@@ -303,7 +303,7 @@ func canDeleteTodo(actor identity.Actor) bool {
 }
 
 func canManageTags(actor identity.Actor) bool {
-	return actor.Type == identity.ActorUser || actor.Type == identity.ActorSystem
+	return actor.Type == identity.ActorUser || actor.Type == identity.ActorSystem || actor.Type == identity.ActorMCPClient
 }
 
 func isMillisecond(t time.Time) bool {

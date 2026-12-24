@@ -430,7 +430,7 @@ func TestM2MutationCleansExpiredIdempotency(t *testing.T) {
 	}
 }
 
-func TestM2NonUserActorsCannotCreateTagsViaTodoCreate(t *testing.T) {
+func TestM2TagCreationActorBoundaries(t *testing.T) {
 	h := newM2Harness(t)
 	ctx := context.Background()
 	if _, err := h.tagService.Ensure(ctx, h.principal, []string{"existing"}); err != nil {
@@ -441,14 +441,23 @@ func TestM2NonUserActorsCannotCreateTagsViaTodoCreate(t *testing.T) {
 		actor := h.principal
 		actor.Actor = identity.Actor{Type: actorType, ID: string(actorType) + "-tag-test"}
 		newTag := "new-" + string(actorType)
+		canCreate := actorType == identity.ActorMCPClient
 
-		if _, err := h.todoService.Create(ctx, actor, todo.CreateInput{
-			Title: "Service denied " + string(actorType), TagNames: []string{newTag},
-		}); !errors.Is(err, platform.ErrForbidden) {
+		_, err := h.todoService.Create(ctx, actor, todo.CreateInput{
+			Title: "Service create " + string(actorType), TagNames: []string{newTag},
+		})
+		if canCreate && err != nil {
+			t.Fatalf("Service Create(%s) error = %v, want nil", actorType, err)
+		}
+		if !canCreate && !errors.Is(err, platform.ErrForbidden) {
 			t.Fatalf("Service Create(%s) error = %v, want forbidden", actorType, err)
 		}
-		if got := queryInt(t, h.testEnv, `SELECT count(*) FROM tags WHERE normalized_key = ?`, newTag); got != 0 {
-			t.Fatalf("Service Create(%s) created %d new tags", actorType, got)
+		wantTags := 0
+		if canCreate {
+			wantTags = 1
+		}
+		if got := queryInt(t, h.testEnv, `SELECT count(*) FROM tags WHERE normalized_key = ?`, newTag); got != wantTags {
+			t.Fatalf("Service Create(%s) created %d tags, want %d", actorType, got, wantTags)
 		}
 
 		existingAttachment, err := h.todoService.Create(ctx, actor, todo.CreateInput{
@@ -461,17 +470,26 @@ func TestM2NonUserActorsCannotCreateTagsViaTodoCreate(t *testing.T) {
 			t.Fatalf("existing tag attachment = %+v", existingAttachment.Tags)
 		}
 
-		denied := invokeM2(t, h.gateway, actor, gateway.Request{
+		gatewayTag := "gateway-" + string(actorType)
+		created := invokeM2(t, h.gateway, actor, gateway.Request{
 			RequestID: "req_" + string(actorType) + "_tag_create", WorkspaceID: h.principal.WorkspaceID().String(),
 			Capability: todo.CapabilityTodoCreate,
 			Input: inputJSON(t, map[string]any{
-				"title": "Gateway denied " + string(actorType), "tag_names": []string{"gateway-" + string(actorType)},
+				"title": "Gateway create " + string(actorType), "tag_names": []string{gatewayTag},
 			}),
 			IdempotencyKey: "gateway-" + string(actorType) + "-key",
 		})
-		mustGatewayError(t, denied, gateway.CodePermissionDenied)
-		if got := queryInt(t, h.testEnv, `SELECT count(*) FROM tags WHERE normalized_key = ?`, "gateway-"+string(actorType)); got != 0 {
-			t.Fatalf("gateway Create(%s) created %d new tags", actorType, got)
+		wantGatewayTags := 0
+		if canCreate {
+			if created.Error != nil {
+				t.Fatalf("gateway Create(%s) error = %+v", actorType, created.Error)
+			}
+			wantGatewayTags = 1
+		} else {
+			mustGatewayError(t, created, gateway.CodePermissionDenied)
+		}
+		if got := queryInt(t, h.testEnv, `SELECT count(*) FROM tags WHERE normalized_key = ?`, gatewayTag); got != wantGatewayTags {
+			t.Fatalf("gateway Create(%s) created %d tags, want %d", actorType, got, wantGatewayTags)
 		}
 
 		allowed := invokeM2(t, h.gateway, actor, gateway.Request{

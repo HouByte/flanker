@@ -192,6 +192,7 @@ type Todo struct {
 	ClosedAt           *time.Time
 	DeletedAt          *time.Time
 	Tags               []Tag
+	Links              []Link
 }
 
 // CreateInput describes a new Todo.

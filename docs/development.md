@@ -75,7 +75,7 @@ make release-check
 
 根目录 `main.go` 是 Wails CLI 构建所需的最小入口，`cmd/flanker/main.go` 提供同等的独立可执行入口，两者复用 `internal/desktop`。
 
-`frontend/wailsjs/` 是 Wails 自动生成的绑定目录。修改绑定到前端的 Go 方法或模型后，运行 `make build` 重新生成并提交生成结果。前端只通过 `frontend/src/workbench/wailsClient.ts` 对应的稳定客户端接口访问 Wails，不在组件中直接调用生成方法。
+`frontend/wailsjs/` 是 Wails 自动生成的绑定目录。修改绑定到前端的 Go 方法或模型后，运行 `make build` 重新生成并提交生成结果。前端只通过 `frontend/src/workbench/wailsClient.ts` 对应的稳定客户端接口访问 Wails，不在组件中直接调用生成方法。Todo 网站链接通过 `WorkbenchClient.openExternalURL` 调用 Wails `BrowserOpenURL`，由系统默认浏览器打开，组件不直接访问运行时绑定。
 
 本地数据库备份命令为 `cmd/flanker-backup`，支持 `create`、`verify` 和 `restore`。恢复前必须停止桌面端和独立服务，完整操作与回滚规则见 [backup-restore.md](backup-restore.md)。
 
@@ -136,7 +136,7 @@ data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","agg
 
 MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
 
-MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。每个 API Key 绑定一个 Workspace，不同 Workspace 使用不同 Key；MCP 工具参数和资源 URI 不携带 `workspace_id`，Workspace 由认证 Grant 自动确定。桌面端设置中的「MCP 服务」开关默认关闭；开启后由 `internal/desktop` 启动本机服务，并跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`，Actor ID 是服务端 Grant 的稳定非秘密 SHA-256 指纹；`todo_create` 未显式指定来源时默认 `source_type=mcp` 并使用同一指纹作为 `source_id`，因此 `created_by_*`、活动与审计都记录 `mcp_client`。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
+MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。每个 API Key 绑定一个 Workspace，不同 Workspace 使用不同 Key；MCP 工具参数和资源 URI 不携带 `workspace_id`，Workspace 由认证 Grant 自动确定。桌面端设置中的「MCP 服务」开关默认关闭；开启后由 `internal/desktop` 启动本机服务，并跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`。服务端从 MCP 初始化握手的 `clientInfo` 提取可读客户端名称，并与 Grant 的稳定非秘密 SHA-256 指纹组合成 Actor ID；`todo_create` 的来源字段由服务端强制写入 `source_type=mcp` 与同一身份，工具参数不接受 `source_type` 或 `source_id`。MCP 可创建、重命名、合并和删除标签，也可在创建 Todo 时自动建标签，并通过 `todo_replace_tags` 替换 Todo 的标签集合。界面仅展示 Codex、Claude Code 等可读名称，不展示指纹；客户端名称为握手自报，不是强身份认证。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
 
 | MCP 工具 | 对应能力 | 必需 Scope | 幂等 |
 |---|---|---|---|
@@ -148,6 +148,13 @@ MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal、Wor
 | `todo_reopen` | `todo.reopen` | `workspace.todo.complete` | 可选 |
 | `todo_list_tags` | `todo.search_tags` | `workspace.tag.read` | 无 |
 | `todo_add_activity` | `todo.add_activity` | `workspace.todo.write` | 必需 |
+| `todo_create_tag` | `todo.create_tag` | `workspace.tag.write` | 可选 |
+| `todo_rename_tag` | `todo.rename_tag` | `workspace.tag.write` | 可选 |
+| `todo_merge_tags` | `todo.merge_tags` | `workspace.tag.write` | 可选 |
+| `todo_delete_tag` | `todo.delete_tag` | `workspace.tag.write` | 可选 |
+| `todo_replace_tags` | `todo.replace_tags` | `workspace.todo.write` | 可选 |
+| `todo_link` | `todo.link` | `workspace.todo.write` | 必需；网站链接使用 `target_type=url` 与 `http(s)` URL |
+| `todo_unlink` | `todo.unlink` | `workspace.todo.write` | 可选 |
 
 工具成功结果同时提供 JSON `content` 与 `structuredContent`；错误使用 `isError: true` 返回稳定 `code`、`message`、`field`、`current_revision`、`errors`，不暴露内部错误。工具发现结果在 `_meta["io.flanker/descriptor"]` 中附带对应能力描述、必需与条件 Scope、幂等要求、允许 Actor、事件和输出 Schema。
 

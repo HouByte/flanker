@@ -481,6 +481,9 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 		if err := attachTags(ctx, tx, query.WorkspaceID, items); err != nil {
 			return err
 		}
+		if err := attachLinks(ctx, tx, query.WorkspaceID, items); err != nil {
+			return err
+		}
 		result = todo.ListResult{Items: items, HasMore: hasMore}
 		return nil
 	})

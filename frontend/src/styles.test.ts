@@ -14,7 +14,9 @@ function zIndexValues(selector: string): number[] {
 
 describe("workbench visual tokens", () => {
   it("uses cool-neutral light tokens and keeps dark tokens unchanged", () => {
-    expect(css).toContain("color-scheme: light dark;");
+    expect(css).toContain("color-scheme: light;");
+    expect(css).toContain(':root[data-theme="dark"]');
+    expect(css).toContain(':root:not([data-theme="light"])');
     expect(css).toContain("--bg: #ffffff;");
     expect(css).toContain("--sidebar: #f3f3f4;");
     expect(css).toContain("--surface: #ffffff;");
@@ -59,11 +61,12 @@ describe("workbench visual tokens", () => {
     expect(css).not.toMatch(/\.connection-pill\[data-state="ready"\]/);
   });
 
-  it("excludes forbidden visual effects, easing, keyframes and manual theme state", () => {
+  it("excludes forbidden visual effects, easing and keyframes while supporting theme overrides", () => {
     expect(css).not.toMatch(/gradient|glow|purple|neon/i);
     expect(css).not.toMatch(/ease-in/i);
     expect(css).not.toMatch(/@keyframes|animation\s*:/i);
-    expect(css).not.toContain("data-theme");
+    expect(css).toContain(':root[data-theme="dark"]');
+    expect(css).toContain(':root:not([data-theme="light"])');
   });
 
   it("keeps settings in a single column with 51x31 iOS-style switches", () => {
@@ -97,6 +100,15 @@ describe("workbench visual tokens", () => {
     expect(css).toMatch(
       /\.workbench\.nav-collapsed \.rail-collapse\s*\{[^}]*margin-left: 0;/s,
     );
+  });
+
+  it("styles website links as clickable text with a hover color change", () => {
+    expect(css).toMatch(/\.todo-website-link\s*\{[^}]*color:\s*var\(--action\);/s);
+    expect(css).toMatch(/\.todo-website-link:hover\s*\{[^}]*color:\s*var\(--action-strong\);/s);
+    expect(css).toMatch(/\.todo-row-title-link:hover\s*\{[^}]*color:\s*var\(--action-strong\);/s);
+    expect(css).toMatch(/\.todo-row-meta-link\s*\{[^}]*color:\s*var\(--action\);/s);
+    expect(css).toMatch(/\.todo-row-meta-link:hover\s*\{[^}]*color:\s*var\(--action-strong\);/s);
+    expect(css).toMatch(/\.todo-link-list li\.todo-website-link-row\s*\{[^}]*flex-direction:\s*row;/s);
   });
 
   it("keeps Todo controls compact and uses non-overlapping 44px coarse-pointer layout units", () => {

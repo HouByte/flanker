@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Todo } from "../workbench/client";
 import {
+  activityActorLabel,
   buildUpdateTodoInput,
   draftFromTodo,
   epochDayFromParts,
   epochDayForTimestamp,
   formatDateTime,
+  formatSourceSummary,
   groupTodos,
+  isWebsiteLink,
+  normalizeWebsiteURL,
+  websiteLinkLabel,
   isDraftDirty,
   msFromDatetimeInput,
   parseQuickCreateText,
@@ -51,6 +56,48 @@ describe("Todo presentation helpers", () => {
     });
     expect(parseQuickCreateText("#only-tag")).toEqual({ title: "", tagNames: ["only-tag"] });
     expect(parseQuickCreateText("Title #")).toEqual({ title: "Title #", tagNames: [] });
+  });
+
+
+  it("shows MCP client names instead of legacy grant fingerprints", () => {
+    const fingerprint = "3b757fd1818b5821268627e690ac740d344629238378abfa8f68ed436be6534e";
+    expect(
+      formatSourceSummary(
+        makeTodo({
+          source_type: "mcp",
+          source_id: `mcp_client:Codex:${fingerprint}`,
+        }),
+      ),
+    ).toBe("MCP · Codex");
+    expect(formatSourceSummary(makeTodo({ source_type: "mcp", source_id: fingerprint }))).toBe("MCP");
+    expect(activityActorLabel("mcp_client", `mcp_client:Claude Code:${fingerprint}`)).toBe(
+      "MCP 客户端 · Claude Code",
+    );
+    expect(activityActorLabel("mcp_client", fingerprint)).toBe("MCP 客户端");
+  });
+
+  it("normalizes website links and derives readable link text", () => {
+    expect(normalizeWebsiteURL("example.com/docs?q=1")).toBe("https://example.com/docs?q=1");
+    expect(normalizeWebsiteURL("http://localhost:3000/todo")).toBe("http://localhost:3000/todo");
+    expect(normalizeWebsiteURL("javascript:alert(1)")).toBeNull();
+    expect(normalizeWebsiteURL("ftp://example.com/file")).toBeNull();
+    expect(normalizeWebsiteURL("https://user:secret@example.com")).toBeNull();
+    const link = {
+      id: "link_1",
+      workspace_id: "ws_1",
+      todo_id: "todo_1",
+      relation: "related",
+      target_type: "url",
+      target_id: "https://example.com/docs?q=1",
+      target_revision: null,
+      label_snapshot: null,
+      created_by_type: "user",
+      created_by_id: "user_1",
+      created_at_ms: 1,
+    };
+    expect(isWebsiteLink(link)).toBe(true);
+    expect(websiteLinkLabel(link)).toBe("example.com/docs?q=1");
+    expect(websiteLinkLabel({ ...link, label_snapshot: "接口文档" })).toBe("接口文档");
   });
 
   it("groups Todos deterministically in the workspace timezone", () => {

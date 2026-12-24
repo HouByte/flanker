@@ -55,6 +55,7 @@ type Runtime interface {
 	Stop(ctx context.Context, featureID string) error
 	UpdateKey(ctx context.Context, workspaceID platform.ID, featureID, oldKey, newKey string) error
 	Status(workspaceID platform.ID, featureID string) RuntimeInfo
+	Endpoint(featureID string) string
 }
 
 // FeatureView is one generic settings row returned to the Wails client.
@@ -231,14 +232,21 @@ func (s *Service) Snapshot(workspaceID platform.ID) Snapshot {
 			Description:  definition.description,
 			Enabled:      enabled,
 			Status:       FeatureStopped,
-			APIKey:       "",
-			CanRotateKey: definition.managesKey,
+			CanRotateKey: definition.managesKey && enabled,
 		}
-		if definition.managesKey {
+		if definition.managesKey && enabled {
 			view.APIKey = s.state.APIKeys[workspaceID.String()]
 		}
 		if enabled {
-			view.Status, view.Endpoint, view.Error = s.statusLocked(workspaceID, definition.id)
+			if runtime := s.runtimes[definition.id]; runtime != nil {
+				view.Endpoint = runtime.Endpoint(definition.id)
+			}
+			status, endpoint, message := s.statusLocked(workspaceID, definition.id)
+			view.Status = status
+			if endpoint != "" {
+				view.Endpoint = endpoint
+			}
+			view.Error = message
 		}
 		features = append(features, view)
 	}

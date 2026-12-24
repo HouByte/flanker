@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { trapFocusInContainer } from "../app/focus";
@@ -19,6 +20,9 @@ import {
   activityActorLabel,
   formatSourceSummary,
   normalizeTagName,
+  normalizeWebsiteURL,
+  websiteLinkLabel,
+  websiteLinkURL,
   priorityLabel,
   statusLabel,
   todoSummary,
@@ -68,6 +72,11 @@ export function TodoInspector({
   const [activeTagOptionId, setActiveTagOptionId] = useState<string | null>(null);
   const [tagInputError, setTagInputError] = useState<string | null>(null);
   const [tagCreating, setTagCreating] = useState(false);
+  const [websiteLinkInput, setWebsiteLinkInput] = useState("");
+  const [websiteLinkName, setWebsiteLinkName] = useState("");
+  const [websiteLinkSubmitting, setWebsiteLinkSubmitting] = useState(false);
+  const [removingLinkId, setRemovingLinkId] = useState<string | null>(null);
+  const [websiteLinkError, setWebsiteLinkError] = useState<string | null>(null);
   const tagRequestSeqRef = useRef(0);
   const tagSearchAbortRef = useRef<AbortController | null>(null);
   const tagCreateAttemptRef = useRef<{ raw: string; key: string } | null>(null);
@@ -127,6 +136,52 @@ export function TodoInspector({
   const selectedId = controller.selectedId;
   const closed = detail?.status === "done" || detail?.status === "canceled";
   const pending = selectedId ? controller.pendingTodoIds.includes(selectedId) : false;
+  const websiteLinks = detail?.links?.filter((link) => websiteLinkURL(link) !== null) ?? [];
+  const otherLinks =
+    detail?.links?.filter((link) => websiteLinkURL(link) === null) ?? [];
+  const linksLocked = controller.draftDirty || controller.saving || controller.conflict !== null;
+
+  const openWebsiteLink = async (url: string) => {
+    setWebsiteLinkError(null);
+    try {
+      await controller.openExternalURL(url);
+    } catch (error) {
+      setWebsiteLinkError(inspectorError(error));
+    }
+  };
+
+  const addWebsiteLink = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const normalized = normalizeWebsiteURL(websiteLinkInput);
+    if (!normalized) {
+      setWebsiteLinkError("请输入 http:// 或 https:// 开头的网站链接");
+      return;
+    }
+    setWebsiteLinkError(null);
+    setWebsiteLinkSubmitting(true);
+    try {
+      await controller.addWebsiteLink(normalized, websiteLinkName.trim() || null);
+      setWebsiteLinkInput("");
+      setWebsiteLinkName("");
+    } catch (error) {
+      setWebsiteLinkError(inspectorError(error));
+    } finally {
+      setWebsiteLinkSubmitting(false);
+    }
+  };
+
+  const removeWebsiteLink = async (linkId: string) => {
+    setWebsiteLinkError(null);
+    setRemovingLinkId(linkId);
+    try {
+      await controller.removeWebsiteLink(linkId);
+    } catch (error) {
+      setWebsiteLinkError(inspectorError(error));
+    } finally {
+      setRemovingLinkId(null);
+    }
+  };
+
   const normalizedTagInput = normalizeTagName(tagInput);
   const exactExistingTag = normalizedTagInput
     ? controller.tags.find((tag) => tag.normalized_key === normalizedTagInput.key)
@@ -376,6 +431,93 @@ export function TodoInspector({
               </div>
             </section>
           )}
+
+          <section className="todo-inspector-section" aria-labelledby="todo-links-title">
+            <div className="todo-section-heading">
+              <h3 id="todo-links-title">网站链接</h3>
+              {websiteLinks.length > 0 && (
+                <span className="todo-section-count">{websiteLinks.length} 条</span>
+              )}
+            </div>
+            {websiteLinks.length > 0 && (
+              <ul className="todo-link-list">
+                {websiteLinks.map((link) => {
+                  const label = websiteLinkLabel(link);
+                  return (
+                    <li className="todo-website-link-row" key={link.id}>
+                      <a
+                        className="todo-website-link"
+                        href={websiteLinkURL(link) ?? undefined}
+                        title={link.target_id}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          const url = websiteLinkURL(link);
+                          if (url) {
+                            void openWebsiteLink(url);
+                          }
+                        }}
+                      >
+                        {label}
+                      </a>
+                      <button
+                        className="todo-link-remove"
+                        type="button"
+                        aria-label={`移除链接：${label}`}
+                        title={linksLocked ? "保存当前修改后再移除链接" : "移除链接"}
+                        disabled={linksLocked || removingLinkId === link.id}
+                        onClick={() => void removeWebsiteLink(link.id)}
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <form className="todo-link-form" onSubmit={(event) => void addWebsiteLink(event)}>
+              <input
+                className="todo-link-url-input"
+                type="text"
+                inputMode="url"
+                aria-label="网站链接地址"
+                placeholder="粘贴网站链接，例如 example.com/docs"
+                value={websiteLinkInput}
+                disabled={linksLocked || websiteLinkSubmitting}
+                onChange={(event) => {
+                  setWebsiteLinkInput(event.target.value);
+                  setWebsiteLinkError(null);
+                }}
+              />
+              <input
+                className="todo-link-name-input"
+                type="text"
+                aria-label="链接名称（可选）"
+                placeholder="链接名称（可选）"
+                maxLength={255}
+                value={websiteLinkName}
+                disabled={linksLocked || websiteLinkSubmitting}
+                onChange={(event) => {
+                  setWebsiteLinkName(event.target.value);
+                  setWebsiteLinkError(null);
+                }}
+              />
+              <button
+                className="todo-button"
+                type="submit"
+                disabled={linksLocked || websiteLinkSubmitting || !websiteLinkInput.trim()}
+              >
+                {websiteLinkSubmitting ? "添加中…" : "添加链接"}
+              </button>
+            </form>
+            {linksLocked && (
+              <p className="todo-link-hint">保存当前修改后再添加或移除链接。</p>
+            )}
+            {websiteLinkError && (
+              <p className="todo-inline-error" role="alert">
+                {websiteLinkError}
+              </p>
+            )}
+          </section>
 
           <form
             className="todo-inspector-form"
@@ -753,14 +895,14 @@ export function TodoInspector({
             </dl>
           </section>
 
-          {detail.links && detail.links.length > 0 && (
-            <section className="todo-inspector-section" aria-labelledby="todo-links-title">
+          {otherLinks.length > 0 && (
+            <section className="todo-inspector-section" aria-labelledby="todo-references-title">
               <div className="todo-section-heading">
-                <h3 id="todo-links-title">关联引用</h3>
-                <span className="todo-section-count">{detail.links.length} 条</span>
+                <h3 id="todo-references-title">关联引用</h3>
+                <span className="todo-section-count">{otherLinks.length} 条</span>
               </div>
               <ul className="todo-link-list">
-                {detail.links.map((link) => (
+                {otherLinks.map((link) => (
                   <li key={link.id}>
                     <span className="todo-link-relation">{link.relation}</span>
                     <span className="todo-link-target">{formatLinkTarget(link)}</span>

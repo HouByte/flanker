@@ -218,7 +218,7 @@ func (t apiKeyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 
 func (h *testHarness) connectMCP(token, version string, options *mcp.ClientOptions) (*mcp.ClientSession, func()) {
 	h.t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "flanker-test-client", Version: "1.0.0"}, options)
+	client := mcp.NewClient(&mcp.Implementation{Name: "codex-mcp-client", Title: "Codex", Version: "1.0.0"}, options)
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:   h.server.URL + "/flanker/mcp",
 		HTTPClient: &http.Client{Transport: apiKeyRoundTripper{key: token}},

@@ -487,6 +487,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Tag'
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/TodoLink'
     TodoPage:
       type: object
       additionalProperties: false

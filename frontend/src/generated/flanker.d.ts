@@ -425,6 +425,7 @@ export interface components {
             due_day: number | null;
             due_kind: components["schemas"]["DueKind"];
             id: string;
+            links?: components["schemas"]["TodoLink"][];
             next_action: string | null;
             note: string | null;
             owner_user_id: string | null;

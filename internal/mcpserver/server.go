@@ -224,7 +224,7 @@ func (s *Server) newBoundServer(grant auth.Grant) *boundServer {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name: "flanker", Version: "0.1.0",
 	}, &mcp.ServerOptions{
-		Instructions: "FLANKER Todo tools and resources. The authenticated access key selects the Workspace; do not pass workspace_id. Mutations require expected_revision and honor capability idempotency rules.",
+		Instructions: "FLANKER workspace MCP server. Use the exposed tool descriptions, input schemas, and resource templates as the API documentation.",
 		Logger:       s.logger,
 		Capabilities: &mcp.ServerCapabilities{
 			Tools:     &mcp.ToolCapabilities{},
@@ -273,6 +273,7 @@ func (s *Server) newBoundServer(grant auth.Grant) *boundServer {
 func (s *Server) invoke(
 	ctx context.Context,
 	grant auth.Grant,
+	clientID string,
 	capabilityName string,
 	workspaceID string,
 	input []byte,
@@ -283,7 +284,7 @@ func (s *Server) invoke(
 	if len(encoded) == 0 {
 		encoded = []byte(`{}`)
 	}
-	return s.invoker.InvokeAuthorized(ctx, mcpPrincipal(grant), grant.Scopes, gateway.Request{
+	return s.invoker.InvokeAuthorized(ctx, mcpPrincipal(grant, clientID), grant.Scopes, gateway.Request{
 		RequestID:      requestID,
 		WorkspaceID:    workspaceID,
 		Capability:     capabilityName,
@@ -292,14 +293,10 @@ func (s *Server) invoke(
 	})
 }
 
-func mcpPrincipal(grant auth.Grant) identity.Principal {
+func mcpPrincipal(grant auth.Grant, clientID string) identity.Principal {
 	principal := grant.Principal
-	principal.Actor = identity.Actor{Type: identity.ActorMCPClient, ID: mcpClientID(grant)}
+	principal.Actor = identity.Actor{Type: identity.ActorMCPClient, ID: clientID}
 	return principal
-}
-
-func mcpClientID(grant auth.Grant) string {
-	return grant.Fingerprint()
 }
 
 func (s *Server) nextRequestID() string {

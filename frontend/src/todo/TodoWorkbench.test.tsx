@@ -11,6 +11,8 @@ import type {
   DeleteTagResult,
   IdempotentRequestOptions,
   ListTodoActivitiesInput,
+  LinkResult,
+  LinkTodoInput,
   ListTodosInput,
   MergeTagsInput,
   MergeTagsResult,
@@ -23,6 +25,8 @@ import type {
   TodoDetail,
   TodoLink,
   TodoPage,
+  UnlinkResult,
+  UnlinkTodoInput,
   UpdateTodoInput,
   WorkbenchClient,
 } from "../workbench/client";
@@ -126,7 +130,11 @@ interface HarnessOptions {
 }
 
 function cloneTodo(todo: Todo): Todo {
-  return { ...todo, tags: todo.tags.map((tag) => ({ ...tag })) };
+  return {
+    ...todo,
+    tags: todo.tags.map((tag) => ({ ...tag })),
+    ...(todo.links ? { links: todo.links.map((link) => ({ ...link })) } : {}),
+  };
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -195,7 +203,10 @@ function createHarness(options: HarnessOptions = {}) {
       if (state.listError) {
         throw state.listError;
       }
-      let items = state.todos.map(cloneTodo);
+      let items = state.todos.map((todo) => ({
+        ...cloneTodo(todo),
+        links: (state.links.get(todo.id) ?? []).map((link) => ({ ...link })),
+      }));
       if (input.statuses && input.statuses.length > 0) {
         items = items.filter((item) => input.statuses?.includes(item.status));
       }
@@ -420,6 +431,84 @@ function createHarness(options: HarnessOptions = {}) {
       ]);
       return cloneTodo(updated);
     },
+    linkTodo: async (
+      input: LinkTodoInput,
+      _options: IdempotentRequestOptions,
+    ): Promise<LinkResult> => {
+      const todo = findTodo(input.todo_id);
+      checkRevision(todo, input.expected_revision);
+      const duplicate = (state.links.get(todo.id) ?? []).some(
+        (link) =>
+          link.relation === input.relation &&
+          link.target_type === input.target_type &&
+          link.target_id === input.target_id,
+      );
+      if (duplicate) {
+        throw new WorkbenchError("conflict", "Todo is already linked to that target");
+      }
+      const link: TodoLink = {
+        id: nextId("link"),
+        workspace_id: WORKSPACE_ID,
+        todo_id: todo.id,
+        relation: input.relation,
+        target_type: input.target_type,
+        target_id: input.target_id,
+        target_revision: input.target_revision ?? null,
+        label_snapshot: input.label_snapshot ?? null,
+        created_by_type: "user",
+        created_by_id: USER_ID,
+        created_at_ms: Date.now(),
+      };
+      state.links.set(todo.id, [...(state.links.get(todo.id) ?? []), link]);
+      const updated: Todo = {
+        ...todo,
+        revision: todo.revision + 1,
+        updated_at_ms: Date.now(),
+        tags: todo.tags.map((tag) => ({ ...tag })),
+      };
+      state.todos[state.todos.findIndex((item) => item.id === updated.id)] = updated;
+      state.activities.set(updated.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: updated.id,
+          kind: "link_added",
+          data: { link_id: link.id, relation: link.relation, target_type: link.target_type, target_id: link.target_id },
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(updated.id) ?? []),
+      ]);
+      return { todo: cloneTodo(updated), link: { ...link } };
+    },
+    unlinkTodo: async (input: UnlinkTodoInput): Promise<UnlinkResult> => {
+      const todo = findTodo(input.todo_id);
+      checkRevision(todo, input.expected_revision);
+      const links = state.links.get(todo.id) ?? [];
+      if (!links.some((link) => link.id === input.link_id)) {
+        throw new WorkbenchError("not_found", "Link not found");
+      }
+      state.links.set(
+        todo.id,
+        links.filter((link) => link.id !== input.link_id),
+      );
+      const updated: Todo = {
+        ...todo,
+        revision: todo.revision + 1,
+        updated_at_ms: Date.now(),
+        tags: todo.tags.map((tag) => ({ ...tag })),
+      };
+      state.todos[state.todos.findIndex((item) => item.id === updated.id)] = updated;
+      state.activities.set(updated.id, [
+        makeActivity({
+          id: nextId("activity"),
+          todo_id: updated.id,
+          kind: "link_removed",
+          data: { link_id: input.link_id, removed: true },
+          created_at_ms: Date.now(),
+        }),
+        ...(state.activities.get(updated.id) ?? []),
+      ]);
+      return { todo: cloneTodo(updated), removed_link_id: input.link_id };
+    },
     listTodoActivities: async (input: ListTodoActivitiesInput): Promise<TodoActivity[]> => {
       const items = [...(state.activities.get(input.todo_id) ?? [])];
       return items
@@ -510,7 +599,10 @@ function createHarness(options: HarnessOptions = {}) {
   const reopenTodo = vi.fn(defaults.reopenTodo);
   const replaceTodoTags = vi.fn(defaults.replaceTodoTags);
   const addTodoActivity = vi.fn(defaults.addTodoActivity);
+  const linkTodo = vi.fn(defaults.linkTodo);
+  const unlinkTodo = vi.fn(defaults.unlinkTodo);
   const listTodoActivities = vi.fn(defaults.listTodoActivities);
+  const openExternalURL = vi.fn(async (_url: string) => undefined);
   const searchTags = vi.fn(defaults.searchTags);
   const createTag = vi.fn(defaults.createTag);
   const renameTag = vi.fn(defaults.renameTag);
@@ -541,8 +633,9 @@ function createHarness(options: HarnessOptions = {}) {
     completeTodo,
     reopenTodo,
     deleteTodo: vi.fn(),
-    linkTodo: vi.fn(),
-    unlinkTodo: vi.fn(),
+    linkTodo,
+    unlinkTodo,
+    openExternalURL,
     listTodoLinks: vi.fn(async ({ todo_id }: { todo_id: string }) => [
       ...(state.links.get(todo_id) ?? []),
     ]),
@@ -570,7 +663,10 @@ function createHarness(options: HarnessOptions = {}) {
       reopenTodo,
       replaceTodoTags,
       addTodoActivity,
+      linkTodo,
+      unlinkTodo,
       listTodoActivities,
+      openExternalURL,
       searchTags,
       createTag,
       renameTag,
@@ -1250,6 +1346,143 @@ describe("Todo workbench", () => {
       await waitFor(() =>
         expect(within(inspector).getByText("等待设计确认")).toBeInTheDocument(),
       );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("opens one link directly from the list and lists only titled links when multiple", async () => {
+    const single = makeTodo({ id: "todo_single", title: "单个链接任务" });
+    const multiple = makeTodo({ id: "todo_multiple", title: "多个链接任务" });
+    const makeLink = (id: string, todoId: string, targetId: string, label: string | null): TodoLink => ({
+      id,
+      workspace_id: WORKSPACE_ID,
+      todo_id: todoId,
+      relation: "related",
+      target_type: "url",
+      target_id: targetId,
+      target_revision: null,
+      label_snapshot: label,
+      created_by_type: "user",
+      created_by_id: USER_ID,
+      created_at_ms: NOW,
+    });
+    const harness = createHarness({
+      todos: [single, multiple],
+      links: {
+        [single.id]: [makeLink("link_single", single.id, "https://example.com/docs", null)],
+        [multiple.id]: [
+          makeLink("link_api", multiple.id, "https://api.example.com", "API 文档"),
+          makeLink("link_untitled", multiple.id, "https://untitled.example.com", null),
+          makeLink("link_design", multiple.id, "https://design.example.com", "设计稿"),
+        ],
+      },
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await flushAsync();
+      const singleRow = screen.getByText("单个链接任务").closest(".todo-row");
+      const multipleRow = screen.getByText("多个链接任务").closest(".todo-row");
+      expect(singleRow).not.toBeNull();
+      expect(multipleRow).not.toBeNull();
+
+      const singleLink = within(singleRow as HTMLElement).getByRole("link", {
+        name: "单个链接任务",
+      });
+      expect(singleLink).toHaveAttribute("href", "https://example.com/docs");
+      fireEvent.click(singleLink);
+      await waitFor(() =>
+        expect(harness.mocks.openExternalURL).toHaveBeenCalledWith("https://example.com/docs"),
+      );
+      expect(screen.getByRole("heading", { level: 2, name: "未选择待办" })).toBeInTheDocument();
+      fireEvent.click(
+        within(singleRow as HTMLElement).getByRole("button", { name: "打开待办：单个链接任务" }),
+      );
+      expect(await screen.findByRole("heading", { level: 2, name: "单个链接任务" })).toBeInTheDocument();
+
+      expect(within(multipleRow as HTMLElement).getByRole("link", { name: "API 文档" })).toBeInTheDocument();
+      expect(within(multipleRow as HTMLElement).getByRole("link", { name: "设计稿" })).toBeInTheDocument();
+      expect(
+        within(multipleRow as HTMLElement).queryByRole("link", { name: "untitled.example.com" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("opens, adds, and removes website links through the system browser adapter", async () => {
+    const todo = makeTodo({ id: "todo_web", title: "查看设计规范", revision: 1 });
+    const existingLink: TodoLink = {
+      id: "link_existing",
+      workspace_id: WORKSPACE_ID,
+      todo_id: todo.id,
+      relation: "related",
+      target_type: "url",
+      target_id: "https://example.com/design",
+      target_revision: null,
+      label_snapshot: "设计规范",
+      created_by_type: "user",
+      created_by_id: USER_ID,
+      created_at_ms: NOW,
+    };
+    const harness = createHarness({
+      todos: [todo],
+      links: { [todo.id]: [existingLink] },
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("查看设计规范");
+      const existing = within(inspector).getByRole("link", { name: "设计规范" });
+      expect(existing).toHaveAttribute("href", "https://example.com/design");
+      expect(existing).toHaveAttribute("title", "https://example.com/design");
+      fireEvent.click(existing);
+      await waitFor(() =>
+        expect(harness.mocks.openExternalURL).toHaveBeenCalledWith("https://example.com/design"),
+      );
+
+      const linkInput = within(inspector).getByLabelText("网站链接地址");
+      const linkNameInput = within(inspector).getByLabelText("链接名称（可选）");
+      fireEvent.change(linkInput, { target: { value: "javascript:alert(1)" } });
+      fireEvent.click(within(inspector).getByRole("button", { name: "添加链接" }));
+      expect(await within(inspector).findByText("请输入 http:// 或 https:// 开头的网站链接")).toBeInTheDocument();
+      expect(harness.mocks.linkTodo).not.toHaveBeenCalled();
+
+      fireEvent.change(linkInput, { target: { value: "docs.example.com/guide" } });
+      fireEvent.change(linkNameInput, { target: { value: "接入说明" } });
+      fireEvent.click(within(inspector).getByRole("button", { name: "添加链接" }));
+      await waitFor(() =>
+        expect(harness.mocks.linkTodo).toHaveBeenCalledWith(
+          {
+            todo_id: "todo_web",
+            expected_revision: 1,
+            relation: "related",
+            target_type: "url",
+            target_id: "https://docs.example.com/guide",
+            label_snapshot: "接入说明",
+          },
+          expect.objectContaining({ idempotencyKey: expect.any(String) }),
+        ),
+      );
+      expect(
+        await within(inspector).findByRole("link", { name: "接入说明" }),
+      ).toBeInTheDocument();
+
+      fireEvent.click(
+        within(inspector).getByRole("button", { name: "移除链接：接入说明" }),
+      );
+      await waitFor(() =>
+        expect(harness.mocks.unlinkTodo).toHaveBeenCalledWith({
+          todo_id: "todo_web",
+          link_id: "link_1",
+          expected_revision: 2,
+        }),
+      );
+      await waitFor(() =>
+        expect(
+          within(inspector).queryByRole("link", { name: "接入说明" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(within(inspector).getByRole("link", { name: "设计规范" })).toBeInTheDocument();
     } finally {
       restoreMatchMedia();
     }

@@ -14,6 +14,9 @@ export type IconName =
   | "panel-expand"
   | "search"
   | "close"
+  | "copy"
+  | "eye"
+  | "eye-off"
   | "folder"
   | "chevron-down"
   | "arrow-left"
@@ -116,6 +119,26 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="m6 6 12 12" />
       <path d="m18 6-12 12" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="8" y="8" width="11" height="11" rx="2" />
+      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </>
+  ),
+  "eye-off": (
+    <>
+      <path d="M4 4l16 16" />
+      <path d="M9.5 5.7A10.7 10.7 0 0 1 12 5.4c6 0 9.5 6.6 9.5 6.6a17 17 0 0 1-3 3.9" />
+      <path d="M14.6 14.6A3.7 3.7 0 0 1 9.4 9.4" />
+      <path d="M6.2 7.4A17.4 17.4 0 0 0 2.5 12s3.5 6.6 9.5 6.6c1.2 0 2.3-.2 3.3-.6" />
     </>
   ),
   folder: (

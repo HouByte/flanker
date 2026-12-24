@@ -106,12 +106,12 @@ type TodoDTO struct {
 	ClosedAtMs         *int64            `json:"closed_at_ms"`
 	DeletedAtMs        *int64            `json:"deleted_at_ms"`
 	Tags               []TagDTO          `json:"tags"`
+	Links              *[]TodoLinkDTO    `json:"links,omitempty"`
 }
 
-// TodoDetailDTO optionally includes generic links for todo.get.
+// TodoDetailDTO is the transport model for a single Todo read.
 type TodoDetailDTO struct {
 	TodoDTO
-	Links *[]TodoLinkDTO `json:"links,omitempty"`
 }
 
 // TodoPageDTO is a cursor-paginated Todo page.
@@ -349,6 +349,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		"closed_at_ms":        capability.NullableIntegerSchema(),
 		"deleted_at_ms":       capability.NullableIntegerSchema(),
 		"tags":                capability.ArraySchema(tagSchema),
+		"links":               capability.ArraySchema(linkSchema),
 	}, "id", "workspace_id", "owner_user_id", "title", "note", "next_action", "acceptance_criteria", "status", "status_reason", "priority", "due_kind", "due_day", "due_at_ms", "remind_at_ms", "source_type", "source_id", "created_by_type", "created_by_id", "revision", "created_at_ms", "updated_at_ms", "closed_at_ms", "deleted_at_ms", "tags")
 	pageSchema := capability.ObjectSchema(map[string]any{
 		"items":       capability.ArraySchema(todoSchema),
@@ -448,8 +449,10 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 					if err != nil {
 						return nil, err
 					}
+					dto := toTodoDTO(item)
 					linkDTOs := toLinkDTOs(items)
-					return TodoDetailDTO{TodoDTO: toTodoDTO(item), Links: &linkDTOs}, nil
+					dto.Links = &linkDTOs
+					return TodoDetailDTO{TodoDTO: dto}, nil
 				}
 				item, err := todos.Get(ctx, call.Principal, platform.ID(input.TodoID))
 				if err != nil {
@@ -596,7 +599,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		},
 		{
 			Descriptor: capability.Descriptor{
-				Name: CapabilityTodoLink, Title: "Link Todo", Description: "Attach a generic workspace-scoped reference to a Todo.",
+				Name: CapabilityTodoLink, Title: "Link Todo", Description: "Attach a website URL or generic workspace-scoped reference to a Todo.",
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"todo_id": inputID, "expected_revision": expectedRevision, "relation": capability.StringSchema(),
 					"target_type": capability.StringSchema(), "target_id": capability.StringSchema(),
@@ -752,7 +755,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				Name: CapabilityTodoCreateTag, Title: "Create Tag", Description: "Ensure one normalized workspace tag exists.",
 				InputSchema:  capability.ObjectSchema(map[string]any{"name": capability.StringSchema()}, "name"),
 				OutputSchema: tagSchema, RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
-				EmittedEvents: []string{outbox.TopicTagCreated}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+				EmittedEvents: []string{outbox.TopicTagCreated}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input createTagInput
@@ -774,7 +777,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				Name: CapabilityTodoRenameTag, Title: "Rename Tag", Description: "Rename a workspace tag and refresh affected Todo search projections.",
 				InputSchema:  capability.ObjectSchema(map[string]any{"tag_id": inputID, "expected_revision": expectedRevision, "name": capability.StringSchema()}, "tag_id", "expected_revision", "name"),
 				OutputSchema: tagSchema, RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
-				EmittedEvents: []string{outbox.TopicTagRenamed}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+				EmittedEvents: []string{outbox.TopicTagRenamed}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input renameTagInput
@@ -800,7 +803,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				}, "source_ids", "source_revisions"),
 				OutputSchema:  capability.ObjectSchema(map[string]any{"target": tagSchema, "merged_source_ids": capability.ArraySchema(capability.StringSchema()), "affected_todo_ids": capability.ArraySchema(capability.StringSchema())}, "target", "merged_source_ids", "affected_todo_ids"),
 				RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
-				EmittedEvents: []string{outbox.TopicTagCreated, outbox.TopicTagMerged}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+				EmittedEvents: []string{outbox.TopicTagCreated, outbox.TopicTagMerged}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input mergeTagsInput
@@ -854,7 +857,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				InputSchema:   capability.ObjectSchema(map[string]any{"tag_id": inputID, "expected_revision": expectedRevision}, "tag_id", "expected_revision"),
 				OutputSchema:  capability.ObjectSchema(map[string]any{"tag_id": capability.StringSchema(), "deleted": capability.BooleanSchema()}, "tag_id", "deleted"),
 				RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
-				EmittedEvents: []string{outbox.TopicTagDeleted}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+				EmittedEvents: []string{outbox.TopicTagDeleted}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input deleteTagInput
@@ -1231,6 +1234,10 @@ func toTodoDTO(item Todo) TodoDTO {
 		CreatedByType: string(item.CreatedBy.Type), CreatedByID: item.CreatedBy.ID,
 		Revision: item.Revision, CreatedAtMs: platform.UnixMillis(item.CreatedAt),
 		UpdatedAtMs: platform.UnixMillis(item.UpdatedAt), Tags: tags,
+	}
+	if item.Links != nil {
+		linkDTOs := toLinkDTOs(item.Links)
+		dto.Links = &linkDTOs
 	}
 	if item.OwnerUserID != nil {
 		value := item.OwnerUserID.String()

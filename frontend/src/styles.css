@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   --bg: #ffffff;
   --sidebar: #f3f3f4;
@@ -51,8 +51,38 @@
   --dur-toast: 400ms;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --sidebar: #1c1c1e;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --surface-3: #3a3a3c;
+  --border: #38383a;
+  --border-2: #48484a;
+  --separator: rgba(84, 84, 88, 0.6);
+  --text: #ffffff;
+  --text-2: rgba(235, 235, 245, 0.6);
+  --text-3: rgba(235, 235, 245, 0.3);
+  --action: #0a84ff;
+  --action-strong: #409cff;
+  --action-soft: rgba(10, 132, 255, 0.2);
+  --action-line: rgba(10, 132, 255, 0.38);
+  --success: #30d158;
+  --warning: #ff9f0a;
+  --danger: #ff453a;
+  --fill: rgba(120, 120, 128, 0.24);
+  --fill-2: rgba(120, 120, 128, 0.18);
+  --fill-3: rgba(120, 120, 128, 0.32);
+  --material: rgba(28, 28, 30, 0.72);
+  --scrim: rgba(0, 0, 0, 0.62);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #000000;
     --sidebar: #1c1c1e;
     --surface: #1c1c1e;
@@ -1213,6 +1243,62 @@ button {
   white-space: nowrap;
 }
 
+.settings-appearance-row {
+  flex-wrap: wrap;
+}
+
+.settings-theme-slider {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 204px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.settings-theme-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+.settings-theme-slider[data-theme-mode="light"] .settings-theme-thumb {
+  transform: translateX(100%);
+}
+
+.settings-theme-slider[data-theme-mode="dark"] .settings-theme-thumb {
+  transform: translateX(200%);
+}
+
+.settings-theme-slider button {
+  position: relative;
+  z-index: 1;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.settings-theme-slider button[aria-checked="true"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .settings-feature + .settings-feature {
   border-top: 1px solid var(--separator);
 }
@@ -1283,15 +1369,64 @@ button {
   font-size: 11px;
 }
 
-.settings-key-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.settings-input-shell {
+  position: relative;
   min-width: 0;
 }
 
-.settings-key-input {
-  flex: 1;
+.settings-input-with-action {
+  padding-right: 40px;
+}
+
+.settings-credential-input {
+  padding-right: 98px;
+}
+
+.settings-input-actions {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.settings-input-action {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.settings-input-action:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.settings-input-action[aria-pressed="true"] {
+  background: var(--action-soft);
+  color: var(--action);
+}
+
+.settings-input-action.is-danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.settings-input-action:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.settings-field-hint {
+  color: var(--text-3);
+  font-size: 11px;
 }
 
 .settings-button {
@@ -1326,17 +1461,19 @@ button {
   font-weight: 600;
 }
 
-.settings-button-danger-ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--danger);
+.settings-button-primary {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+  font-weight: 600;
 }
 
-.settings-reset-row {
+.settings-credential-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 12px;
   color: var(--text-3);
   font-size: 11px;
 }
@@ -1925,9 +2062,10 @@ button {
     color: var(--on-action);
   }
 
-  .settings-button-danger-ghost:hover:not(:disabled) {
-    background: var(--fill);
-    color: var(--danger);
+  .settings-button-primary:hover:not(:disabled) {
+    border-color: var(--action-strong);
+    background: var(--action-strong);
+    color: var(--on-action);
   }
 }
 
@@ -2749,12 +2887,7 @@ button {
   min-width: 0;
   min-height: 55px;
   padding: 9px 4px 8px 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
   color: inherit;
-  text-align: left;
-  cursor: pointer;
   white-space: nowrap;
 }
 
@@ -2763,6 +2896,18 @@ button {
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+
+.todo-row-title-button {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .todo-row-title {
@@ -2776,12 +2921,65 @@ button {
   white-space: nowrap;
 }
 
+.todo-row-title-button .todo-row-title {
+  display: block;
+}
+
+.todo-row-title-link {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--action-line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.todo-row-title-link:hover {
+  color: var(--action-strong);
+  text-decoration-color: currentColor;
+}
+
+.todo-row-open-details {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.todo-row-open-details:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
 .todo-row-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px 7px;
   min-width: 0;
+}
+
+.todo-row-meta-link {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--action);
+  font-size: 10.5px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.todo-row-meta-link:hover {
+  color: var(--action-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .todo-row-tag,
@@ -3411,6 +3609,79 @@ button {
   overflow-wrap: anywhere;
 }
 
+.todo-link-list li.todo-website-link-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.todo-website-link {
+  min-width: 0;
+  color: var(--action);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.todo-website-link:hover {
+  color: var(--action-strong);
+  text-decoration-color: currentColor;
+}
+
+.todo-link-remove {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.todo-link-remove:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--danger);
+}
+
+.todo-link-remove:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.todo-link-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.todo-link-form input {
+  min-width: 0;
+}
+
+.todo-link-url-input {
+  flex: 2 1 180px;
+}
+
+.todo-link-name-input {
+  flex: 1 1 120px;
+}
+
+.todo-link-hint {
+  margin: 6px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
 .todo-timeline {
   display: flex;
   flex-direction: column;
@@ -3815,6 +4086,8 @@ button {
   .todo-secondary-button,
   .todo-text-button,
   .todo-icon-button,
+  .todo-row-open-details,
+  .todo-link-remove,
   .todo-filter-tag,
   .todo-selected-tag,
   .todo-group-toggle,
@@ -3823,7 +4096,9 @@ button {
     height: 44px;
   }
 
-  .todo-icon-button {
+  .todo-icon-button,
+  .todo-row-open-details,
+  .todo-link-remove {
     width: 44px;
   }
 

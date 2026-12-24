@@ -78,7 +78,8 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 	}
 
 	before := readSettings()
-	if len(before.Features) != 1 || before.Features[0].Enabled || before.Features[0].APIKey == "" {
+	if len(before.Features) != 1 || before.Features[0].Enabled ||
+		before.Features[0].APIKey != "" || before.Features[0].Endpoint != "" {
 		t.Fatalf("initial settings = %+v", before)
 	}
 	invoke(settings.CapabilitySettingsSetFeatureEnabled, map[string]any{
@@ -86,7 +87,8 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 		"enabled":    true,
 	})
 	enabled := readSettings()
-	if !enabled.Features[0].Enabled || enabled.Features[0].Status != settings.FeatureRunning || enabled.Features[0].Endpoint == "" {
+	if !enabled.Features[0].Enabled || enabled.Features[0].Status != settings.FeatureRunning ||
+		enabled.Features[0].Endpoint == "" || enabled.Features[0].APIKey == "" {
 		t.Fatalf("enabled settings = %+v", enabled)
 	}
 	endpoint, err := url.Parse(enabled.Features[0].Endpoint)
@@ -120,7 +122,8 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 		"enabled":    false,
 	})
 	disabled := readSettings()
-	if disabled.Features[0].Enabled || disabled.Features[0].Status != settings.FeatureStopped {
+	if disabled.Features[0].Enabled || disabled.Features[0].Status != settings.FeatureStopped ||
+		disabled.Features[0].APIKey != "" || disabled.Features[0].Endpoint != "" {
 		t.Fatalf("disabled settings = %+v", disabled)
 	}
 }

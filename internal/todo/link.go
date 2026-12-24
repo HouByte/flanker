@@ -3,6 +3,7 @@ package todo
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,7 +16,9 @@ import (
 const (
 	maxLinkTokenRunes = 32
 	maxTargetIDRunes  = 128
+	maxURLTargetRunes = 2048
 	maxLabelRunes     = 255
+	linkTargetTypeURL = "url"
 )
 
 // Link is a generic reference attached to a Todo without owning the target domain.
@@ -84,10 +87,11 @@ func ValidateLink(link Link) error {
 	if _, err := normalizeLinkToken("relation", link.Relation); err != nil {
 		return err
 	}
-	if _, err := normalizeLinkToken("target_type", link.TargetType); err != nil {
+	targetType, err := normalizeLinkToken("target_type", link.TargetType)
+	if err != nil {
 		return err
 	}
-	if _, err := normalizeTargetID(link.TargetID); err != nil {
+	if _, err := normalizeLinkTarget(targetType, link.TargetID); err != nil {
 		return err
 	}
 	if link.TargetRevision != nil && !link.TargetRevision.Valid() {
@@ -114,7 +118,7 @@ func normalizeAddLinkInput(input AddLinkInput) (AddLinkInput, error) {
 	if err != nil {
 		return AddLinkInput{}, err
 	}
-	targetID, err := normalizeTargetID(input.TargetID)
+	targetID, err := normalizeLinkTarget(targetType, input.TargetID)
 	if err != nil {
 		return AddLinkInput{}, err
 	}
@@ -155,6 +159,35 @@ func normalizeLinkToken(field, raw string) (string, error) {
 		}
 	}
 	return strings.ToLower(value), nil
+}
+
+func normalizeLinkTarget(targetType, raw string) (string, error) {
+	if targetType == linkTargetTypeURL {
+		return normalizeWebsiteURL(raw)
+	}
+	return normalizeTargetID(raw)
+}
+
+func normalizeWebsiteURL(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", platform.NewValidation("target_id", "required", "website URL is required")
+	}
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return "", platform.NewValidation("target_id", "invalid_text", "website URL must be valid UTF-8 without NUL")
+	}
+	if utf8.RuneCountInString(value) > maxURLTargetRunes {
+		return "", platform.NewValidation("target_id", "too_long", "website URL is too long")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return "", platform.NewValidation("target_id", "invalid_url", "website URL must be a valid http or https URL")
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", platform.NewValidation("target_id", "invalid_url", "website URL must use http or https")
+	}
+	return parsed.String(), nil
 }
 
 func normalizeTargetID(raw string) (string, error) {

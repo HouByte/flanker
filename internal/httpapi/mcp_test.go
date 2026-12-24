@@ -57,6 +57,12 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	if containsAny(createSchema["required"], "workspace_id") || !containsAny(createSchema["required"], "idempotency_key") {
 		t.Fatalf("todo_create required fields = %#v", createSchema["required"])
 	}
+	createProps, _ := createSchema["properties"].(map[string]any)
+	for _, derived := range []string{"workspace_id", "source_type", "source_id"} {
+		if _, ok := createProps[derived]; ok {
+			t.Fatalf("todo_create exposes server-derived field %s", derived)
+		}
+	}
 	searchSchema := schemaMap(t, findTool(t, tools.Tools, "todo_search"))
 	searchProps, _ := searchSchema["properties"].(map[string]any)
 	if _, ok := searchProps["idempotency_key"]; ok {
@@ -100,6 +106,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	createdArgs := map[string]any{
 		"idempotency_key": "mcp-create-key-1",
 		"title":           "Created by MCP",
+		"tag_names":       []string{"MCP 自动标签"},
 	}
 	result, body := callTool(t, session, "todo_create", createdArgs)
 	if result.IsError || result.StructuredContent == nil {
@@ -113,15 +120,27 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve full grant: %v", err)
 	}
-	clientID := fullGrant.Fingerprint()
+	clientID := "mcp_client:Codex:" + fullGrant.Fingerprint()
 	if created.CreatedByType != string(identity.ActorMCPClient) || created.CreatedByID != clientID {
 		t.Fatalf("MCP created_by = %s/%s, want mcp_client/%s", created.CreatedByType, created.CreatedByID, clientID)
 	}
 	if created.SourceType != string(todo.SourceMCP) || created.SourceID == nil || *created.SourceID != clientID {
 		t.Fatalf("MCP source = %s/%v, want mcp/%s", created.SourceType, created.SourceID, clientID)
 	}
-	if created.ID == "" || created.Revision != 1 || created.Title != "Created by MCP" {
+	if created.ID == "" || created.Revision != 1 || created.Title != "Created by MCP" ||
+		len(created.Tags) != 1 || created.Tags[0].Name != "MCP 自动标签" {
 		t.Fatalf("created Todo = %+v", created)
+	}
+	for _, field := range []string{"source_id", "source_type"} {
+		result, body = callTool(t, session, "todo_create", map[string]any{
+			"idempotency_key": "mcp-source-spoof-" + field,
+			"title":           "Caller supplied source",
+			field:             "claude",
+		})
+		if !result.IsError || toolErrorCode(t, result) != "invalid_request" ||
+			!strings.Contains(string(body), `"field":"`+field+`"`) {
+			t.Fatalf("todo_create accepted caller %s: result=%+v body=%s", field, result, body)
+		}
 	}
 	result, replayBody := callTool(t, session, "todo_create", createdArgs)
 	if result.IsError {
@@ -236,6 +255,118 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("activity replay = %+v, err = %v", activityReplay, err)
 	}
 
+	linkArgs := map[string]any{
+		"todo_id":           created.ID,
+		"expected_revision": 5,
+		"relation":          "related",
+		"target_type":       "url",
+		"target_id":         "https://example.com/docs?q=1",
+		"label_snapshot":    "接口文档",
+		"idempotency_key":   "mcp-link-key-1",
+	}
+	result, body = callTool(t, session, "todo_link", linkArgs)
+	if result.IsError {
+		t.Fatalf("todo_link = %s", body)
+	}
+	var linked todo.LinkResultDTO
+	if err := json.Unmarshal(body, &linked); err != nil || linked.Todo.Revision != 6 {
+		t.Fatalf("linked Todo = %+v, err = %v", linked, err)
+	}
+	if linked.Link.TargetType != "url" || linked.Link.TargetID != "https://example.com/docs?q=1" ||
+		linked.Link.LabelSnapshot == nil || *linked.Link.LabelSnapshot != "接口文档" {
+		t.Fatalf("linked website = %+v", linked.Link)
+	}
+	result, body = callTool(t, session, "todo_read", map[string]any{
+		"todo_id": created.ID, "include_links": true,
+	})
+	if result.IsError {
+		t.Fatalf("todo_read with links = %s", body)
+	}
+	var linkedDetail todo.TodoDetailDTO
+	if err := json.Unmarshal(body, &linkedDetail); err != nil || linkedDetail.Links == nil ||
+		len(*linkedDetail.Links) != 1 || (*linkedDetail.Links)[0].TargetID != "https://example.com/docs?q=1" {
+		t.Fatalf("linked detail = %+v, err = %v", linkedDetail, err)
+	}
+	result, body = callTool(t, session, "todo_search", map[string]any{
+		"statuses": []string{"open"}, "limit": 10,
+	})
+	if result.IsError {
+		t.Fatalf("todo_search with links = %s", body)
+	}
+	var linkedPage todo.TodoPageDTO
+	if err := json.Unmarshal(body, &linkedPage); err != nil || len(linkedPage.Items) != 1 ||
+		linkedPage.Items[0].Links == nil || len(*linkedPage.Items[0].Links) != 1 ||
+		(*linkedPage.Items[0].Links)[0].TargetID != "https://example.com/docs?q=1" {
+		t.Fatalf("linked list page = %+v, err = %v", linkedPage, err)
+	}
+	result, body = callTool(t, session, "todo_unlink", map[string]any{
+		"todo_id":           created.ID,
+		"link_id":           linked.Link.ID,
+		"expected_revision": 6,
+	})
+	if result.IsError {
+		t.Fatalf("todo_unlink = %s", body)
+	}
+	var unlinked todo.UnlinkResultDTO
+	if err := json.Unmarshal(body, &unlinked); err != nil || unlinked.Todo.Revision != 7 ||
+		unlinked.RemovedLinkID != linked.Link.ID {
+		t.Fatalf("unlinked Todo = %+v, err = %v", unlinked, err)
+	}
+
+	result, body = callTool(t, session, "todo_create_tag", map[string]any{"name": "MCP 追加标签"})
+	if result.IsError {
+		t.Fatalf("todo_create_tag = %s", body)
+	}
+	var createdTag todo.TagDTO
+	if err := json.Unmarshal(body, &createdTag); err != nil || createdTag.Name != "MCP 追加标签" {
+		t.Fatalf("created tag = %+v, err = %v", createdTag, err)
+	}
+	result, body = callTool(t, session, "todo_replace_tags", map[string]any{
+		"todo_id":           created.ID,
+		"expected_revision": 7,
+		"tag_ids":           []string{created.Tags[0].ID, createdTag.ID},
+	})
+	if result.IsError {
+		t.Fatalf("todo_replace_tags = %s", body)
+	}
+	var tagged todo.TodoDTO
+	if err := json.Unmarshal(body, &tagged); err != nil || tagged.Revision != 8 || len(tagged.Tags) != 2 {
+		t.Fatalf("tagged Todo = %+v, err = %v", tagged, err)
+	}
+	result, body = callTool(t, session, "todo_rename_tag", map[string]any{
+		"tag_id": createdTag.ID, "expected_revision": 1, "name": "MCP 重命名标签",
+	})
+	if result.IsError {
+		t.Fatalf("todo_rename_tag = %s", body)
+	}
+	var renamedTag todo.TagDTO
+	if err := json.Unmarshal(body, &renamedTag); err != nil || renamedTag.Name != "MCP 重命名标签" || renamedTag.Revision != 2 {
+		t.Fatalf("renamed tag = %+v, err = %v", renamedTag, err)
+	}
+	result, body = callTool(t, session, "todo_merge_tags", map[string]any{
+		"source_ids":       []string{created.Tags[0].ID},
+		"source_revisions": map[string]any{created.Tags[0].ID: 1},
+		"target_id":        createdTag.ID,
+		"target_revision":  2,
+	})
+	if result.IsError {
+		t.Fatalf("todo_merge_tags = %s", body)
+	}
+	var merged todo.MergeTagsDTO
+	if err := json.Unmarshal(body, &merged); err != nil || merged.Target.ID != createdTag.ID ||
+		len(merged.MergedSourceIDs) != 1 || len(merged.AffectedTodoIDs) != 1 {
+		t.Fatalf("merged tags = %+v, err = %v", merged, err)
+	}
+	result, body = callTool(t, session, "todo_delete_tag", map[string]any{
+		"tag_id": merged.Target.ID, "expected_revision": merged.Target.Revision,
+	})
+	if result.IsError {
+		t.Fatalf("todo_delete_tag = %s", body)
+	}
+	var deletedTag todo.DeleteTagDTO
+	if err := json.Unmarshal(body, &deletedTag); err != nil || !deletedTag.Deleted || deletedTag.TagID != merged.Target.ID {
+		t.Fatalf("deleted tag = %+v, err = %v", deletedTag, err)
+	}
 	activityStatus, _, activityBody := h.request(http.MethodGet,
 		"/flanker/api/v1/workspaces/"+h.workspaceID.String()+"/todos/"+created.ID+"/activities?limit=20",
 		fullToken, nil, nil)
@@ -265,6 +396,9 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	for _, capabilityName := range []string{
 		todo.CapabilityTodoCreate, todo.CapabilityTodoUpdate, todo.CapabilityTodoComplete,
 		todo.CapabilityTodoReopen, todo.CapabilityTodoAddActivity,
+		todo.CapabilityTodoCreateTag, todo.CapabilityTodoRenameTag, todo.CapabilityTodoMergeTags,
+		todo.CapabilityTodoDeleteTag, todo.CapabilityTodoReplaceTags,
+		todo.CapabilityTodoLink, todo.CapabilityTodoUnlink,
 	} {
 		var actorType, actorID string
 		if err := auditDB.Reader().QueryRowContext(context.Background(),
@@ -448,6 +582,8 @@ func (h *testHarness) patchTodoREST(todoID string, expectedRevision int64, title
 var toolNames = []string{
 	"todo_search", "todo_read", "todo_create", "todo_update",
 	"todo_complete", "todo_reopen", "todo_list_tags", "todo_add_activity",
+	"todo_create_tag", "todo_rename_tag", "todo_merge_tags", "todo_delete_tag",
+	"todo_replace_tags", "todo_link", "todo_unlink",
 }
 
 func findTool(t *testing.T, tools []*mcp.Tool, name string) *mcp.Tool {
@@ -497,6 +633,34 @@ func toolErrorCode(t *testing.T, result *mcp.CallToolResult) string {
 		t.Fatalf("decode tool error: %v, body = %s", err, body)
 	}
 	return payload.Code
+}
+
+func TestMCPClientIdentityWorksAcrossProtocolVersions(t *testing.T) {
+	for _, version := range []string{"2026-07-28", "2025-11-25"} {
+		t.Run(version, func(t *testing.T) {
+			h := newTestHarness(t)
+			session, _ := h.connectMCP(fullToken, version, nil)
+			result, body := callTool(t, session, "todo_create", map[string]any{
+				"idempotency_key": "mcp-identity-" + version,
+				"title":           "Identify MCP client",
+			})
+			if result.IsError {
+				t.Fatalf("todo_create = %s", body)
+			}
+			var created todo.TodoDTO
+			if err := json.Unmarshal(body, &created); err != nil {
+				t.Fatalf("decode created Todo: %v", err)
+			}
+			grant, err := h.auth.ResolveAPIKey([]string{fullToken})
+			if err != nil {
+				t.Fatalf("resolve full grant: %v", err)
+			}
+			want := "mcp_client:Codex:" + grant.Fingerprint()
+			if created.CreatedByID != want || created.SourceID == nil || *created.SourceID != want {
+				t.Fatalf("MCP identity = created_by:%s source:%v, want %s", created.CreatedByID, created.SourceID, want)
+			}
+		})
+	}
 }
 
 func TestMCPCORSExposesAndReusesSessionHeader(t *testing.T) {

@@ -21,6 +21,7 @@ import {
 import {
   loadPreferences,
   savePreferences,
+  type ThemeMode,
   type WorkbenchPreferences,
 } from "./app/preferences";
 import { useMediaQuery } from "./app/useMediaQuery";
@@ -139,6 +140,15 @@ export function App({ client = wailsClient }: AppProps) {
   }, [preferences]);
 
   useEffect(() => {
+    const root = document.documentElement;
+    if (preferences.theme === "system") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.dataset.theme = preferences.theme;
+    }
+  }, [preferences.theme]);
+
+  useEffect(() => {
     if (paletteOpen) {
       return;
     }
@@ -233,6 +243,10 @@ export function App({ client = wailsClient }: AppProps) {
         ? current.previousWorkbenchView
         : DEFAULT_WORKBENCH_VIEW_ID,
     }));
+  }, []);
+
+  const changeTheme = useCallback((theme: ThemeMode) => {
+    setPreferences((current) => ({ ...current, theme }));
   }, []);
 
   const toggleNav = useCallback(() => {
@@ -532,6 +546,8 @@ export function App({ client = wailsClient }: AppProps) {
               category={selectedSettingsCategory}
               client={client}
               notify={showToast}
+              theme={preferences.theme}
+              onThemeChange={changeTheme}
             />
           ) : (
             <TodoWorkbench

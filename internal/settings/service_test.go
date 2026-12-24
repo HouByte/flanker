@@ -47,6 +47,10 @@ func (f *fakeRuntime) UpdateKey(_ context.Context, _ platform.ID, _ string, oldK
 	return nil
 }
 
+func (f *fakeRuntime) Endpoint(_ string) string {
+	return "http://127.0.0.1:8720/flanker/mcp"
+}
+
 func (f *fakeRuntime) Status(_ platform.ID, _ string) RuntimeInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -125,7 +129,8 @@ func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
 	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureMCPServer {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
-	if snapshot.Features[0].Enabled || snapshot.Features[0].Status != FeatureStopped || snapshot.Features[0].APIKey != key {
+	if snapshot.Features[0].Enabled || snapshot.Features[0].Status != FeatureStopped ||
+		snapshot.Features[0].Endpoint != "" || snapshot.Features[0].APIKey != "" || snapshot.Features[0].CanRotateKey {
 		t.Fatalf("disabled feature = %+v", snapshot.Features[0])
 	}
 
@@ -133,7 +138,8 @@ func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
 		t.Fatalf("SetFeatureEnabled(true): %v", err)
 	}
 	snapshot = service.Snapshot(principal.WorkspaceID())
-	if !snapshot.Features[0].Enabled || snapshot.Features[0].Status != FeatureRunning || snapshot.Features[0].Endpoint == "" {
+	if !snapshot.Features[0].Enabled || snapshot.Features[0].Status != FeatureRunning ||
+		snapshot.Features[0].Endpoint == "" || snapshot.Features[0].APIKey != key || !snapshot.Features[0].CanRotateKey {
 		t.Fatalf("enabled feature = %+v", snapshot.Features[0])
 	}
 

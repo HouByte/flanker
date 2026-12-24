@@ -1030,8 +1030,9 @@ describe("WailsWorkbenchClient", () => {
       return envelope(request.request_id, {});
     });
     const copyText = vi.fn(async () => undefined);
+    const openExternalURL = vi.fn(async (_url: string) => undefined);
     const client = new WailsWorkbenchClient({
-      bridge: { ...harness.bridge, copyText },
+      bridge: { ...harness.bridge, copyText, openExternalURL },
     });
 
     await client.session();
@@ -1044,6 +1045,7 @@ describe("WailsWorkbenchClient", () => {
       feature_id: "mcp_server",
     });
     await client.copyText("flk_test_workspace_key");
+    await client.openExternalURL("https://example.com/docs");
 
     const settingsRequest = harness.requests.find(
       (request) => request.capability === "settings.get",
@@ -1057,6 +1059,7 @@ describe("WailsWorkbenchClient", () => {
     expect(toggleRequest?.input).toEqual({ feature_id: "mcp_server", enabled: true });
     expect(toggleRequest?.idempotency_key).toBeUndefined();
     expect(copyText).toHaveBeenCalledWith("flk_test_workspace_key");
+    expect(openExternalURL).toHaveBeenCalledWith("https://example.com/docs");
   });
 
   it("restores ready state when an AbortSignal cancels during retry backoff", async () => {

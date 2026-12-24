@@ -377,6 +377,45 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 	return nil
 }
 
+func attachLinks(ctx context.Context, q Queryer, workspaceID platform.ID, items []todo.Todo) error {
+	if len(items) == 0 {
+		return nil
+	}
+	index := make(map[string]int, len(items))
+	placeholders := make([]string, 0, len(items))
+	args := make([]any, 0, len(items)+1)
+	args = append(args, workspaceID.String())
+	for i := range items {
+		items[i].Links = []todo.Link{}
+		index[items[i].ID.String()] = i
+		placeholders = append(placeholders, "?")
+		args = append(args, items[i].ID.String())
+	}
+	query := `SELECT ` + linkColumns + `
+		FROM todo_links
+		WHERE workspace_id = ? AND todo_id IN (` + strings.Join(placeholders, ",") + `)
+		ORDER BY todo_id, created_at_ms, id`
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fault.Wrap(err, "query Todo links")
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		link, err := scanLink(rows)
+		if err != nil {
+			return fault.Wrap(err, "scan Todo link")
+		}
+		if position, ok := index[link.TodoID.String()]; ok {
+			items[position].Links = append(items[position].Links, link)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fault.Wrap(err, "iterate Todo links")
+	}
+	return nil
+}
+
 func loadTodoTags(ctx context.Context, q Queryer, workspaceID, todoID platform.ID) ([]todo.Tag, error) {
 	rows, err := q.QueryContext(
 		ctx,

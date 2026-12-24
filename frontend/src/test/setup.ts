@@ -4,9 +4,11 @@ import { afterEach, beforeEach } from "vitest";
 
 beforeEach(() => {
   window.localStorage.clear();
+  document.documentElement.removeAttribute("data-theme");
 });
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  document.documentElement.removeAttribute("data-theme");
 });

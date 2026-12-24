@@ -109,6 +109,28 @@ const ACTOR_LABELS: Record<string, string> = {
   routine: "例程",
 };
 
+const MCP_CLIENT_ID_PREFIX = "mcp_client:";
+const LEGACY_FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/i;
+
+function mcpClientLabel(identity: string | null): string | null {
+  if (!identity) {
+    return null;
+  }
+  if (identity.startsWith(MCP_CLIENT_ID_PREFIX)) {
+    const rest = identity.slice(MCP_CLIENT_ID_PREFIX.length);
+    const separator = rest.lastIndexOf(":");
+    if (separator <= 0) {
+      return null;
+    }
+    const label = rest.slice(0, separator).trim();
+    return label || null;
+  }
+  if (LEGACY_FINGERPRINT_PATTERN.test(identity)) {
+    return null;
+  }
+  return identity.trim() || null;
+}
+
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function dateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
@@ -358,6 +380,10 @@ export function activityActorLabel(actorType: string, actorId: string, userName?
     return userName;
   }
   const label = ACTOR_LABELS[actorType] ?? actorType;
+  if (actorType === "mcp_client") {
+    const client = mcpClientLabel(actorId);
+    return client ? `${label} · ${client}` : label;
+  }
   return actorId ? `${label} · ${actorId.slice(-6)}` : label;
 }
 
@@ -377,12 +403,65 @@ export function formatReminderSummary(remindAtMs: number | null, timeZone: strin
 
 export function formatSourceSummary(todo: Todo): string {
   const base = sourceTypeLabel(todo.source_type);
+  if (todo.source_type === "mcp") {
+    const client = mcpClientLabel(todo.source_id);
+    return client ? `${base} · ${client}` : base;
+  }
   return todo.source_id ? `${base} · ${todo.source_id}` : base;
 }
 
 export function formatLinkTarget(link: TodoLink): string {
   const label = link.label_snapshot?.trim() || link.target_type;
   return `${label} · ${link.target_id}`;
+}
+
+export function isWebsiteLink(link: TodoLink): boolean {
+  return link.target_type.toLowerCase() === "url";
+}
+
+export function websiteLinkURL(link: TodoLink): string | null {
+  return isWebsiteLink(link) ? normalizeWebsiteURL(link.target_id) : null;
+}
+
+export function normalizeWebsiteURL(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) {
+    return null;
+  }
+  const explicitScheme = /^([a-z][a-z\d+.-]*):\/\//i.exec(value);
+  if (explicitScheme && !["http", "https"].includes(explicitScheme[1]!.toLowerCase())) {
+    return null;
+  }
+  if (/^(javascript|data|file|mailto|tel):/i.test(value)) {
+    return null;
+  }
+  const candidate = explicitScheme ? value : `https://${value}`;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+    if (!url.hostname || url.username || url.password) {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function websiteLinkLabel(link: TodoLink): string {
+  const label = link.label_snapshot?.trim();
+  if (label) {
+    return label;
+  }
+  try {
+    const url = new URL(link.target_id);
+    const path = `${url.pathname === "/" ? "" : url.pathname}${url.search}${url.hash}`;
+    return `${url.hostname}${path}`;
+  } catch {
+    return link.target_id;
+  }
 }
 
 export function activityDescription(

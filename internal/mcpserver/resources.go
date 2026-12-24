@@ -93,7 +93,7 @@ func (s *Server) readResource(
 		capabilityName = todo.CapabilityTodoGet
 		input = []byte(fmt.Sprintf(`{"todo_id":%q,"include_links":true}`, todoID.String()))
 	}
-	response := s.invoke(ctx, grant, capabilityName, workspaceID.String(), input, "")
+	response := s.invoke(ctx, grant, mcpActorID(grant, req.ClientInfo()), capabilityName, workspaceID.String(), input, "")
 	if response.Error != nil {
 		switch response.Error.Code {
 		case gateway.CodeNotFound, gateway.CodeWorkspaceNotFound:

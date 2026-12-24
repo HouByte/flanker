@@ -40,6 +40,13 @@ var toolCatalog = []toolCatalogEntry{
 	{name: "todo_reopen", capability: todo.CapabilityTodoReopen},
 	{name: "todo_list_tags", capability: todo.CapabilityTodoSearchTags},
 	{name: "todo_add_activity", capability: todo.CapabilityTodoAddActivity},
+	{name: "todo_create_tag", capability: todo.CapabilityTodoCreateTag},
+	{name: "todo_rename_tag", capability: todo.CapabilityTodoRenameTag},
+	{name: "todo_merge_tags", capability: todo.CapabilityTodoMergeTags},
+	{name: "todo_delete_tag", capability: todo.CapabilityTodoDeleteTag},
+	{name: "todo_replace_tags", capability: todo.CapabilityTodoReplaceTags},
+	{name: "todo_link", capability: todo.CapabilityTodoLink},
+	{name: "todo_unlink", capability: todo.CapabilityTodoUnlink},
 }
 
 func buildToolSpecs(descriptors []capability.Descriptor) ([]toolSpec, error) {
@@ -78,6 +85,11 @@ func buildToolSchema(descriptor capability.Descriptor) (json.RawMessage, map[str
 	properties, ok := schema["properties"].(map[string]any)
 	if !ok {
 		return nil, nil, errors.New("capability input schema lacks properties")
+	}
+	if descriptor.Name == todo.CapabilityTodoCreate {
+		// MCP derives creation provenance on the server; callers cannot set it.
+		delete(properties, "source_type")
+		delete(properties, "source_id")
 	}
 	allowed := make(map[string]struct{}, len(properties)+1)
 	for name := range properties {
@@ -214,6 +226,7 @@ func (s *Server) handleToolCall(
 	}
 
 	workspaceID := grant.Principal.WorkspaceID()
+	clientID := mcpActorID(grant, req.ClientInfo())
 	idempotencyKey := ""
 	if rawKey, exists := raw["idempotency_key"]; exists {
 		if err := json.Unmarshal(rawKey, &idempotencyKey); err != nil {
@@ -231,7 +244,7 @@ func (s *Server) handleToolCall(
 		input[key] = append(json.RawMessage(nil), value...)
 	}
 	if spec.Capability == todo.CapabilityTodoCreate {
-		applyMCPCreateDefaults(input, mcpClientID(grant))
+		applyMCPCreateDefaults(input, clientID)
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -240,7 +253,7 @@ func (s *Server) handleToolCall(
 		}), nil
 	}
 
-	response := s.invoke(ctx, grant, spec.Capability, workspaceID.String(), encoded, idempotencyKey)
+	response := s.invoke(ctx, grant, clientID, spec.Capability, workspaceID.String(), encoded, idempotencyKey)
 	if response.Error != nil {
 		return toolErrorResult(*response.Error), nil
 	}
@@ -248,25 +261,8 @@ func (s *Server) handleToolCall(
 }
 
 func applyMCPCreateDefaults(input map[string]any, clientID string) {
-	rawSourceType, hasSourceType := input["source_type"]
-	if !hasSourceType {
-		input["source_type"] = string(todo.SourceMCP)
-		if _, hasSourceID := input["source_id"]; !hasSourceID {
-			input["source_id"] = clientID
-		}
-		return
-	}
-	encoded, ok := rawSourceType.(json.RawMessage)
-	if !ok {
-		return
-	}
-	var sourceType string
-	if json.Unmarshal(encoded, &sourceType) != nil || sourceType != string(todo.SourceMCP) {
-		return
-	}
-	if _, hasSourceID := input["source_id"]; !hasSourceID {
-		input["source_id"] = clientID
-	}
+	input["source_type"] = string(todo.SourceMCP)
+	input["source_id"] = clientID
 }
 
 type toolErrorPayload struct {

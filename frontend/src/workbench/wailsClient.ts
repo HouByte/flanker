@@ -1,5 +1,5 @@
 import { Cancel, Info, Invoke } from "../../wailsjs/go/desktop/App";
-import { ClipboardSetText, EventsOn } from "../../wailsjs/runtime/runtime";
+import { BrowserOpenURL, ClipboardSetText, EventsOn } from "../../wailsjs/runtime/runtime";
 import type {
   AddActivityInput,
   AppInfo,
@@ -61,6 +61,7 @@ export interface WailsBridge {
   cancel(requestID: string): Promise<void> | void;
   subscribe(eventName: string, listener: (payload: unknown) => void): () => void;
   copyText?(text: string): Promise<void> | void;
+  openExternalURL?(url: string): Promise<void> | void;
 }
 
 export interface WailsClientOptions {
@@ -88,6 +89,9 @@ export const defaultWailsBridge: WailsBridge = {
     if (!copied) {
       throw new Error("clipboard unavailable");
     }
+  },
+  async openExternalURL(url: string) {
+    BrowserOpenURL(url);
   },
 };
 
@@ -376,6 +380,31 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       throw new WorkbenchError("bridge_unavailable", "无法写入剪贴板");
     }
     throw new WorkbenchError("bridge_unavailable", "当前环境不支持剪贴板");
+  }
+
+  async openExternalURL(url: string): Promise<void> {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new WorkbenchError("validation_failed", "链接地址无效");
+    }
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+      throw new WorkbenchError("validation_failed", "仅支持打开 http 或 https 网站链接");
+    }
+    try {
+      if (this.bridge.openExternalURL) {
+        await this.bridge.openExternalURL(parsed.toString());
+        return;
+      }
+      if (typeof window !== "undefined") {
+        window.open(parsed.toString(), "_blank", "noopener,noreferrer");
+        return;
+      }
+    } catch {
+      throw new WorkbenchError("bridge_unavailable", "无法打开系统浏览器");
+    }
+    throw new WorkbenchError("bridge_unavailable", "当前环境不支持打开外部链接");
   }
 
   subscribe(listener: (batch: EventBatch) => void): () => void {

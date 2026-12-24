@@ -6,6 +6,7 @@ import {
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import type { ThemeMode } from "../app/preferences";
 import type {
   SettingsFeature,
   SettingsFeatureStatus,
@@ -128,6 +129,8 @@ interface SettingsContentProps {
   category: SettingsCategory;
   client: WorkbenchClient;
   notify: (message: string) => void;
+  theme: ThemeMode;
+  onThemeChange: (theme: ThemeMode) => void;
 }
 
 function settingsErrorMessage(error: unknown): string {
@@ -176,8 +179,82 @@ function FeatureSwitch({
   );
 }
 
+const THEME_OPTIONS: ReadonlyArray<{ value: ThemeMode; label: string }> = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+];
+
+function ThemeSlider({
+  value,
+  onChange,
+}: {
+  value: ThemeMode;
+  onChange: (theme: ThemeMode) => void;
+}) {
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const moveSelection = (index: number, direction: number) => {
+    const next = (index + direction + THEME_OPTIONS.length) % THEME_OPTIONS.length;
+    const option = THEME_OPTIONS[next];
+    if (!option) {
+      return;
+    }
+    onChange(option.value);
+    optionRefs.current[next]?.focus();
+  };
+
+  return (
+    <div
+      className="settings-theme-slider"
+      data-theme-mode={value}
+      role="radiogroup"
+      aria-label="外观模式"
+    >
+      <span className="settings-theme-thumb" aria-hidden="true" />
+      {THEME_OPTIONS.map((option, index) => {
+        const checked = option.value === value;
+        return (
+          <button
+            key={option.value}
+            ref={(node) => {
+              optionRefs.current[index] = node;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => onChange(option.value)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                event.preventDefault();
+                moveSelection(index, -1);
+              } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                event.preventDefault();
+                moveSelection(index, 1);
+              }
+            }}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function selectAll(event: ReactFocusEvent<HTMLInputElement>) {
   event.currentTarget.select();
+}
+
+function featureSetupPrompt(feature: SettingsFeature): string {
+  return [
+    `请在当前 AI 客户端配置并连接 FLANKER 的「${feature.title}」，连接后按服务端说明使用：`,
+    "",
+    "- Transport: Streamable HTTP",
+    `- URL: ${feature.endpoint ?? ""}`,
+    `- Header: X-API-Key: ${feature.api_key ?? ""}`,
+  ].join("\n");
 }
 
 interface FeatureRowProps {
@@ -185,8 +262,12 @@ interface FeatureRowProps {
   pending: boolean;
   rotating: boolean;
   confirmingReset: boolean;
+  keyVisible: boolean;
   onToggle: (feature: SettingsFeature) => void;
-  onCopy: (feature: SettingsFeature) => void;
+  onToggleKeyVisibility: () => void;
+  onCopyEndpoint: (feature: SettingsFeature) => void;
+  onCopyKey: (feature: SettingsFeature) => void;
+  onCopyPrompt: (feature: SettingsFeature) => void;
   onRequestReset: (feature: SettingsFeature) => void;
   onConfirmReset: (feature: SettingsFeature) => void;
   onCancelReset: () => void;
@@ -197,13 +278,22 @@ function FeatureRow({
   pending,
   rotating,
   confirmingReset,
+  keyVisible,
   onToggle,
-  onCopy,
+  onToggleKeyVisibility,
+  onCopyEndpoint,
+  onCopyKey,
+  onCopyPrompt,
   onRequestReset,
   onConfirmReset,
   onCancelReset,
 }: FeatureRowProps) {
+  const endpointInputId = `settings-endpoint-${feature.id}`;
   const keyInputId = `settings-api-key-${feature.id}`;
+  const showCredentials =
+    feature.enabled && feature.can_rotate_key && Boolean(feature.api_key);
+  const canCopyPrompt =
+    showCredentials && feature.status === "running" && Boolean(feature.endpoint);
   return (
     <article className="settings-feature" data-feature-id={feature.id}>
       <div className="settings-feature-row">
@@ -232,84 +322,122 @@ function FeatureRow({
         </p>
       )}
 
-      {(feature.endpoint || (feature.can_rotate_key && feature.api_key)) && (
+      {(feature.endpoint || showCredentials) && (
         <div className="settings-feature-details">
           {feature.endpoint && (
             <div className="settings-field">
-              <label htmlFor={`settings-endpoint-${feature.id}`}>服务地址</label>
-              <input
-                id={`settings-endpoint-${feature.id}`}
-                className="settings-field-input"
-                type="text"
-                readOnly
-                spellCheck={false}
-                value={feature.endpoint}
-                onFocus={selectAll}
-              />
-            </div>
-          )}
-
-          {feature.can_rotate_key && feature.api_key && (
-            <div className="settings-field">
-              <label htmlFor={keyInputId}>API Key</label>
-              <div className="settings-key-control">
+              <label htmlFor={endpointInputId}>服务地址</label>
+              <div className="settings-input-shell">
                 <input
-                  id={keyInputId}
-                  className="settings-field-input settings-key-input"
+                  id={endpointInputId}
+                  className="settings-field-input settings-input-with-action"
                   type="text"
                   readOnly
                   spellCheck={false}
-                  autoComplete="off"
-                  value={feature.api_key}
+                  value={feature.endpoint}
                   onFocus={selectAll}
                 />
-                <button
-                  className="settings-button"
-                  type="button"
-                  onClick={() => onCopy(feature)}
-                >
-                  复制
-                </button>
+                <div className="settings-input-actions">
+                  <button
+                    className="settings-input-action"
+                    type="button"
+                    aria-label={`复制 ${feature.title}地址`}
+                    title="复制服务地址"
+                    onClick={() => onCopyEndpoint(feature)}
+                  >
+                    <Icon name="copy" size={14} />
+                  </button>
+                </div>
               </div>
             </div>
           )}
 
-          {feature.can_rotate_key && feature.api_key && (
-            confirmingReset ? (
-              <div className="settings-confirm" role="alert">
-                <p>重置后当前 Key 立即失效，客户端需要同步更新。</p>
-                <div className="settings-confirm-actions">
-                  <button
-                    className="settings-button settings-button-danger"
-                    type="button"
-                    disabled={pending || rotating}
-                    onClick={() => onConfirmReset(feature)}
-                  >
-                    {rotating ? "正在重置…" : "确认重置"}
-                  </button>
-                  <button
-                    className="settings-button"
-                    type="button"
-                    disabled={rotating}
-                    onClick={onCancelReset}
-                  >
-                    取消
-                  </button>
+          {showCredentials && feature.api_key && (
+            <>
+              <div className="settings-field">
+                <label htmlFor={keyInputId}>API Key</label>
+                <div className="settings-input-shell settings-credential-shell">
+                  <input
+                    id={keyInputId}
+                    className="settings-field-input settings-credential-input"
+                    type={keyVisible ? "text" : "password"}
+                    readOnly
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={feature.api_key}
+                  />
+                  <div className="settings-input-actions">
+                    <button
+                      className="settings-input-action"
+                      type="button"
+                      aria-label={`${keyVisible ? "隐藏" : "显示"} ${feature.title} API Key`}
+                      title={keyVisible ? "隐藏 API Key" : "显示 API Key"}
+                      aria-pressed={keyVisible}
+                      onClick={onToggleKeyVisibility}
+                    >
+                      <Icon name={keyVisible ? "eye-off" : "eye"} size={15} />
+                    </button>
+                    <button
+                      className="settings-input-action"
+                      type="button"
+                      aria-label={`复制 ${feature.title} API Key`}
+                      title="复制 API Key"
+                      onClick={() => onCopyKey(feature)}
+                    >
+                      <Icon name="copy" size={14} />
+                    </button>
+                    <button
+                      className="settings-input-action is-danger"
+                      type="button"
+                      aria-label={`重置 ${feature.title} API Key`}
+                      title="重置 API Key"
+                      disabled={pending || rotating || confirmingReset}
+                      onClick={() => onRequestReset(feature)}
+                    >
+                      <Icon name="refresh" size={14} />
+                    </button>
+                  </div>
                 </div>
+                <span className="settings-field-hint">客户端通过 X-API-Key 请求头使用此 Key。</span>
               </div>
-            ) : (
-              <div className="settings-reset-row">
-                <span>客户端通过 X-API-Key 请求头使用此 Key。</span>
+
+              <div className="settings-credential-row">
+                <span>复制接入提示词，可直接交给 AI 客户端完成配置。</span>
                 <button
-                  className="settings-button settings-button-danger-ghost"
+                  className="settings-button settings-button-primary"
                   type="button"
-                  disabled={pending || rotating}
-                  onClick={() => onRequestReset(feature)}
+                  aria-label={`复制 ${feature.title}接入提示词`}
+                  disabled={!canCopyPrompt}
+                  onClick={() => onCopyPrompt(feature)}
                 >
-                  重置 Key
+                  复制接入提示词
                 </button>
               </div>
-            )
+
+              {confirmingReset && (
+                <div className="settings-confirm" role="alert">
+                  <p>重置后当前 Key 立即失效，客户端需要同步更新。</p>
+                  <div className="settings-confirm-actions">
+                    <button
+                      className="settings-button settings-button-danger"
+                      type="button"
+                      disabled={pending || rotating}
+                      onClick={() => onConfirmReset(feature)}
+                    >
+                      {rotating ? "正在重置…" : "确认重置"}
+                    </button>
+                    <button
+                      className="settings-button"
+                      type="button"
+                      disabled={rotating}
+                      onClick={onCancelReset}
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -320,9 +448,13 @@ function FeatureRow({
 function GeneralSettings({
   client,
   notify,
+  theme,
+  onThemeChange,
 }: {
   client: WorkbenchClient;
   notify: (message: string) => void;
+  theme: ThemeMode;
+  onThemeChange: (theme: ThemeMode) => void;
 }) {
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
@@ -332,6 +464,7 @@ function GeneralSettings({
   const [pendingFeature, setPendingFeature] = useState<string | null>(null);
   const [rotatingFeature, setRotatingFeature] = useState<string | null>(null);
   const [confirmingReset, setConfirmingReset] = useState<string | null>(null);
+  const [revealedFeature, setRevealedFeature] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const sequence = ++requestSequenceRef.current;
@@ -368,6 +501,7 @@ function GeneralSettings({
       const enabled = !feature.enabled;
       setPendingFeature(feature.id);
       setConfirmingReset(null);
+      setRevealedFeature(null);
       try {
         await client.setFeatureEnabled({ feature_id: feature.id, enabled });
         await load();
@@ -380,6 +514,21 @@ function GeneralSettings({
       }
     },
     [client, load, notify],
+  );
+
+  const copyFeatureEndpoint = useCallback(
+    async (feature: SettingsFeature) => {
+      if (!feature.endpoint) {
+        return;
+      }
+      try {
+        await client.copyText(feature.endpoint);
+        notify("服务地址已复制");
+      } catch {
+        notify("复制失败，请选中输入框内容手动复制");
+      }
+    },
+    [client, notify],
   );
 
   const copyFeatureKey = useCallback(
@@ -397,10 +546,26 @@ function GeneralSettings({
     [client, notify],
   );
 
+  const copyFeaturePrompt = useCallback(
+    async (feature: SettingsFeature) => {
+      if (!feature.endpoint || !feature.api_key) {
+        return;
+      }
+      try {
+        await client.copyText(featureSetupPrompt(feature));
+        notify("接入提示词已复制");
+      } catch {
+        notify("复制失败，请稍后重试");
+      }
+    },
+    [client, notify],
+  );
+
   const confirmReset = useCallback(
     async (feature: SettingsFeature) => {
       setRotatingFeature(feature.id);
       setConfirmingReset(null);
+      setRevealedFeature(null);
       try {
         await client.rotateFeatureKey({ feature_id: feature.id });
         await load();
@@ -441,12 +606,12 @@ function GeneralSettings({
   return (
     <div className="settings-stack">
       <section className="settings-panel">
-        <div className="settings-row">
+        <div className="settings-row settings-appearance-row">
           <div className="settings-row-copy">
             <h2>外观</h2>
-            <p>界面颜色自动跟随系统浅色或深色外观。</p>
+            <p>选择跟随系统、浅色或深色外观。</p>
           </div>
-          <span className="settings-value">跟随系统</span>
+          <ThemeSlider value={theme} onChange={onThemeChange} />
         </div>
       </section>
 
@@ -459,8 +624,14 @@ function GeneralSettings({
               pending={pendingFeature === feature.id}
               rotating={rotatingFeature === feature.id}
               confirmingReset={confirmingReset === feature.id}
+              keyVisible={revealedFeature === feature.id}
               onToggle={(current) => void toggleFeature(current)}
-              onCopy={(current) => void copyFeatureKey(current)}
+              onToggleKeyVisibility={() =>
+                setRevealedFeature((current) => (current === feature.id ? null : feature.id))
+              }
+              onCopyEndpoint={(current) => void copyFeatureEndpoint(current)}
+              onCopyKey={(current) => void copyFeatureKey(current)}
+              onCopyPrompt={(current) => void copyFeaturePrompt(current)}
               onRequestReset={(current) => setConfirmingReset(current.id)}
               onConfirmReset={(current) => void confirmReset(current)}
               onCancelReset={() => setConfirmingReset(null)}
@@ -482,7 +653,13 @@ function GeneralSettings({
   );
 }
 
-export function SettingsContent({ category, client, notify }: SettingsContentProps) {
+export function SettingsContent({
+  category,
+  client,
+  notify,
+  theme,
+  onThemeChange,
+}: SettingsContentProps) {
   if (category !== "general") {
     return null;
   }
@@ -494,7 +671,12 @@ export function SettingsContent({ category, client, notify }: SettingsContentPro
         <h1 id="view-title">{meta.label}</h1>
         <p className="view-description">外观与本地功能开关。</p>
       </header>
-      <GeneralSettings client={client} notify={notify} />
+      <GeneralSettings
+        client={client}
+        notify={notify}
+        theme={theme}
+        onThemeChange={onThemeChange}
+      />
     </section>
   );
 }

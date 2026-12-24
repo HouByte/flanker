@@ -237,6 +237,18 @@ func (r *localMCPRuntime) UpdateKey(_ context.Context, workspaceID platform.ID, 
 	return nil
 }
 
+func (r *localMCPRuntime) Endpoint(featureID string) string {
+	if r == nil || featureID != settings.FeatureMCPServer || r.addr == "" {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.endpoint != "" {
+		return r.endpoint
+	}
+	return "http://" + r.addr + "/flanker/mcp"
+}
+
 func (r *localMCPRuntime) Status(workspaceID platform.ID, featureID string) settings.RuntimeInfo {
 	if r == nil || r.core == nil || featureID != settings.FeatureMCPServer {
 		return settings.RuntimeInfo{Status: settings.FeatureStopped}

@@ -7,6 +7,8 @@ import {
   formatSourceSummary,
   priorityLabel,
   statusLabel,
+  websiteLinkLabel,
+  websiteLinkURL,
 } from "./todoPresentation";
 import type { TodoController } from "./useTodoController";
 
@@ -41,6 +43,12 @@ function TodoRow({
   const closed = todo.status === "done" || todo.status === "canceled";
   const due = formatDueSummary(todo, controller.timeZone);
   const reminder = formatReminderSummary(todo.remind_at_ms, controller.timeZone);
+  const websiteLinks = (todo.links ?? []).filter((link) => websiteLinkURL(link) !== null);
+  const primaryLink = websiteLinks.length === 1 ? websiteLinks[0] : null;
+  const inlineLinks =
+    websiteLinks.length > 1
+      ? websiteLinks.filter((link) => Boolean(link.label_snapshot?.trim()))
+      : [];
   const checkboxLabel =
     todo.status === "done"
       ? `重新打开待办：${todo.title}`
@@ -75,15 +83,34 @@ function TodoRow({
       </button>
 
       <div className="todo-row-body">
-        <button
-          className="todo-row-main"
-          type="button"
-          aria-label={`打开待办：${todo.title}`}
-          aria-pressed={controller.selectedId === todo.id}
-          onClick={(event) => onSelect(todo.id, event.currentTarget)}
-        >
-          <span className="todo-row-line">
-            <span className="todo-row-title">{todo.title}</span>
+        <div className="todo-row-main">
+          <div className="todo-row-line">
+            {primaryLink ? (
+              <a
+                className="todo-row-title todo-row-title-link"
+                href={websiteLinkURL(primaryLink) ?? undefined}
+                title={primaryLink.target_id}
+                onClick={(event) => {
+                  event.preventDefault();
+                  const url = websiteLinkURL(primaryLink);
+                  if (url) {
+                    void controller.openExternalURL(url).catch(() => undefined);
+                  }
+                }}
+              >
+                {todo.title}
+              </a>
+            ) : (
+              <button
+                className="todo-row-title-button"
+                type="button"
+                aria-label={`打开待办：${todo.title}`}
+                aria-pressed={controller.selectedId === todo.id}
+                onClick={(event) => onSelect(todo.id, event.currentTarget)}
+              >
+                <span className="todo-row-title">{todo.title}</span>
+              </button>
+            )}
             {todo.priority && (
               <span className={`todo-chip ${priorityTone(todo.priority)}`}>
                 {priorityLabel(todo.priority)}
@@ -95,7 +122,19 @@ function TodoRow({
               todo.status === "canceled") && (
               <span className="todo-chip todo-chip-muted">{statusLabel(todo.status)}</span>
             )}
-          </span>
+            {primaryLink && (
+              <button
+                className="todo-row-open-details"
+                type="button"
+                aria-label={`打开待办：${todo.title}`}
+                title="打开待办详情"
+                aria-pressed={controller.selectedId === todo.id}
+                onClick={(event) => onSelect(todo.id, event.currentTarget)}
+              >
+                <Icon name="edit" size={12} />
+              </button>
+            )}
+          </div>
           <span className="todo-row-meta">
             {todo.tags.map((tag) => (
               <span className="todo-row-tag" key={tag.id}>
@@ -118,8 +157,25 @@ function TodoRow({
               <Icon name="flag" size={11} />
               {formatSourceSummary(todo)}
             </span>
+            {inlineLinks.map((link) => (
+              <a
+                className="todo-row-meta-link"
+                key={link.id}
+                href={websiteLinkURL(link) ?? undefined}
+                title={link.target_id}
+                onClick={(event) => {
+                  event.preventDefault();
+                  const url = websiteLinkURL(link);
+                  if (url) {
+                    void controller.openExternalURL(url).catch(() => undefined);
+                  }
+                }}
+              >
+                {websiteLinkLabel(link)}
+              </a>
+            ))}
           </span>
-        </button>
+        </div>
         {pending && (
           <span className="todo-row-pending" role="status">
             {closed ? "正在重新打开…" : "正在完成…"}
