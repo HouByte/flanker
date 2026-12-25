@@ -274,8 +274,14 @@ void (async () => {
     quickInput.dispatchEvent(keyEvent("Enter", { code: "Enter", isComposing: false, keyCode: 13 }));
     await waitFor(() => {
       const row = rowByTitle("中文待办");
-      return row && (row.textContent || "").includes("#冒烟") && quickInput.value === "";
-    }, 10000, "Unicode quick-created Todo");
+      const tag = row?.querySelector(".todo-row-tag .todo-tag-single-label");
+      return (
+        row &&
+        tag?.textContent?.trim() === "冒烟" &&
+        !(row.textContent || "").includes("#冒烟") &&
+        quickInput.value === ""
+      );
+    }, 10000, "Unicode quick-created Todo with parsed tag");
     checks.quick_create_unicode = true;
 
     setNativeInputValue(quickInput, "未标记事项");
@@ -288,8 +294,9 @@ void (async () => {
     );
 
     const findTagFilter = () =>
-      Array.from(document.querySelectorAll(".todo-filter-tag")).find((button) =>
-        (button.textContent || "").includes("#冒烟"),
+      Array.from(document.querySelectorAll(".todo-filter-tag")).find(
+        (button) =>
+          button.querySelector(".todo-tag-single-label")?.textContent?.trim() === "冒烟",
       );
     const tagFilter = await waitFor(findTagFilter, 5000, "tag filter button");
     tagFilter.click();
@@ -301,7 +308,8 @@ void (async () => {
           current.getAttribute("aria-pressed") === "true" &&
           rowByTitle("中文待办") &&
           !rowByTitle("未标记事项") &&
-          (document.querySelector(".todo-active-filter")?.textContent || "").includes("#冒烟")
+          (document.querySelector(".todo-active-filter")?.textContent || "").includes("冒烟") &&
+          !(document.querySelector(".todo-active-filter")?.textContent || "").includes("#冒烟")
         );
       },
       5000,
