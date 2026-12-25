@@ -36,7 +36,7 @@ func newM2Harness(t *testing.T) *m2Harness {
 func wrapM2Harness(t *testing.T, env *testEnv, resolver gateway.ScopeResolver) *m2Harness {
 	t.Helper()
 	links := todo.NewLinkService(env.todos, env.todos, env.ids, env.clock)
-	defs := todo.CapabilityDefinitions(env.todoService, env.tagService, links)
+	defs := todo.CapabilityDefinitions(env.todoService, env.tagService, links, env.statusLabelService)
 	store := NewGatewayStore(env.db)
 	gw, err := gateway.New(defs, store, gateway.Options{
 		Clock:  env.clock,
@@ -166,8 +166,8 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 		Capability: "system.capabilities", Input: json.RawMessage(`{}`),
 	})
 	caps := decodeSuccess[gateway.CapabilitiesData](t, capsResponse)
-	if len(caps.Capabilities) != 22 {
-		t.Fatalf("capability count = %d, want 22", len(caps.Capabilities))
+	if len(caps.Capabilities) != 28 {
+		t.Fatalf("capability count = %d, want 28", len(caps.Capabilities))
 	}
 	byName := make(map[string]gateway.DescriptorData, len(caps.Capabilities))
 	names := make([]string, 0, len(caps.Capabilities))
@@ -183,8 +183,11 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 		todo.CapabilityTodoLink, todo.CapabilityTodoList, todo.CapabilityTodoListActivities,
 		todo.CapabilityTodoListLinks,
 		todo.CapabilityTodoMergeTags, todo.CapabilityTodoReopen, todo.CapabilityTodoRenameTag,
-		todo.CapabilityTodoReplaceTags, todo.CapabilityTodoSearchTags, todo.CapabilityTodoUnlink,
+		todo.CapabilityTodoReplaceTags, todo.CapabilityTodoReorderTags, todo.CapabilityTodoSearchTags, todo.CapabilityTodoUnlink,
 		todo.CapabilityTodoUpdate, todo.CapabilityTodoCreateTag,
+		todo.CapabilityTodoSetTagColor, todo.CapabilityTodoListStatusLabels,
+		todo.CapabilityTodoCreateStatusLabel, todo.CapabilityTodoRenameStatusLabel,
+		todo.CapabilityTodoArchiveStatusLabel,
 	}
 	sort.Strings(wantNames)
 	if strings.Join(names, ",") != strings.Join(wantNames, ",") {
@@ -201,6 +204,9 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 	}
 	if byName[todo.CapabilityTodoSearchTags].RequiredScope != capability.ScopeTagRead {
 		t.Fatalf("todo.search_tags scope = %q", byName[todo.CapabilityTodoSearchTags].RequiredScope)
+	}
+	if byName[todo.CapabilityTodoReorderTags].RequiredScope != capability.ScopeTagWrite {
+		t.Fatalf("todo.reorder_tags scope = %q", byName[todo.CapabilityTodoReorderTags].RequiredScope)
 	}
 
 	sessionResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
@@ -922,8 +928,8 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
 		t.Fatalf("read latest migration version: %v", err)
 	}
-	if latest != 5 {
-		t.Fatalf("latest migration version = %d, want 5", latest)
+	if latest != 7 {
+		t.Fatalf("latest migration version = %d, want 7", latest)
 	}
 }
 
@@ -950,7 +956,8 @@ func TestM2GatewayWorksOnSingleConnectionMemorySQLite(t *testing.T) {
 	todoService := todo.NewService(todos, ids, clock)
 	tagService := todo.NewTagService(tags, ids, clock)
 	links := todo.NewLinkService(todos, todos, ids, clock)
-	defs := todo.CapabilityDefinitions(todoService, tagService, links)
+	statusLabelService := todo.NewStatusLabelService(todos, ids, clock)
+	defs := todo.CapabilityDefinitions(todoService, tagService, links, statusLabelService)
 	gw, err := gateway.New(defs, NewGatewayStore(db), gateway.Options{
 		Clock: clock, IDs: ids, Scopes: gateway.OwnerScopeResolver{}, Events: NewOutboxStore(db),
 	})
@@ -1010,8 +1017,8 @@ func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
-		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4 5]", versions)
+	if len(versions) != 7 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 {
+		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4 5 6 7]", versions)
 	}
 	for _, table := range []string{"capability_idempotency", "capability_audit_logs", "ui_event_consumers"} {
 		if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table); got != 1 {
@@ -1059,8 +1066,8 @@ func TestM3MigrationUpgradesEarlyM2Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
-		t.Fatalf("upgrade versions = %v, want [1 2 3 4 5]", versions)
+	if len(versions) != 7 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 {
+		t.Fatalf("upgrade versions = %v, want [1 2 3 4 5 6 7]", versions)
 	}
 	columns := map[string]bool{}
 	columnRows, err := db.Reader().QueryContext(ctx, `PRAGMA table_info(ui_event_consumers)`)

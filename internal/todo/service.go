@@ -46,6 +46,27 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 	if status == "" {
 		status = StatusOpen
 	}
+	var statusLabel *StatusLabel
+	var statusLabelID *platform.ID
+	if input.StatusLabelID != nil {
+		id, err := canonicalID("status_label_id", *input.StatusLabelID)
+		if err != nil {
+			return Todo{}, err
+		}
+		label, err := s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), id)
+		if err != nil {
+			return Todo{}, err
+		}
+		if label.ArchivedAt != nil {
+			return Todo{}, platform.NewValidation("status_label_id", "archived", "archived status labels cannot be used")
+		}
+		if input.Status != "" && input.Status != label.Bucket {
+			return Todo{}, platform.NewValidation("status_label_id", "bucket_mismatch", "status_label_id does not belong to status")
+		}
+		status = label.Bucket
+		statusLabelID = &id
+		statusLabel = &label
+	}
 	if err := ValidateStatus(status); err != nil {
 		return Todo{}, err
 	}
@@ -134,6 +155,8 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 		NextAction:         nextAction,
 		AcceptanceCriteria: acceptance,
 		Status:             status,
+		StatusLabelID:      statusLabelID,
+		StatusLabel:        statusLabel,
 		StatusReason:       statusReason,
 		Priority:           priority,
 		Due:                due,
@@ -332,21 +355,56 @@ func (s *Service) Update(ctx context.Context, principal identity.Principal, todo
 		replaceTags = &tagIDs
 		changed = append(changed, "tags")
 	}
-	if input.Status.Set {
-		status := input.Status.Value
-		if err := ValidateStatus(status); err != nil {
+	if input.Status.Set || input.StatusLabelID.Set {
+		nextStatus := updated.Status
+		nextLabelID := updated.StatusLabelID
+		nextLabel := updated.StatusLabel
+		if input.Status.Set {
+			status := input.Status.Value
+			if err := ValidateStatus(status); err != nil {
+				return Todo{}, err
+			}
+			nextStatus = status
+			nextLabelID = nil
+			nextLabel = nil
+		}
+		if input.StatusLabelID.Set {
+			if input.StatusLabelID.Value == nil {
+				nextLabelID = nil
+				nextLabel = nil
+			} else {
+				labelID, err := canonicalID("status_label_id", *input.StatusLabelID.Value)
+				if err != nil {
+					return Todo{}, err
+				}
+				label, err := s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), labelID)
+				if err != nil {
+					return Todo{}, err
+				}
+				if label.ArchivedAt != nil {
+					return Todo{}, platform.NewValidation("status_label_id", "archived", "archived status labels cannot be used")
+				}
+				if input.Status.Set && input.Status.Value != label.Bucket {
+					return Todo{}, platform.NewValidation("status_label_id", "bucket_mismatch", "status_label_id does not belong to status")
+				}
+				nextStatus = label.Bucket
+				nextLabelID = &labelID
+				nextLabel = &label
+			}
+		}
+		if err := ValidateStatus(nextStatus); err != nil {
 			return Todo{}, err
 		}
-		if (current.Status.IsClosed() || status.IsClosed()) && !canManageLifecycle(principal.Actor) {
+		if (current.Status.IsClosed() || nextStatus.IsClosed()) && !canManageLifecycle(principal.Actor) {
 			return Todo{}, platform.NewForbidden("only a user or explicit system action can change a closed-state Todo")
 		}
-		if current.Status.IsClosed() && !status.IsClosed() {
-			return Todo{}, platform.NewInvalidTransition(string(current.Status), string(status), "reopen the Todo instead of changing a closed status back to active")
+		if current.Status.IsClosed() && !nextStatus.IsClosed() {
+			return Todo{}, platform.NewInvalidTransition(string(current.Status), string(nextStatus), "reopen the Todo instead of changing a closed status back to active")
 		}
-		if status.IsClosed() && !current.Status.IsClosed() {
+		if nextStatus.IsClosed() && !current.Status.IsClosed() {
 			closedAt := now
 			updated.ClosedAt = &closedAt
-		} else if status.IsClosed() {
+		} else if nextStatus.IsClosed() {
 			if updated.ClosedAt == nil {
 				closedAt := now
 				updated.ClosedAt = &closedAt
@@ -354,9 +412,16 @@ func (s *Service) Update(ctx context.Context, principal identity.Principal, todo
 		} else {
 			updated.ClosedAt = nil
 		}
-		updated.Status = status
-		statusChanged = status != oldStatus
-		changed = append(changed, "status")
+		updated.Status = nextStatus
+		updated.StatusLabelID = nextLabelID
+		updated.StatusLabel = nextLabel
+		statusChanged = nextStatus != oldStatus || !sameOptionalID(nextLabelID, current.StatusLabelID)
+		if input.Status.Set || nextStatus != oldStatus {
+			changed = append(changed, "status")
+		}
+		if input.StatusLabelID.Set || !sameOptionalID(nextLabelID, current.StatusLabelID) {
+			changed = append(changed, "status_label_id")
+		}
 	}
 
 	sort.Strings(changed)
@@ -472,6 +537,8 @@ func (s *Service) Complete(ctx context.Context, principal identity.Principal, to
 	now := platform.NormalizeTime(s.clock.Now())
 	updated := current
 	updated.Status = StatusDone
+	updated.StatusLabelID = nil
+	updated.StatusLabel = nil
 	closedAt := now
 	updated.ClosedAt = &closedAt
 	updated.Revision = current.Revision.Next()
@@ -543,6 +610,8 @@ func (s *Service) Reopen(ctx context.Context, principal identity.Principal, todo
 	now := platform.NormalizeTime(s.clock.Now())
 	updated := current
 	updated.Status = StatusOpen
+	updated.StatusLabelID = nil
+	updated.StatusLabel = nil
 	updated.ClosedAt = nil
 	updated.Revision = current.Revision.Next()
 	updated.UpdatedAt = now
@@ -812,6 +881,10 @@ func (s *Service) prepareTagSpecs(principal identity.Principal, parsed []ParsedT
 	}
 	specs := make([]TagSpec, 0, len(parsed))
 	for _, tag := range parsed {
+		color, err := RandomTagColor()
+		if err != nil {
+			return nil, fault.Wrap(err, "choose tag color")
+		}
 		candidateID, err := s.newID("tag ID")
 		if err != nil {
 			return nil, err
@@ -825,6 +898,8 @@ func (s *Service) prepareTagSpecs(principal identity.Principal, parsed []ParsedT
 			TagID:         candidateID.String(),
 			Name:          tag.Name,
 			NormalizedKey: tag.NormalizedKey,
+			CategoryName:  tag.CategoryName,
+			Color:         color,
 			ActorType:     string(principal.Actor.Type),
 			ActorID:       principal.Actor.ID,
 		}
@@ -844,6 +919,9 @@ func (s *Service) prepareTagSpecs(principal identity.Principal, parsed []ParsedT
 		specs = append(specs, TagSpec{
 			Name:          tag.Name,
 			NormalizedKey: tag.NormalizedKey,
+			CategoryName:  tag.CategoryName,
+			CategoryKey:   tag.CategoryKey,
+			Color:         color,
 			ID:            candidateID,
 			CreatedEvent:  &event,
 		})
@@ -966,12 +1044,20 @@ func makeTodoTagsEvent(eventID platform.ID, todo Todo, tagIDs []platform.ID, act
 	)
 }
 
+func sameOptionalID(left, right *platform.ID) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
 func hasAnyUpdate(input UpdateInput) bool {
 	return input.Title.Set ||
 		input.Note.Set ||
 		input.NextAction.Set ||
 		input.AcceptanceCriteria.Set ||
 		input.Status.Set ||
+		input.StatusLabelID.Set ||
 		input.StatusReason.Set ||
 		input.Priority.Set ||
 		input.Due.Set ||

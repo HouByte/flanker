@@ -18,7 +18,7 @@ import (
 
 const todoColumns = `
 	t.id, t.workspace_id, t.owner_user_id, t.title, t.note, t.next_action,
-	t.acceptance_criteria, t.status, t.status_reason, t.priority, t.due_kind,
+	t.acceptance_criteria, t.status, t.status_label_id, t.status_reason, t.priority, t.due_kind,
 	t.due_day, t.due_at_ms, t.remind_at_ms, t.source_type, t.source_id,
 	t.created_by_type, t.created_by_id, t.revision, t.created_at_ms,
 	t.updated_at_ms, t.closed_at_ms, t.deleted_at_ms`
@@ -45,16 +45,16 @@ func wrapNotFound(err error, resource string) error {
 
 func scanTodo(row rowScanner) (todo.Todo, error) {
 	var (
-		id, workspaceID, title, status, dueKind, sourceType           sql.NullString
-		ownerID, note, nextAction, acceptance, statusReason, priority sql.NullString
-		dueDay, dueAt, remindAt, revision, createdAt, updatedAt       sql.NullInt64
-		closedAt, deletedAt                                           sql.NullInt64
-		sourceID, createdByType, createdByID                          sql.NullString
+		id, workspaceID, title, status, statusLabelID, dueKind, sourceType sql.NullString
+		ownerID, note, nextAction, acceptance, statusReason, priority      sql.NullString
+		dueDay, dueAt, remindAt, revision, createdAt, updatedAt            sql.NullInt64
+		closedAt, deletedAt                                                sql.NullInt64
+		sourceID, createdByType, createdByID                               sql.NullString
 	)
 
 	if err := row.Scan(
 		&id, &workspaceID, &ownerID, &title, &note, &nextAction,
-		&acceptance, &status, &statusReason, &priority, &dueKind,
+		&acceptance, &status, &statusLabelID, &statusReason, &priority, &dueKind,
 		&dueDay, &dueAt, &remindAt, &sourceType, &sourceID,
 		&createdByType, &createdByID, &revision, &createdAt,
 		&updatedAt, &closedAt, &deletedAt,
@@ -102,6 +102,13 @@ func scanTodo(row rowScanner) (todo.Todo, error) {
 		Tags:      []todo.Tag{},
 	}
 
+	if statusLabelID.Valid {
+		labelID, err := platform.ParseID(statusLabelID.String)
+		if err != nil {
+			return todo.Todo{}, fault.Wrap(err, "parse stored Todo status label")
+		}
+		item.StatusLabelID = &labelID
+	}
 	if ownerID.Valid {
 		owner, err := platform.ParseID(ownerID.String)
 		if err != nil {
@@ -117,9 +124,9 @@ func scanTodo(row rowScanner) (todo.Todo, error) {
 }
 
 func scanTag(row rowScanner) (todo.Tag, error) {
-	var id, workspaceID, name, key sql.NullString
+	var id, workspaceID, name, key, categoryName, categoryKey, color sql.NullString
 	var revision, createdAt, updatedAt sql.NullInt64
-	if err := row.Scan(&id, &workspaceID, &name, &key, &revision, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&id, &workspaceID, &name, &key, &categoryName, &categoryKey, &color, &revision, &createdAt, &updatedAt); err != nil {
 		return todo.Tag{}, err
 	}
 	parsedID, err := parseStoredID("tag", id)
@@ -138,9 +145,42 @@ func scanTag(row rowScanner) (todo.Tag, error) {
 		WorkspaceID:   parsedWorkspace,
 		Name:          name.String,
 		NormalizedKey: key.String,
+		CategoryName:  categoryName.String,
+		CategoryKey:   categoryKey.String,
+		Color:         color.String,
 		Revision:      platform.Revision(revision.Int64),
 		CreatedAt:     platform.TimeFromMillis(createdAt.Int64),
 		UpdatedAt:     platform.TimeFromMillis(updatedAt.Int64),
+	}, nil
+}
+
+func scanStatusLabel(row rowScanner) (todo.StatusLabel, error) {
+	var id, workspaceID, name, key, bucket sql.NullString
+	var revision, createdAt, updatedAt, archivedAt sql.NullInt64
+	if err := row.Scan(&id, &workspaceID, &name, &key, &bucket, &revision, &createdAt, &updatedAt, &archivedAt); err != nil {
+		return todo.StatusLabel{}, err
+	}
+	parsedID, err := parseStoredID("status label", id)
+	if err != nil {
+		return todo.StatusLabel{}, err
+	}
+	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
+	if err != nil {
+		return todo.StatusLabel{}, err
+	}
+	if !revision.Valid || !platform.Revision(revision.Int64).Valid() {
+		return todo.StatusLabel{}, platform.NewValidation("status_label", "invalid_revision", "stored status label revision is invalid")
+	}
+	return todo.StatusLabel{
+		ID:            parsedID,
+		WorkspaceID:   parsedWorkspace,
+		Name:          name.String,
+		NormalizedKey: key.String,
+		Bucket:        todo.Status(bucket.String),
+		Revision:      platform.Revision(revision.Int64),
+		CreatedAt:     platform.TimeFromMillis(createdAt.Int64),
+		UpdatedAt:     platform.TimeFromMillis(updatedAt.Int64),
+		ArchivedAt:    nullableTime(archivedAt),
 	}, nil
 }
 
@@ -297,6 +337,28 @@ func loadTodo(ctx context.Context, q Queryer, workspaceID, todoID platform.ID, i
 	if err != nil {
 		return todo.Todo{}, wrapNotFound(err, "todo")
 	}
+	if item.StatusLabelID != nil {
+		label, err := loadStatusLabelByID(ctx, q, workspaceID, *item.StatusLabelID)
+		if err != nil {
+			return todo.Todo{}, err
+		}
+		item.StatusLabel = &label
+	}
+	return item, nil
+}
+
+func loadStatusLabelByID(ctx context.Context, q Queryer, workspaceID, statusLabelID platform.ID) (todo.StatusLabel, error) {
+	item, err := scanStatusLabel(q.QueryRowContext(
+		ctx,
+		`SELECT id, workspace_id, name, normalized_key, bucket, revision,
+		        created_at_ms, updated_at_ms, archived_at_ms
+		 FROM todo_statuses WHERE workspace_id = ? AND id = ?`,
+		workspaceID.String(),
+		statusLabelID.String(),
+	))
+	if err != nil {
+		return todo.StatusLabel{}, wrapNotFound(err, "todo status label")
+	}
 	return item, nil
 }
 
@@ -311,6 +373,66 @@ func loadActiveTodoWithTags(ctx context.Context, q Queryer, workspaceID, todoID 
 	}
 	item.Tags = tags
 	return item, nil
+}
+
+func attachStatusLabels(ctx context.Context, q Queryer, workspaceID platform.ID, items []todo.Todo) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for i := range items {
+		items[i].StatusLabel = nil
+		if items[i].StatusLabelID == nil {
+			continue
+		}
+		id := items[i].StatusLabelID.String()
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	placeholders := make([]string, 0, len(ids))
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, workspaceID.String())
+	for _, id := range ids {
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	query := `SELECT id, workspace_id, name, normalized_key, bucket, revision,
+		created_at_ms, updated_at_ms, archived_at_ms
+		FROM todo_statuses
+		WHERE workspace_id = ? AND id IN (` + strings.Join(placeholders, ",") + `)`
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fault.Wrap(err, "query Todo status labels")
+	}
+	defer rows.Close()
+	labels := make(map[string]todo.StatusLabel, len(ids))
+	for rows.Next() {
+		label, err := scanStatusLabel(rows)
+		if err != nil {
+			return fault.Wrap(err, "scan Todo status label")
+		}
+		labels[label.ID.String()] = label
+	}
+	if err := rows.Err(); err != nil {
+		return fault.Wrap(err, "iterate Todo status labels")
+	}
+	for i := range items {
+		if items[i].StatusLabelID == nil {
+			continue
+		}
+		if label, ok := labels[items[i].StatusLabelID.String()]; ok {
+			copy := label
+			items[i].StatusLabel = &copy
+		}
+	}
+	return nil
 }
 
 func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items []todo.Todo) error {
@@ -329,11 +451,12 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 	}
 	query := `
 		SELECT tt.todo_id, tg.id, tg.workspace_id, tg.name, tg.normalized_key,
+		       tg.category_name, tg.category_key, tg.color,
 		       tg.revision, tg.created_at_ms, tg.updated_at_ms
 		FROM todo_tags tt
 		JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
 		WHERE tt.workspace_id = ? AND tt.todo_id IN (` + strings.Join(placeholders, ",") + `)
-		ORDER BY tt.todo_id, tg.normalized_key, tg.id`
+		ORDER BY tt.todo_id, tg.sort_order, tg.name COLLATE NOCASE, tg.name, tg.id`
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fault.Wrap(err, "query Todo tags")
@@ -342,9 +465,9 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 
 	for rows.Next() {
 		var todoID sql.NullString
-		var id, tagWorkspace, name, key sql.NullString
+		var id, tagWorkspace, name, key, categoryName, categoryKey, color sql.NullString
 		var revision, createdAt, updatedAt sql.NullInt64
-		if err := rows.Scan(&todoID, &id, &tagWorkspace, &name, &key, &revision, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&todoID, &id, &tagWorkspace, &name, &key, &categoryName, &categoryKey, &color, &revision, &createdAt, &updatedAt); err != nil {
 			return fault.Wrap(err, "scan Todo tag")
 		}
 		parsedID, err := parseStoredID("tag", id)
@@ -363,6 +486,9 @@ func attachTags(ctx context.Context, q Queryer, workspaceID platform.ID, items [
 			WorkspaceID:   parsedWorkspace,
 			Name:          name.String,
 			NormalizedKey: key.String,
+			CategoryName:  categoryName.String,
+			CategoryKey:   categoryKey.String,
+			Color:         color.String,
 			Revision:      platform.Revision(revision.Int64),
 			CreatedAt:     platform.TimeFromMillis(createdAt.Int64),
 			UpdatedAt:     platform.TimeFromMillis(updatedAt.Int64),
@@ -419,11 +545,12 @@ func attachLinks(ctx context.Context, q Queryer, workspaceID platform.ID, items 
 func loadTodoTags(ctx context.Context, q Queryer, workspaceID, todoID platform.ID) ([]todo.Tag, error) {
 	rows, err := q.QueryContext(
 		ctx,
-		`SELECT tg.id, tg.workspace_id, tg.name, tg.normalized_key, tg.revision, tg.created_at_ms, tg.updated_at_ms
+		`SELECT tg.id, tg.workspace_id, tg.name, tg.normalized_key,
+		        tg.category_name, tg.category_key, tg.color, tg.revision, tg.created_at_ms, tg.updated_at_ms
 		 FROM todo_tags tt
 		 JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
 		 WHERE tt.workspace_id = ? AND tt.todo_id = ?
-		 ORDER BY tg.normalized_key, tg.id`,
+		 ORDER BY tg.sort_order, tg.name COLLATE NOCASE, tg.name, tg.id`,
 		workspaceID.String(),
 		todoID.String(),
 	)

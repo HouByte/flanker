@@ -15,21 +15,25 @@ var (
 	emptyFields = fieldSet()
 
 	createTodoFields = fieldSet(
-		"title", "note", "next_action", "acceptance_criteria", "status", "status_reason",
+		"title", "note", "next_action", "acceptance_criteria", "status", "status_label_id", "status_reason",
 		"priority", "due_kind", "due_day", "due_at_ms", "remind_at_ms", "owner_user_id",
 		"tag_names", "source_type", "source_id",
 	)
 
 	updateTodoFields = fieldSet(
-		"title", "note", "next_action", "acceptance_criteria", "status", "status_reason",
+		"title", "note", "next_action", "acceptance_criteria", "status", "status_label_id", "status_reason",
 		"priority", "due_kind", "due_day", "due_at_ms", "remind_at_ms", "owner_user_id",
 	)
 
-	replaceTagFields = fieldSet("tag_ids")
-	activityFields   = fieldSet("body")
-	createTagFields  = fieldSet("name")
-	renameTagFields  = fieldSet("name")
-	mergeTagsFields  = fieldSet("source_ids", "source_revisions", "target_id", "target_revision", "target_name")
+	replaceTagFields        = fieldSet("tag_ids")
+	activityFields          = fieldSet("body")
+	createTagFields         = fieldSet("name")
+	reorderTagsFields       = fieldSet("tag_ids")
+	renameTagFields         = fieldSet("name")
+	setTagColorFields       = fieldSet("color")
+	mergeTagsFields         = fieldSet("source_ids", "source_revisions", "target_id", "target_revision", "target_name")
+	createStatusLabelFields = fieldSet("name", "bucket")
+	renameStatusLabelFields = fieldSet("name")
 
 	listTodoQueryRules = map[string]queryRule{
 		"status":           {kind: queryString, repeated: true},
@@ -522,6 +526,57 @@ func (s *Server) handleListTags(route routeContext) {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
 	}
+	var list struct {
+		Revision platform.Revision `json:"revision"`
+	}
+	if err := json.Unmarshal(response.Data, &list); err != nil || !list.Revision.Valid() {
+		s.writeInternal(route)
+		return
+	}
+	route.resp.Header().Set("ETag", etagForRevision(list.Revision))
+	writeJSON(route.resp, http.StatusOK, route.requestID, response.Data)
+}
+
+func (s *Server) handleReorderTags(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	expected, err := parseIfMatch(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	idem, err := idempotencyKey(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	body, err := readJSONObject(route.resp, route.req, s.maxBodyBytes, false, reorderTagsFields)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	input, err := marshalCapabilityInput(body, map[string]any{
+		"expected_revision": int64(expected),
+	})
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoReorderTags, input, idem)
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	var list struct {
+		Revision platform.Revision `json:"revision"`
+	}
+	if err := json.Unmarshal(response.Data, &list); err != nil || !list.Revision.Valid() {
+		s.writeInternal(route)
+		return
+	}
+	route.resp.Header().Set("ETag", etagForRevision(list.Revision))
 	writeJSON(route.resp, http.StatusOK, route.requestID, response.Data)
 }
 
@@ -628,6 +683,168 @@ func (s *Server) handleDeleteTag(route routeContext) {
 		return
 	}
 	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoDeleteTag, input, idem)
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	route.resp.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePatchTagColor(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	expected, err := parseIfMatch(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	idem, err := idempotencyKey(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	body, err := readJSONObject(route.resp, route.req, s.maxBodyBytes, false, setTagColorFields)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	input, err := marshalCapabilityInput(body, map[string]any{
+		"tag_id":            route.tagID.String(),
+		"expected_revision": int64(expected),
+	})
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoSetTagColor, input, idem)
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	if revision, ok := responseRevision(response.Data); ok {
+		route.resp.Header().Set("ETag", etagForRevision(revision))
+	}
+	writeJSON(route.resp, http.StatusOK, route.requestID, response.Data)
+}
+
+func (s *Server) handleListStatusLabels(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoListStatusLabels, json.RawMessage(`{}`), "")
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	writeJSON(route.resp, http.StatusOK, route.requestID, response.Data)
+}
+
+func (s *Server) handleCreateStatusLabel(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	body, err := readJSONObject(route.resp, route.req, s.maxBodyBytes, false, createStatusLabelFields)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	idem, err := idempotencyKey(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	input, err := marshalCapabilityInput(body, nil)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoCreateStatusLabel, input, idem)
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	id, ok := responseID(response.Data)
+	if !ok {
+		s.writeInternal(route)
+		return
+	}
+	revision, ok := responseRevision(response.Data)
+	if !ok {
+		s.writeInternal(route)
+		return
+	}
+	route.resp.Header().Set("Location", apiPrefix+"/workspaces/"+route.workspace.String()+"/todo-statuses/"+id)
+	route.resp.Header().Set("ETag", etagForRevision(revision))
+	writeJSON(route.resp, http.StatusCreated, route.requestID, response.Data)
+}
+
+func (s *Server) handlePatchStatusLabel(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	expected, err := parseIfMatch(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	idem, err := idempotencyKey(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	body, err := readJSONObject(route.resp, route.req, s.maxBodyBytes, false, renameStatusLabelFields)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	input, err := marshalCapabilityInput(body, map[string]any{
+		"status_label_id":   route.statusLabelID.String(),
+		"expected_revision": int64(expected),
+	})
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoRenameStatusLabel, input, idem)
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	if revision, ok := responseRevision(response.Data); ok {
+		route.resp.Header().Set("ETag", etagForRevision(revision))
+	}
+	writeJSON(route.resp, http.StatusOK, route.requestID, response.Data)
+}
+
+func (s *Server) handleDeleteStatusLabel(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	expected, err := parseIfMatch(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	idem, err := idempotencyKey(route.req)
+	if err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	input, err := marshalCapabilityInput(nil, map[string]any{
+		"status_label_id":   route.statusLabelID.String(),
+		"expected_revision": int64(expected),
+	})
+	if err != nil {
+		s.writeInternal(route)
+		return
+	}
+	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoArchiveStatusLabel, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return

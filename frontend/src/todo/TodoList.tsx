@@ -11,6 +11,7 @@ import {
   websiteLinkURL,
 } from "./todoPresentation";
 import type { TodoController } from "./useTodoController";
+import { orderTagsByWorkspace, tagVisualStyle } from "./tagVisual";
 
 interface TodoListProps {
   controller: TodoController;
@@ -116,11 +117,14 @@ function TodoRow({
                 {priorityLabel(todo.priority)}
               </span>
             )}
-            {(todo.status === "doing" ||
+            {(todo.status_label_id !== null ||
+              todo.status === "doing" ||
               todo.status === "waiting" ||
               todo.status === "blocked" ||
               todo.status === "canceled") && (
-              <span className="todo-chip todo-chip-muted">{statusLabel(todo.status)}</span>
+              <span className="todo-chip todo-chip-muted">
+                {todo.status_label || statusLabel(todo.status)}
+              </span>
             )}
             {primaryLink && (
               <button
@@ -136,11 +140,35 @@ function TodoRow({
             )}
           </div>
           <span className="todo-row-meta">
-            {todo.tags.map((tag) => (
-              <span className="todo-row-tag" key={tag.id}>
-                #{tag.name}
-              </span>
-            ))}
+            {orderTagsByWorkspace(todo.tags, controller.tags).map((tag) => {
+                const included = controller.includedTagIds.includes(tag.id);
+                const excluded = controller.excludedTagIds.includes(tag.id);
+                const filterState = included ? "included" : excluded ? "excluded" : "none";
+                return (
+                  <button
+                    className={`todo-row-tag is-filterable${tag.category ? " is-category" : ""}${
+                      included ? " is-included" : excluded ? " is-excluded" : ""
+                    }`}
+                    key={tag.id}
+                    type="button"
+                    style={tagVisualStyle(tag.color)}
+                    aria-label={`按标签筛选 ${tag.name}${included ? "，已包含" : excluded ? "，已排除" : ""}`}
+                    aria-pressed={included || excluded}
+                    data-filter-state={filterState}
+                    title="点击筛选，Shift 点击排除"
+                    onClick={(event) => controller.toggleTagFilter(tag.id, event.shiftKey)}
+                  >
+                    {tag.category ? (
+                      <>
+                        <span className="todo-tag-category-prefix">{tag.category}</span>
+                        <span className="todo-tag-category-value">{tag.value}</span>
+                      </>
+                    ) : (
+                      <span className="todo-tag-single-label">{tag.name}</span>
+                    )}
+                  </button>
+                );
+              })}
             {due && (
               <span className={`todo-meta-item${overdue ? " is-warning" : ""}`}>
                 <Icon name="calendar" size={11} />
@@ -244,7 +272,7 @@ export function TodoList({ controller, onSelectTodo }: TodoListProps) {
         <p>
           {controller.hasActiveFilters
             ? "调整搜索或标签条件，或清除筛选查看全部待办。"
-            : "在上方快速记录一条，用 #标签 直接归类。"}
+            : "在上方快速记录一条，在详情中管理标签与状态。"}
         </p>
         {controller.hasActiveFilters && (
           <button className="todo-button" type="button" onClick={controller.clearFilters}>

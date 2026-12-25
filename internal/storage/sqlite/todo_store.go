@@ -511,10 +511,10 @@ func insertTodoTx(ctx context.Context, tx *sql.Tx, item todo.Todo) error {
 		ctx,
 		`INSERT INTO todos
 		 (id, workspace_id, owner_user_id, title, note, next_action, acceptance_criteria,
-		  status, status_reason, priority, due_kind, due_day, due_at_ms, remind_at_ms,
+		  status, status_label_id, status_reason, priority, due_kind, due_day, due_at_ms, remind_at_ms,
 		  source_type, source_id, created_by_type, created_by_id, revision,
 		  created_at_ms, updated_at_ms, closed_at_ms, deleted_at_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID.String(),
 		item.WorkspaceID.String(),
 		idArg(item.OwnerUserID),
@@ -523,6 +523,7 @@ func insertTodoTx(ctx context.Context, tx *sql.Tx, item todo.Todo) error {
 		stringArg(item.NextAction),
 		stringArg(item.AcceptanceCriteria),
 		string(item.Status),
+		idArg(item.StatusLabelID),
 		stringArg(item.StatusReason),
 		priorityArg(item.Priority),
 		string(item.Due.Kind),
@@ -550,7 +551,7 @@ func updateTodoTx(ctx context.Context, tx *sql.Tx, params todo.SaveParams) error
 		ctx,
 		`UPDATE todos
 		 SET owner_user_id = ?, title = ?, note = ?, next_action = ?, acceptance_criteria = ?,
-		     status = ?, status_reason = ?, priority = ?, due_kind = ?, due_day = ?, due_at_ms = ?,
+		     status = ?, status_label_id = ?, status_reason = ?, priority = ?, due_kind = ?, due_day = ?, due_at_ms = ?,
 		     remind_at_ms = ?, revision = ?, updated_at_ms = ?,
 		     closed_at_ms = ?, deleted_at_ms = ?
 		 WHERE workspace_id = ? AND id = ? AND deleted_at_ms IS NULL AND revision = ?`,
@@ -560,6 +561,7 @@ func updateTodoTx(ctx context.Context, tx *sql.Tx, params todo.SaveParams) error
 		stringArg(params.Todo.NextAction),
 		stringArg(params.Todo.AcceptanceCriteria),
 		string(params.Todo.Status),
+		idArg(params.Todo.StatusLabelID),
 		stringArg(params.Todo.StatusReason),
 		priorityArg(params.Todo.Priority),
 		string(params.Todo.Due.Kind),
@@ -593,6 +595,7 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 	}
 	tags := make([]todo.Tag, 0, len(specs))
 	seen := make(map[string]struct{}, len(specs))
+	createdAny := false
 	for _, spec := range specs {
 		if spec.NormalizedKey == "" || spec.Name == "" || !spec.ID.Valid() {
 			return nil, platform.NewValidation("tag", "invalid", "tag specifications require name, normalized key, and candidate ID")
@@ -616,33 +619,60 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		if spec.CreatedEvent == nil {
 			return nil, platform.NewValidation("tag", "event_required", "new tag creation requires an outbox event")
 		}
+		color := spec.Color
+		if spec.CategoryKey != "" {
+			groupColor, err := categoryColorTx(ctx, tx, workspaceID, spec.CategoryKey)
+			if err != nil {
+				return nil, err
+			}
+			if groupColor != "" {
+				color = groupColor
+			}
+		}
+		if color == "" {
+			color = todo.TagColorPalette[0]
+		}
 		tag = todo.Tag{
 			ID:            spec.ID,
 			WorkspaceID:   workspaceID,
 			Name:          spec.Name,
 			NormalizedKey: spec.NormalizedKey,
+			CategoryName:  spec.CategoryName,
+			CategoryKey:   spec.CategoryKey,
+			Color:         color,
 			Revision:      platform.InitialRevision,
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO tags (id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO tags (id, workspace_id, name, normalized_key, category_name, category_key, color,
+			                   revision, created_at_ms, updated_at_ms, sort_order)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags WHERE workspace_id = ?))`,
 			tag.ID.String(),
 			workspaceID.String(),
 			tag.Name,
 			tag.NormalizedKey,
+			nullableTagText(tag.CategoryName),
+			nullableTagText(tag.CategoryKey),
+			tag.Color,
 			tag.Revision,
 			platform.UnixMillis(now),
 			platform.UnixMillis(now),
+			workspaceID.String(),
 		); err != nil {
 			return nil, fault.Wrap(err, "insert tag")
 		}
+		createdAny = true
 		if _, err := insertOutboxTx(ctx, tx, *spec.CreatedEvent); err != nil {
 			return nil, err
 		}
 		tags = append(tags, tag)
+	}
+	if createdAny {
+		if _, err := bumpTagOrderRevisionTx(ctx, tx, workspaceID, now); err != nil {
+			return nil, err
+		}
 	}
 	return tags, nil
 }
@@ -650,7 +680,7 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 func findTagByKeyTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, key string) (todo.Tag, error) {
 	tag, err := scanTag(tx.QueryRowContext(
 		ctx,
-		`SELECT id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms
+		`SELECT id, workspace_id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
 		 FROM tags WHERE workspace_id = ? AND normalized_key = ?`,
 		workspaceID.String(),
 		key,

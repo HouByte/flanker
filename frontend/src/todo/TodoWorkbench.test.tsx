@@ -4,7 +4,10 @@ import { App } from "../App";
 import { PREFERENCES_STORAGE_KEY } from "../app/preferences";
 import type {
   AddActivityInput,
+  ArchiveStatusLabelInput,
+  ArchiveStatusLabelResult,
   ConnectionState,
+  CreateStatusLabelInput,
   CreateTagInput,
   CreateTodoInput,
   DeleteTagInput,
@@ -16,10 +19,15 @@ import type {
   ListTodosInput,
   MergeTagsInput,
   MergeTagsResult,
+  RenameStatusLabelInput,
   RenameTagInput,
+  ReorderTagsInput,
   ReplaceTodoTagsInput,
   Session,
+  SetTagColorInput,
+  StatusLabel,
   Tag,
+  TagList,
   Todo,
   TodoActivity,
   TodoDetail,
@@ -38,6 +46,14 @@ import { epochDayFromParts } from "./todoPresentation";
 const NOW = Date.UTC(2026, 11, 22, 0, 0, 0);
 const WORKSPACE_ID = "ws_test";
 const USER_ID = "user_test";
+const DEFAULT_STATUS_LABELS: Record<Todo["status"], string> = {
+  open: "未开始",
+  doing: "进行中",
+  waiting: "等待",
+  blocked: "阻塞",
+  done: "已完成",
+  canceled: "已取消",
+};
 
 const session: Session = {
   workspace: {
@@ -70,6 +86,9 @@ function makeTag(overrides: Partial<Tag> & { id: string; name: string }): Tag {
     workspace_id: WORKSPACE_ID,
     name: overrides.name,
     normalized_key: overrides.normalized_key ?? key,
+    category: overrides.category ?? null,
+    value: overrides.value ?? overrides.name,
+    color: overrides.color ?? "#3F7FD9",
     revision: overrides.revision ?? 1,
     created_at_ms: overrides.created_at_ms ?? NOW,
     updated_at_ms: overrides.updated_at_ms ?? NOW,
@@ -86,6 +105,8 @@ function makeTodo(overrides: Partial<Todo> & { id: string }): Todo {
     next_action: overrides.next_action ?? null,
     acceptance_criteria: overrides.acceptance_criteria ?? null,
     status: overrides.status ?? "open",
+    status_label_id: overrides.status_label_id ?? null,
+    status_label: overrides.status_label ?? DEFAULT_STATUS_LABELS[overrides.status ?? "open"],
     status_reason: overrides.status_reason ?? null,
     priority: overrides.priority ?? null,
     due_kind: overrides.due_kind ?? "none",
@@ -124,6 +145,7 @@ function makeActivity(
 interface HarnessOptions {
   todos?: Todo[];
   tags?: Tag[];
+  statusLabels?: StatusLabel[];
   activities?: Record<string, TodoActivity[]>;
   links?: Record<string, TodoLink[]>;
   listError?: WorkbenchError;
@@ -142,6 +164,7 @@ function createHarness(options: HarnessOptions = {}) {
   const state = {
     todos: (options.todos ?? []).map(cloneTodo),
     tags: (options.tags ?? []).map((tag) => ({ ...tag })),
+    statusLabels: (options.statusLabels ?? []).map((item) => ({ ...item })),
     activities: new Map<string, TodoActivity[]>(
       Object.entries(options.activities ?? {}).map(([todoId, items]) => [
         todoId,
@@ -155,6 +178,7 @@ function createHarness(options: HarnessOptions = {}) {
       ]),
     ),
     listError: options.listError ?? null,
+    tagOrderRevision: 1,
     connection: { status: "ready", session } as ConnectionState,
   };
 
@@ -179,6 +203,13 @@ function createHarness(options: HarnessOptions = {}) {
     }
     return tag;
   };
+  const findStatusLabel = (statusLabelId: string): StatusLabel => {
+    const label = state.statusLabels.find((item) => item.id === statusLabelId);
+    if (!label) {
+      throw new WorkbenchError("not_found", "Status label not found");
+    }
+    return label;
+  };
   const ensureTagByName = (rawName: string): Tag => {
     const name = rawName.normalize("NFKC").trim().replace(/^#+/, "");
     const key = name.toLowerCase();
@@ -188,6 +219,7 @@ function createHarness(options: HarnessOptions = {}) {
     }
     const created = makeTag({ id: nextId("tag"), name });
     state.tags.push(created);
+    state.tagOrderRevision += 1;
     return created;
   };
   const checkRevision = (todo: Todo, expected: number) => {
@@ -301,6 +333,14 @@ function createHarness(options: HarnessOptions = {}) {
         next.acceptance_criteria = input.acceptance_criteria;
       }
       if (input.status !== undefined) next.status = input.status;
+      if (input.status_label_id !== undefined) {
+        next.status_label_id = input.status_label_id;
+      }
+      if (next.status_label_id) {
+        next.status_label = findStatusLabel(next.status_label_id).name;
+      } else {
+        next.status_label = DEFAULT_STATUS_LABELS[next.status];
+      }
       if (input.priority !== undefined) next.priority = input.priority;
       if (input.due_kind !== undefined) next.due_kind = input.due_kind;
       if (input.due_day !== undefined) next.due_day = input.due_day;
@@ -516,6 +556,21 @@ function createHarness(options: HarnessOptions = {}) {
         .slice(0, input.limit ?? 50)
         .map((item) => ({ ...item }));
     },
+    listTags: async (input: { q?: string; limit?: number } = {}): Promise<TagList> => {
+      const q = input.q?.normalize("NFKC").trim().toLowerCase() ?? "";
+      return {
+        items: state.tags
+          .filter(
+            (tag) =>
+              !q ||
+              tag.normalized_key.includes(q) ||
+              tag.name.normalize("NFKC").toLowerCase().includes(q),
+          )
+          .slice(0, input.limit ?? 50)
+          .map((tag) => ({ ...tag })),
+        revision: state.tagOrderRevision,
+      };
+    },
     searchTags: async (input: { q?: string; limit?: number } = {}): Promise<Tag[]> => {
       const q = input.q?.normalize("NFKC").trim().toLowerCase() ?? "";
       return state.tags
@@ -527,6 +582,43 @@ function createHarness(options: HarnessOptions = {}) {
         )
         .slice(0, input.limit ?? 50)
         .map((tag) => ({ ...tag }));
+    },
+    reorderTags: async (input: ReorderTagsInput): Promise<TagList> => {
+      if (input.expected_revision !== state.tagOrderRevision) {
+        throw new WorkbenchError("revision_conflict", "conflict", {
+          currentRevision: state.tagOrderRevision,
+        });
+      }
+      if (
+        input.tag_ids.length !== state.tags.length ||
+        new Set(input.tag_ids).size !== state.tags.length
+      ) {
+        throw new WorkbenchError("validation_failed", "tag_ids must include every tag");
+      }
+      const byId = new Map(state.tags.map((tag) => [tag.id, tag]));
+      const nextTags: Tag[] = [];
+      for (const id of input.tag_ids) {
+        const tag = byId.get(id);
+        if (!tag) {
+          throw new WorkbenchError("validation_failed", "unknown tag");
+        }
+        nextTags.push(tag);
+      }
+      state.tags = nextTags;
+      state.tagOrderRevision += 1;
+      const order = new Map(nextTags.map((tag, index) => [tag.id, index]));
+      for (const todo of state.todos) {
+        todo.tags = [...todo.tags].sort(
+          (left, right) =>
+            (order.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+              (order.get(right.id) ?? Number.MAX_SAFE_INTEGER) ||
+            left.id.localeCompare(right.id),
+        );
+      }
+      return {
+        items: state.tags.map((tag) => ({ ...tag })),
+        revision: state.tagOrderRevision,
+      };
     },
     createTag: async (input: CreateTagInput): Promise<Tag> => ({ ...ensureTagByName(input.name) }),
     renameTag: async (input: RenameTagInput): Promise<Tag> => {
@@ -589,6 +681,58 @@ function createHarness(options: HarnessOptions = {}) {
       }
       return { tag_id: input.tag_id, deleted: true };
     },
+    setTagColor: async (input: SetTagColorInput): Promise<Tag> => {
+      const tag = findTag(input.tag_id);
+      checkRevision(tag as unknown as Todo, input.expected_revision);
+      for (const item of state.tags) {
+        if (item.id === tag.id || (tag.category && item.category === tag.category)) {
+          item.color = input.color.toUpperCase();
+          item.revision += 1;
+          item.updated_at_ms = Date.now();
+        }
+      }
+      return { ...tag };
+    },
+    listStatusLabels: async (): Promise<StatusLabel[]> =>
+      state.statusLabels.map((item) => ({ ...item })),
+    createStatusLabel: async (input: CreateStatusLabelInput): Promise<StatusLabel> => {
+      const item: StatusLabel = {
+        id: nextId("status"),
+        workspace_id: WORKSPACE_ID,
+        name: input.name,
+        normalized_key: input.name.toLowerCase(),
+        bucket: input.bucket,
+        revision: 1,
+        created_at_ms: Date.now(),
+        updated_at_ms: Date.now(),
+        archived_at_ms: null,
+      };
+      state.statusLabels.push(item);
+      return { ...item };
+    },
+    renameStatusLabel: async (input: RenameStatusLabelInput): Promise<StatusLabel> => {
+      const item = findStatusLabel(input.status_label_id);
+      checkRevision(item as unknown as Todo, input.expected_revision);
+      item.name = input.name;
+      item.normalized_key = input.name.toLowerCase();
+      item.revision += 1;
+      item.updated_at_ms = Date.now();
+      for (const todo of state.todos) {
+        if (todo.status_label_id === item.id) todo.status_label = item.name;
+      }
+      return { ...item };
+    },
+    archiveStatusLabel: async (
+      input: ArchiveStatusLabelInput,
+    ): Promise<ArchiveStatusLabelResult> => {
+      const item = findStatusLabel(input.status_label_id);
+      checkRevision(item as unknown as Todo, input.expected_revision);
+      if (state.todos.some((todo) => todo.status_label_id === item.id)) {
+        throw new WorkbenchError("conflict", "status label in use");
+      }
+      state.statusLabels = state.statusLabels.filter((entry) => entry.id !== item.id);
+      return { status_label_id: item.id, archived: true };
+    },
   };
 
   const listTodos = vi.fn(defaults.listTodos);
@@ -603,11 +747,18 @@ function createHarness(options: HarnessOptions = {}) {
   const unlinkTodo = vi.fn(defaults.unlinkTodo);
   const listTodoActivities = vi.fn(defaults.listTodoActivities);
   const openExternalURL = vi.fn(async (_url: string) => undefined);
+  const listTags = vi.fn(defaults.listTags);
   const searchTags = vi.fn(defaults.searchTags);
+  const reorderTags = vi.fn(defaults.reorderTags);
   const createTag = vi.fn(defaults.createTag);
   const renameTag = vi.fn(defaults.renameTag);
   const mergeTags = vi.fn(defaults.mergeTags);
   const deleteTag = vi.fn(defaults.deleteTag);
+  const setTagColor = vi.fn(defaults.setTagColor);
+  const listStatusLabels = vi.fn(defaults.listStatusLabels);
+  const createStatusLabel = vi.fn(defaults.createStatusLabel);
+  const renameStatusLabel = vi.fn(defaults.renameStatusLabel);
+  const archiveStatusLabel = vi.fn(defaults.archiveStatusLabel);
 
   const client = {
     get connectionState() {
@@ -641,12 +792,19 @@ function createHarness(options: HarnessOptions = {}) {
     ]),
     listTodoActivities,
     addTodoActivity,
+    listTags,
     searchTags,
+    reorderTags,
     replaceTodoTags,
     createTag,
     renameTag,
     mergeTags,
     deleteTag,
+    setTagColor,
+    listStatusLabels,
+    createStatusLabel,
+    renameStatusLabel,
+    archiveStatusLabel,
   } as unknown as WorkbenchClient;
 
   let eventSequence = 0;
@@ -667,11 +825,18 @@ function createHarness(options: HarnessOptions = {}) {
       unlinkTodo,
       listTodoActivities,
       openExternalURL,
+      listTags,
       searchTags,
+      reorderTags,
       createTag,
       renameTag,
       mergeTags,
       deleteTag,
+      setTagColor,
+      listStatusLabels,
+      createStatusLabel,
+      renameStatusLabel,
+      archiveStatusLabel,
     },
     emitBatch(overrides: Partial<EventBatch> & { todo_id?: string }) {
       eventSequence += 1;
@@ -840,17 +1005,16 @@ describe("Todo workbench", () => {
     }
   });
 
-  it("quick-creates #tags, clears and keeps focus, and reuses the idempotency key after failure", async () => {
+  it("quick-creates plain titles, clears and keeps focus, and reuses the idempotency key after failure", async () => {
     const harness = createHarness();
     const { restoreMatchMedia } = await renderTodoApp(harness);
     try {
       const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
-      fireEvent.change(input, { target: { value: "＃设计 Review #Work #work" } });
+      fireEvent.change(input, { target: { value: "Review" } });
       fireEvent.keyDown(input, { key: "Enter" });
       await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
       expect(harness.mocks.createTodo.mock.calls[0]?.[0]).toMatchObject({
         title: "Review",
-        tag_names: ["设计", "Work"],
       });
       const firstKey = harness.mocks.createTodo.mock.calls[0]?.[1]?.idempotencyKey;
       expect(typeof firstKey).toBe("string");
@@ -869,14 +1033,14 @@ describe("Todo workbench", () => {
       harness.mocks.createTodo.mockRejectedValueOnce(
         new WorkbenchError("bridge_unavailable", "offline", { retryable: true }),
       );
-      fireEvent.change(input, { target: { value: "Fragile retry #ops" } });
+      fireEvent.change(input, { target: { value: "Fragile retry" } });
       fireEvent.keyDown(input, { key: "Enter" });
       await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(3));
       const failedKey = harness.mocks.createTodo.mock.calls[2]?.[1]?.idempotencyKey;
       await waitFor(() =>
         expect(screen.getAllByText("无法连接本地服务，请稍后重试").length).toBeGreaterThan(0),
       );
-      expect(input.value).toBe("Fragile retry #ops");
+      expect(input.value).toBe("Fragile retry");
       expect(input).toHaveFocus();
 
       fireEvent.keyDown(input, { key: "Enter" });
@@ -889,12 +1053,51 @@ describe("Todo workbench", () => {
     }
   });
 
+  it("opens workspace-ordered tag suggestions from # in quick create and attaches them to the new Todo", async () => {
+    const zeta = makeTag({ id: "tag_zeta", name: "Zeta" });
+    const alpha = makeTag({ id: "tag_alpha", name: "Alpha" });
+    const beta = makeTag({ id: "tag_beta", name: "Beta" });
+    const harness = createHarness({ tags: [zeta, alpha, beta] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
+      input.focus();
+      fireEvent.change(input, { target: { value: "#", selectionStart: 1 } });
+      const menu = await screen.findByRole("listbox", { name: "快速选择标签" });
+      const options = within(menu).getAllByRole("option");
+      expect(options.map((option) => option.textContent)).toEqual([
+        "Zeta单标签",
+        "Alpha单标签",
+        "Beta单标签",
+      ]);
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(input.value).toBe(""));
+      expect(screen.getByLabelText("移除快速记录标签 Zeta")).toBeInTheDocument();
+
+      fireEvent.change(input, { target: { value: "Task #Be", selectionStart: 8 } });
+      await within(input.closest("form") as HTMLElement).findByRole("option", {
+        name: /Beta/,
+      });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(input.value).toBe("Task"));
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
+      expect(harness.mocks.createTodo.mock.calls[0]?.[0]).toMatchObject({
+        title: "Task",
+        tag_names: ["Zeta", "Beta"],
+      });
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
   it("ignores Enter during IME composition and submits after composition ends", async () => {
     const harness = createHarness();
     const { restoreMatchMedia } = await renderTodoApp(harness);
     try {
       const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
-      fireEvent.change(input, { target: { value: "中文待办 #输入" } });
+      fireEvent.change(input, { target: { value: "中文待办" } });
       fireEvent.keyDown(input, {
         key: "Enter",
         code: "Enter",
@@ -903,13 +1106,12 @@ describe("Todo workbench", () => {
       });
       await flushAsync();
       expect(harness.mocks.createTodo).not.toHaveBeenCalled();
-      expect(input).toHaveValue("中文待办 #输入");
+      expect(input).toHaveValue("中文待办");
 
       fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
       await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
       expect(harness.mocks.createTodo.mock.calls[0]?.[0]).toMatchObject({
         title: "中文待办",
-        tag_names: ["输入"],
       });
       await waitFor(() => expect(input).toHaveValue(""));
     } finally {
@@ -924,7 +1126,7 @@ describe("Todo workbench", () => {
       expect(document.querySelector(".workbench")?.classList.contains("is-narrow")).toBe(true);
       const input = screen.getByLabelText("快速记录待办") as HTMLInputElement;
       input.focus();
-      fireEvent.change(input, { target: { value: "键盘待办 #键盘" } });
+      fireEvent.change(input, { target: { value: "键盘待办" } });
       fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
       await waitFor(() => expect(harness.mocks.createTodo).toHaveBeenCalledTimes(1));
 
@@ -1264,7 +1466,7 @@ describe("Todo workbench", () => {
         target: { value: "更新后的标题" },
       });
       fireEvent.change(within(inspector).getByLabelText("状态"), {
-        target: { value: "doing" },
+        target: { value: "default:doing" },
       });
       fireEvent.change(within(inspector).getByLabelText("优先级"), {
         target: { value: "P0" },
@@ -1291,7 +1493,7 @@ describe("Todo workbench", () => {
       const tagInput = within(inspector).getByLabelText("添加标签");
       fireEvent.change(tagInput, { target: { value: "开发" } });
       const suggestion = await within(inspector).findByRole("option", {
-        name: /#开发/,
+        name: /开发/,
       });
       fireEvent.click(suggestion);
       fireEvent.click(within(inspector).getByRole("button", { name: "保存" }));
@@ -1611,7 +1813,7 @@ describe("Todo workbench", () => {
 
       fireEvent.change(tagInput, { target: { value: "设计" } });
       const designOption = await within(inspector).findByRole("option", {
-        name: /#设计/,
+        name: /设计/,
       });
       fireEvent.click(designOption);
       await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(2));
@@ -1649,7 +1851,7 @@ describe("Todo workbench", () => {
         target: { value: "Ops" },
       });
       fireEvent.click(within(dialog).getByRole("button", { name: "创建标签" }));
-      await waitFor(() => expect(within(dialog).getByText("#Ops")).toBeInTheDocument());
+      await waitFor(() => expect(within(dialog).getByText("Ops")).toBeInTheDocument());
 
       fireEvent.click(within(dialog).getByRole("button", { name: "重命名 设计" }));
       const renameInput = within(dialog).getByLabelText("重命名 设计");
@@ -1663,7 +1865,7 @@ describe("Todo workbench", () => {
       );
       expect(renameInput).toHaveValue("产品");
       await waitFor(() =>
-        expect(within(dialog).getByText(/#设计 revision 1/)).toBeInTheDocument(),
+        expect(within(dialog).getByText(/设计 revision 1/)).toBeInTheDocument(),
       );
       expect(within(dialog).getByRole("button", { name: "重试上次操作" })).toBeInTheDocument();
 
@@ -1674,7 +1876,7 @@ describe("Todo workbench", () => {
         expected_revision: 1,
         name: "产品",
       });
-      await waitFor(() => expect(within(dialog).getByText("#产品")).toBeInTheDocument());
+      await waitFor(() => expect(within(dialog).getByText("产品")).toBeInTheDocument());
 
       fireEvent.click(
         within(dialog).getByRole("checkbox", { name: "选择 开发 作为合并源" }),
@@ -1694,7 +1896,7 @@ describe("Todo workbench", () => {
         within(dialog).getByRole("radio", { name: "将 产品 设为合并目标" }),
       ).toBeChecked();
       await waitFor(() =>
-        expect(within(dialog).getByText(/#产品 revision 2/)).toBeInTheDocument(),
+        expect(within(dialog).getByText(/产品 revision 2/)).toBeInTheDocument(),
       );
       expect(within(dialog).getByRole("button", { name: "重试上次操作" })).toBeInTheDocument();
 
@@ -1724,7 +1926,7 @@ describe("Todo workbench", () => {
       );
       expect(within(dialog).getByRole("button", { name: "确认删除" })).toBeInTheDocument();
       await waitFor(() =>
-        expect(within(dialog).getByText(/#产品 revision 3/)).toBeInTheDocument(),
+        expect(within(dialog).getByText(/产品 revision 3/)).toBeInTheDocument(),
       );
       fireEvent.click(within(dialog).getByRole("button", { name: "重试上次操作" }));
       await waitFor(() => expect(harness.mocks.deleteTag).toHaveBeenCalledTimes(2));
@@ -1732,11 +1934,56 @@ describe("Todo workbench", () => {
         tag_id: "tag_design",
         expected_revision: 3,
       });
-      await waitFor(() => expect(within(dialog).queryByText("#产品")).not.toBeInTheDocument());
+      await waitFor(() => expect(within(dialog).queryByText("产品")).not.toBeInTheDocument());
 
       fireEvent.click(within(dialog).getByRole("button", { name: "关闭标签管理" }));
       await waitFor(() => expect(manageButton).toHaveFocus());
       expect(screen.queryByRole("button", { name: "产品" })).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("limits tag text and persists arrow-button tag ordering", async () => {
+    const design = makeTag({ id: "tag_design", name: "设计" });
+    const dev = makeTag({ id: "tag_dev", name: "开发" });
+    const ops = makeTag({ id: "tag_ops", name: "运维" });
+    const harness = createHarness({ tags: [design, dev, ops] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "管理标签" }));
+      const dialog = await screen.findByRole("dialog", { name: "管理标签" });
+      const createInput = within(dialog).getByLabelText("创建标签") as HTMLInputElement;
+      fireEvent.change(createInput, { target: { value: "x".repeat(25) } });
+      expect(
+        within(dialog).getByText("标签名称最多 24 个字符"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "创建标签" })).toBeDisabled();
+      fireEvent.change(createInput, { target: { value: "" } });
+
+      expect(
+        within(dialog)
+          .getAllByRole("button", { name: /^上移 / })
+          .map((button) => button.getAttribute("aria-label")),
+      ).toEqual(["上移 设计", "上移 开发", "上移 运维"]);
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "下移 设计" }));
+      await waitFor(() =>
+        expect(harness.mocks.reorderTags).toHaveBeenCalledWith(
+          {
+            tag_ids: ["tag_dev", "tag_design", "tag_ops"],
+            expected_revision: 1,
+          },
+          expect.objectContaining({ idempotencyKey: expect.any(String) }),
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          within(dialog)
+            .getAllByRole("button", { name: /^上移 / })
+            .map((button) => button.getAttribute("aria-label")),
+        ).toEqual(["上移 开发", "上移 设计", "上移 运维"]),
+      );
     } finally {
       restoreMatchMedia();
     }
@@ -1940,7 +2187,7 @@ describe("Todo workbench", () => {
       const inspector = await openTodoForInspection("Task A");
       expect(harness.mocks.getTodo).toHaveBeenCalledTimes(1);
       const initialDetailCalls = harness.mocks.getTodo.mock.calls.length;
-      const initialTagLoads = harness.mocks.searchTags.mock.calls.filter(
+      const initialTagLoads = harness.mocks.listTags.mock.calls.filter(
         ([input]) => (input as { limit?: number }).limit === 200,
       ).length;
       const initialListCalls = harness.apiRequestsWithoutCount().length;
@@ -1977,7 +2224,7 @@ describe("Todo workbench", () => {
       await waitFor(() =>
         expect(within(inspector).getByLabelText("标题")).toHaveValue("Task A server edit"),
       );
-      const refreshedTagLoads = harness.mocks.searchTags.mock.calls.filter(
+      const refreshedTagLoads = harness.mocks.listTags.mock.calls.filter(
         ([input]) => (input as { limit?: number }).limit === 200,
       ).length;
       expect(refreshedTagLoads).toBeGreaterThan(initialTagLoads);
@@ -2318,7 +2565,7 @@ describe("Todo workbench", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "删除 运维" }));
       fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
       await waitFor(() => expect(harness.mocks.deleteTag).toHaveBeenCalledTimes(1));
-      await waitFor(() => expect(within(dialog).queryByText("#运维")).not.toBeInTheDocument());
+      await waitFor(() => expect(within(dialog).queryByText("运维")).not.toBeInTheDocument());
       fireEvent.click(within(dialog).getByRole("button", { name: "关闭标签管理" }));
       await waitFor(() =>
         expect(harness.mocks.getTodo.mock.calls.length).toBeGreaterThan(getTodoBeforeMerge),
@@ -2578,7 +2825,7 @@ describe("Todo workbench", () => {
       const combobox = within(dialog).getByRole("combobox", { name: "添加标签" });
       fireEvent.change(combobox, { target: { value: "设" } });
       const designOption = await within(dialog).findByRole("option", {
-        name: /#设计/,
+        name: /设计/,
       });
       const listbox = within(dialog).getByRole("listbox", { name: "标签建议" });
       expect(listbox).toHaveAttribute("id", "todo-tag-suggestions");
@@ -2602,7 +2849,7 @@ describe("Todo workbench", () => {
       expect(screen.getByRole("dialog", { name: "待办检查器" })).toBeInTheDocument();
 
       fireEvent.change(combobox, { target: { value: "开发" } });
-      await within(dialog).findByRole("option", { name: /#开发/ });
+      await within(dialog).findByRole("option", { name: /开发/ });
       fireEvent.keyDown(combobox, { key: "ArrowDown" });
       fireEvent.keyDown(combobox, { key: "Enter" });
       expect(combobox).toHaveValue("");
@@ -2613,7 +2860,7 @@ describe("Todo workbench", () => {
       await waitFor(() => expect(harness.mocks.replaceTodoTags).toHaveBeenCalledTimes(1));
 
       fireEvent.change(combobox, { target: { value: "新标签" } });
-      await within(dialog).findByRole("option", { name: /创建标签 #新标签/ });
+      await within(dialog).findByRole("option", { name: /创建标签 新标签/ });
       fireEvent.keyDown(combobox, { key: "ArrowDown" });
       expect(combobox).toHaveAttribute("aria-activedescendant", "todo-tag-option-create");
       fireEvent.keyDown(combobox, { key: "Enter" });
@@ -2688,7 +2935,7 @@ describe("Todo workbench", () => {
       });
       await flushAsync();
       await waitFor(() =>
-        expect(within(dialog).getByText("#设计新版")).toBeInTheDocument(),
+        expect(within(dialog).getByText("设计新版")).toBeInTheDocument(),
       );
       expect(within(dialog).queryByLabelText("重命名 设计")).not.toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: "重命名 开发" })).toBeEnabled();
@@ -2697,7 +2944,230 @@ describe("Todo workbench", () => {
       const otherRename = within(dialog).getByRole("textbox", { name: "重命名 开发" });
       fireEvent.change(otherRename, { target: { value: "开发新版" } });
       expect(otherRename).toHaveValue("开发新版");
-      expect(within(dialog).getByText("#设计新版")).toBeInTheDocument();
+      expect(within(dialog).getByText("设计新版")).toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("collapses overflowing filter tags into a one-line overflow popover", async () => {
+    const tags = Array.from({ length: 6 }, (_, index) =>
+      makeTag({ id: `tag_overflow_${index}`, name: `标签${index + 1}` }),
+    );
+    const harness = createHarness({ tags });
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const rect = (width: number) =>
+      ({
+        x: 0,
+        y: 0,
+        width,
+        height: 24,
+        top: 0,
+        right: width,
+        bottom: 24,
+        left: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("todo-filter-tags")) {
+          return rect(280);
+        }
+        if (this.hasAttribute("data-measure-tag")) {
+          return rect(70);
+        }
+        if (this.hasAttribute("data-measure-overflow")) {
+          return rect(86);
+        }
+        return rect(0);
+      });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const more = await screen.findByRole("button", {
+        name: "显示其余 4 个标签",
+      });
+      expect(more).toHaveTextContent("更多 4");
+      fireEvent.click(more);
+      const popover = screen.getByRole("dialog", { name: "其余标签" });
+      fireEvent.click(within(popover).getByRole("button", { name: "标签5" }));
+      await waitFor(() =>
+        expect(
+          within(popover).getByRole("button", { name: "标签5，已包含" }),
+        ).toBeInTheDocument(),
+      );
+      expect(within(popover).getByRole("button", { name: /标签6/ })).toBeInTheDocument();
+    } finally {
+      rectSpy.mockRestore();
+      expect(HTMLElement.prototype.getBoundingClientRect).toBe(originalRect);
+      restoreMatchMedia();
+    }
+  });
+
+  it("renders category tag groups without hash text and edits shared category color", async () => {
+    const milestone48 = makeTag({
+      id: "tag_m48",
+      name: "里程碑::v48",
+      normalized_key: "里程碑::v48",
+      category: "里程碑",
+      value: "v48",
+      color: "#3F7FD9",
+    });
+    const milestone49 = makeTag({
+      id: "tag_m49",
+      name: "里程碑::v49",
+      normalized_key: "里程碑::v49",
+      category: "里程碑",
+      value: "v49",
+      color: "#3F7FD9",
+    });
+    const single = makeTag({ id: "tag_flanker", name: "flanker", color: "#2F8C86" });
+    const todo48 = makeTodo({
+      id: "todo_m48",
+      title: "里程碑任务",
+      tags: [single, milestone48],
+    });
+    const todo49 = makeTodo({
+      id: "todo_m49",
+      title: "另一里程碑任务",
+      tags: [milestone49],
+    });
+    const harness = createHarness({
+      todos: [todo48, todo49],
+      tags: [single, milestone48, milestone49],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      expect(document.querySelector(".todo-filter-tag-group")).toBeNull();
+      expect(
+        [...document.querySelectorAll<HTMLElement>(".todo-filter-tag.is-category")].map(
+          (tag) => tag.textContent,
+        ),
+      ).toEqual(["里程碑v48", "里程碑v49"]);
+      expect(document.querySelector(".todo-row-tag.is-category")?.textContent).toBe("里程碑v48");
+      const toolbarFilter = screen.getByRole("button", { name: "里程碑::v48" });
+      expect(toolbarFilter).toBeInTheDocument();
+      expect(screen.queryByText("#flanker")).not.toBeInTheDocument();
+      expect(screen.queryByText("::v48")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "按标签筛选 里程碑::v48" }));
+      await waitFor(() =>
+        expect(screen.queryByText("另一里程碑任务")).not.toBeInTheDocument(),
+      );
+      expect(toolbarFilter).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(toolbarFilter);
+      await waitFor(() => expect(screen.getByText("另一里程碑任务")).toBeInTheDocument());
+      fireEvent.click(toolbarFilter);
+      await waitFor(() =>
+        expect(screen.queryByText("另一里程碑任务")).not.toBeInTheDocument(),
+      );
+
+      const inspector = await openTodoForInspection("里程碑任务");
+      const selectedTag = inspector.querySelector(".todo-selected-tag.is-category");
+      expect(selectedTag?.textContent).toBe("里程碑v48");
+      expect(selectedTag?.querySelector(".todo-tag-remove")).toBeNull();
+      expect(
+        inspector.querySelector(".todo-selected-tag-actions .todo-tag-remove"),
+      ).not.toBeNull();
+      const categoryColor = within(inspector).getByLabelText("修改分类颜色 里程碑");
+      fireEvent.change(categoryColor, { target: { value: "#b85c75" } });
+      await waitFor(() =>
+        expect(harness.mocks.setTagColor).toHaveBeenCalledWith(
+          {
+            tag_id: "tag_m48",
+            expected_revision: 1,
+            color: "#b85c75",
+          },
+          undefined,
+        ),
+      );
+      await waitFor(() =>
+        expect(harness.state.tags.find((tag) => tag.id === "tag_m49")?.color).toBe("#B85C75"),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("creates, renames, selects, and deletes custom Todo status labels", async () => {
+    const external: StatusLabel = {
+      id: "status_external",
+      workspace_id: WORKSPACE_ID,
+      name: "等外部确认",
+      normalized_key: "等外部确认",
+      bucket: "waiting",
+      revision: 1,
+      created_at_ms: NOW,
+      updated_at_ms: NOW,
+      archived_at_ms: null,
+    };
+    const todo = makeTodo({
+      id: "todo_custom_status",
+      title: "状态任务",
+      status: "waiting",
+      status_label_id: external.id,
+      status_label: external.name,
+    });
+    const harness = createHarness({ todos: [todo], statusLabels: [external] });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      const inspector = await openTodoForInspection("状态任务");
+      const statusSelect = within(inspector).getByLabelText("状态") as HTMLSelectElement;
+      expect(statusSelect.value).toBe("label:status_external");
+      fireEvent.click(within(inspector).getByRole("button", { name: "管理" }));
+      expect(inspector.querySelector(".todo-field-grid #todo-status-manager")).toBeNull();
+      expect(inspector.querySelector("#todo-status-manager")).not.toBeNull();
+
+      fireEvent.change(within(inspector).getByLabelText("新状态名称"), {
+        target: { value: "联调中" },
+      });
+      fireEvent.change(within(inspector).getByLabelText("状态所属阶段"), {
+        target: { value: "doing" },
+      });
+      fireEvent.click(within(inspector).getByRole("button", { name: "添加状态" }));
+      await waitFor(() =>
+        expect(harness.mocks.createStatusLabel).toHaveBeenCalledWith(
+          { name: "联调中", bucket: "doing" },
+          undefined,
+        ),
+      );
+      await waitFor(() =>
+        expect(within(inspector).getByRole("button", { name: "重命名状态 联调中" })).toBeInTheDocument(),
+      );
+
+      fireEvent.click(within(inspector).getByRole("button", { name: "重命名状态 联调中" }));
+      fireEvent.change(within(inspector).getByLabelText("重命名状态 联调中"), {
+        target: { value: "开发联调" },
+      });
+      fireEvent.click(within(inspector).getByRole("button", { name: "保存状态 联调中" }));
+      await waitFor(() =>
+        expect(harness.mocks.renameStatusLabel).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "开发联调" }),
+          undefined,
+        ),
+      );
+
+      const created = harness.state.statusLabels.find((item) => item.name === "开发联调");
+      expect(created).toBeDefined();
+      fireEvent.change(statusSelect, { target: { value: `label:${created?.id}` } });
+      fireEvent.click(within(inspector).getByRole("button", { name: "保存" }));
+      await waitFor(() =>
+        expect(harness.mocks.updateTodo).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: "doing",
+            status_label_id: created?.id,
+          }),
+        ),
+      );
+
+      fireEvent.change(within(inspector).getByLabelText("新状态名称"), {
+        target: { value: "临时状态" },
+      });
+      fireEvent.click(within(inspector).getByRole("button", { name: "添加状态" }));
+      await waitFor(() =>
+        expect(within(inspector).getByRole("button", { name: "删除状态 临时状态" })).toBeInTheDocument(),
+      );
+      fireEvent.click(within(inspector).getByRole("button", { name: "删除状态 临时状态" }));
+      await waitFor(() => expect(harness.mocks.archiveStatusLabel).toHaveBeenCalled());
     } finally {
       restoreMatchMedia();
     }

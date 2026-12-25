@@ -3,6 +3,7 @@ package todo
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/HouByte/flanker/internal/capability"
@@ -13,24 +14,30 @@ import (
 
 // Stable Todo and tag capability names.
 const (
-	CapabilityTodoList           = "todo.list"
-	CapabilityTodoGet            = "todo.get"
-	CapabilityTodoCreate         = "todo.create"
-	CapabilityTodoUpdate         = "todo.update"
-	CapabilityTodoComplete       = "todo.complete"
-	CapabilityTodoReopen         = "todo.reopen"
-	CapabilityTodoDelete         = "todo.delete"
-	CapabilityTodoLink           = "todo.link"
-	CapabilityTodoUnlink         = "todo.unlink"
-	CapabilityTodoListLinks      = "todo.list_links"
-	CapabilityTodoListActivities = "todo.list_activities"
-	CapabilityTodoAddActivity    = "todo.add_activity"
-	CapabilityTodoSearchTags     = "todo.search_tags"
-	CapabilityTodoReplaceTags    = "todo.replace_tags"
-	CapabilityTodoCreateTag      = "todo.create_tag"
-	CapabilityTodoRenameTag      = "todo.rename_tag"
-	CapabilityTodoMergeTags      = "todo.merge_tags"
-	CapabilityTodoDeleteTag      = "todo.delete_tag"
+	CapabilityTodoList               = "todo.list"
+	CapabilityTodoGet                = "todo.get"
+	CapabilityTodoCreate             = "todo.create"
+	CapabilityTodoUpdate             = "todo.update"
+	CapabilityTodoComplete           = "todo.complete"
+	CapabilityTodoReopen             = "todo.reopen"
+	CapabilityTodoDelete             = "todo.delete"
+	CapabilityTodoLink               = "todo.link"
+	CapabilityTodoUnlink             = "todo.unlink"
+	CapabilityTodoListLinks          = "todo.list_links"
+	CapabilityTodoListActivities     = "todo.list_activities"
+	CapabilityTodoAddActivity        = "todo.add_activity"
+	CapabilityTodoSearchTags         = "todo.search_tags"
+	CapabilityTodoReorderTags        = "todo.reorder_tags"
+	CapabilityTodoReplaceTags        = "todo.replace_tags"
+	CapabilityTodoCreateTag          = "todo.create_tag"
+	CapabilityTodoRenameTag          = "todo.rename_tag"
+	CapabilityTodoMergeTags          = "todo.merge_tags"
+	CapabilityTodoDeleteTag          = "todo.delete_tag"
+	CapabilityTodoSetTagColor        = "todo.set_tag_color"
+	CapabilityTodoListStatusLabels   = "todo.list_status_labels"
+	CapabilityTodoCreateStatusLabel  = "todo.create_status_label"
+	CapabilityTodoRenameStatusLabel  = "todo.rename_status_label"
+	CapabilityTodoArchiveStatusLabel = "todo.archive_status_label"
 )
 
 // TagDTO is the stable transport model for a workspace tag.
@@ -39,9 +46,25 @@ type TagDTO struct {
 	WorkspaceID   string            `json:"workspace_id"`
 	Name          string            `json:"name"`
 	NormalizedKey string            `json:"normalized_key"`
+	Category      *string           `json:"category"`
+	Value         string            `json:"value"`
+	Color         string            `json:"color"`
 	Revision      platform.Revision `json:"revision"`
 	CreatedAtMs   int64             `json:"created_at_ms"`
 	UpdatedAtMs   int64             `json:"updated_at_ms"`
+}
+
+// StatusLabelDTO is the stable transport model for a custom Todo status label.
+type StatusLabelDTO struct {
+	ID            string            `json:"id"`
+	WorkspaceID   string            `json:"workspace_id"`
+	Name          string            `json:"name"`
+	NormalizedKey string            `json:"normalized_key"`
+	Bucket        string            `json:"bucket"`
+	Revision      platform.Revision `json:"revision"`
+	CreatedAtMs   int64             `json:"created_at_ms"`
+	UpdatedAtMs   int64             `json:"updated_at_ms"`
+	ArchivedAtMs  *int64            `json:"archived_at_ms"`
 }
 
 // TodoLinkDTO is the stable transport model for a generic Todo link.
@@ -90,6 +113,8 @@ type TodoDTO struct {
 	NextAction         *string           `json:"next_action"`
 	AcceptanceCriteria *string           `json:"acceptance_criteria"`
 	Status             string            `json:"status"`
+	StatusLabelID      *string           `json:"status_label_id"`
+	StatusLabel        string            `json:"status_label"`
 	StatusReason       *string           `json:"status_reason"`
 	Priority           *string           `json:"priority"`
 	DueKind            string            `json:"due_kind"`
@@ -126,9 +151,21 @@ type LinkListDTO struct {
 	Items []TodoLinkDTO `json:"items"`
 }
 
-// TagListDTO is a non-paginated list of tags.
+// TagListDTO is a non-paginated list of tags and its collection order revision.
 type TagListDTO struct {
-	Items []TagDTO `json:"items"`
+	Items    []TagDTO          `json:"items"`
+	Revision platform.Revision `json:"revision,omitempty"`
+}
+
+// StatusLabelListDTO is a non-paginated list of custom status labels.
+type StatusLabelListDTO struct {
+	Items []StatusLabelDTO `json:"items"`
+}
+
+// ArchiveStatusLabelDTO reports an archived custom status label.
+type ArchiveStatusLabelDTO struct {
+	StatusLabelID string `json:"status_label_id"`
+	Archived      bool   `json:"archived"`
 }
 
 // LinkResultDTO returns the link and the Todo revision produced by it.
@@ -169,6 +206,7 @@ type createTodoInput struct {
 	NextAction         capability.OptionalField[string]   `json:"next_action"`
 	AcceptanceCriteria capability.OptionalField[string]   `json:"acceptance_criteria"`
 	Status             capability.OptionalField[string]   `json:"status"`
+	StatusLabelID      capability.OptionalField[string]   `json:"status_label_id"`
 	StatusReason       capability.OptionalField[string]   `json:"status_reason"`
 	Priority           capability.OptionalField[string]   `json:"priority"`
 	DueKind            capability.OptionalField[string]   `json:"due_kind"`
@@ -189,6 +227,7 @@ type updateTodoInput struct {
 	NextAction         capability.OptionalField[string] `json:"next_action"`
 	AcceptanceCriteria capability.OptionalField[string] `json:"acceptance_criteria"`
 	Status             capability.OptionalField[string] `json:"status"`
+	StatusLabelID      capability.OptionalField[string] `json:"status_label_id"`
 	StatusReason       capability.OptionalField[string] `json:"status_reason"`
 	Priority           capability.OptionalField[string] `json:"priority"`
 	DueKind            capability.OptionalField[string] `json:"due_kind"`
@@ -270,6 +309,11 @@ type replaceTagsInput struct {
 	TagIDs           capability.OptionalField[[]string] `json:"tag_ids"`
 }
 
+type reorderTagsInput struct {
+	TagIDs           []string          `json:"tag_ids"`
+	ExpectedRevision platform.Revision `json:"expected_revision"`
+}
+
 type createTagInput struct {
 	Name string `json:"name"`
 }
@@ -293,8 +337,33 @@ type deleteTagInput struct {
 	ExpectedRevision platform.Revision `json:"expected_revision"`
 }
 
+type setTagColorInput struct {
+	TagID            string            `json:"tag_id"`
+	ExpectedRevision platform.Revision `json:"expected_revision"`
+	Color            string            `json:"color"`
+}
+
+type createStatusLabelInput struct {
+	Name   string `json:"name"`
+	Bucket string `json:"bucket"`
+}
+
+type renameStatusLabelInput struct {
+	StatusLabelID    string            `json:"status_label_id"`
+	ExpectedRevision platform.Revision `json:"expected_revision"`
+	Name             string            `json:"name"`
+}
+
+type archiveStatusLabelInput struct {
+	StatusLabelID    string            `json:"status_label_id"`
+	ExpectedRevision platform.Revision `json:"expected_revision"`
+}
+
 // CapabilityDefinitions returns all provider-neutral Todo and tag capability definitions.
-func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService) []capability.Definition {
+func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService, statusLabels *StatusLabelService) []capability.Definition {
+	if statusLabels == nil {
+		statusLabels = NewStatusLabelService(nil, nil, nil)
+	}
 	statusEnum := []string{string(StatusOpen), string(StatusDoing), string(StatusWaiting), string(StatusBlocked), string(StatusDone), string(StatusCanceled)}
 	priorityEnum := []string{string(PriorityP0), string(PriorityP1), string(PriorityP2), string(PriorityP3)}
 	dueKindEnum := []string{string(DueNone), string(DueDate), string(DueDatetime)}
@@ -302,15 +371,30 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 	actorUserOrSystem := []identity.ActorType{identity.ActorUser, identity.ActorSystem}
 	actorUserSystemMCP := []identity.ActorType{identity.ActorUser, identity.ActorSystem, identity.ActorMCPClient}
 
+	tagNameInputSchema := map[string]any{"type": "string", "maxLength": MaxTagNameRunes}
 	tagSchema := capability.ObjectSchema(map[string]any{
 		"id":             capability.StringSchema(),
 		"workspace_id":   capability.StringSchema(),
 		"name":           capability.StringSchema(),
 		"normalized_key": capability.StringSchema(),
+		"category":       capability.NullableStringSchema(),
+		"value":          capability.StringSchema(),
+		"color":          capability.StringSchema(),
 		"revision":       capability.IntegerSchema(),
 		"created_at_ms":  capability.IntegerSchema(),
 		"updated_at_ms":  capability.IntegerSchema(),
-	}, "id", "workspace_id", "name", "normalized_key", "revision", "created_at_ms", "updated_at_ms")
+	}, "id", "workspace_id", "name", "normalized_key", "category", "value", "color", "revision", "created_at_ms", "updated_at_ms")
+	statusLabelSchema := capability.ObjectSchema(map[string]any{
+		"id":             capability.StringSchema(),
+		"workspace_id":   capability.StringSchema(),
+		"name":           capability.StringSchema(),
+		"normalized_key": capability.StringSchema(),
+		"bucket":         capability.EnumSchema(statusEnum...),
+		"revision":       capability.IntegerSchema(),
+		"created_at_ms":  capability.IntegerSchema(),
+		"updated_at_ms":  capability.IntegerSchema(),
+		"archived_at_ms": capability.NullableIntegerSchema(),
+	}, "id", "workspace_id", "name", "normalized_key", "bucket", "revision", "created_at_ms", "updated_at_ms", "archived_at_ms")
 	linkSchema := capability.ObjectSchema(map[string]any{
 		"id":              capability.StringSchema(),
 		"workspace_id":    capability.StringSchema(),
@@ -333,6 +417,8 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		"next_action":         capability.NullableStringSchema(),
 		"acceptance_criteria": capability.NullableStringSchema(),
 		"status":              capability.EnumSchema(statusEnum...),
+		"status_label_id":     capability.NullableStringSchema(),
+		"status_label":        capability.StringSchema(),
 		"status_reason":       capability.NullableStringSchema(),
 		"priority":            capability.NullableStringSchema(),
 		"due_kind":            capability.EnumSchema(dueKindEnum...),
@@ -350,13 +436,17 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		"deleted_at_ms":       capability.NullableIntegerSchema(),
 		"tags":                capability.ArraySchema(tagSchema),
 		"links":               capability.ArraySchema(linkSchema),
-	}, "id", "workspace_id", "owner_user_id", "title", "note", "next_action", "acceptance_criteria", "status", "status_reason", "priority", "due_kind", "due_day", "due_at_ms", "remind_at_ms", "source_type", "source_id", "created_by_type", "created_by_id", "revision", "created_at_ms", "updated_at_ms", "closed_at_ms", "deleted_at_ms", "tags")
+	}, "id", "workspace_id", "owner_user_id", "title", "note", "next_action", "acceptance_criteria", "status", "status_label_id", "status_label", "status_reason", "priority", "due_kind", "due_day", "due_at_ms", "remind_at_ms", "source_type", "source_id", "created_by_type", "created_by_id", "revision", "created_at_ms", "updated_at_ms", "closed_at_ms", "deleted_at_ms", "tags")
 	pageSchema := capability.ObjectSchema(map[string]any{
 		"items":       capability.ArraySchema(todoSchema),
 		"next_cursor": capability.NullableStringSchema(),
 		"has_more":    capability.BooleanSchema(),
 	}, "items", "next_cursor", "has_more")
-	tagListSchema := capability.ObjectSchema(map[string]any{"items": capability.ArraySchema(tagSchema)}, "items")
+	tagListSchema := capability.ObjectSchema(map[string]any{
+		"items":    capability.ArraySchema(tagSchema),
+		"revision": capability.IntegerSchema(),
+	}, "items", "revision")
+	statusLabelListSchema := capability.ObjectSchema(map[string]any{"items": capability.ArraySchema(statusLabelSchema)}, "items")
 	linkListSchema := capability.ObjectSchema(map[string]any{"items": capability.ArraySchema(linkSchema)}, "items")
 	activitySchema := capability.ObjectSchema(map[string]any{
 		"id":            capability.StringSchema(),
@@ -381,6 +471,8 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		"next_action":         capability.NullableStringSchema(),
 		"acceptance_criteria": capability.NullableStringSchema(),
 		"status":              capability.EnumSchema(statusEnum...),
+		"status_label_id":     capability.NullableStringSchema(),
+		"status_label":        capability.StringSchema(),
 		"status_reason":       capability.NullableStringSchema(),
 		"priority":            capability.NullableStringSchema(),
 		"due_kind":            capability.EnumSchema(dueKindEnum...),
@@ -467,7 +559,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"title": capability.StringSchema(), "note": capability.NullableStringSchema(),
 					"next_action": capability.NullableStringSchema(), "acceptance_criteria": capability.NullableStringSchema(),
-					"status": capability.EnumSchema(string(StatusOpen), string(StatusDoing), string(StatusWaiting), string(StatusBlocked)), "status_reason": capability.NullableStringSchema(),
+					"status": capability.EnumSchema(string(StatusOpen), string(StatusDoing), string(StatusWaiting), string(StatusBlocked)), "status_label_id": capability.NullableStringSchema(), "status_reason": capability.NullableStringSchema(),
 					"priority": capability.EnumSchema(priorityEnum...), "due_kind": capability.EnumSchema(dueKindEnum...),
 					"due_day": capability.IntegerSchema(), "due_at_ms": capability.IntegerSchema(),
 					"remind_at_ms": capability.IntegerSchema(), "owner_user_id": capability.StringSchema(),
@@ -524,6 +616,19 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				var input updateTodoInput
 				if err := capability.DecodeObject(call.Input, &input); err != nil {
 					return nil, err
+				}
+				if input.StatusLabelID.Set && !input.StatusLabelID.IsNull {
+					labelID, err := parseCapabilityID("status_label_id", input.StatusLabelID.Value)
+					if err != nil {
+						return nil, err
+					}
+					label, err := statusLabels.Get(ctx, call.Principal, labelID)
+					if err != nil {
+						return nil, err
+					}
+					if label.Bucket.IsClosed() && !call.HasScope(capability.ScopeTodoComplete) {
+						return nil, platform.NewForbidden("changing a Todo into a closed state requires workspace.todo.complete")
+					}
 				}
 				update, err := updateInputFromDTO(input, call)
 				if err != nil {
@@ -713,11 +818,41 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				if err := capability.DecodeObject(call.Input, &input); err != nil {
 					return nil, err
 				}
-				items, err := tags.Search(ctx, call.Principal, input.Query, input.Limit)
+				collection, err := tags.Search(ctx, call.Principal, input.Query, input.Limit)
 				if err != nil {
 					return nil, err
 				}
-				return TagListDTO{Items: toTagDTOs(items)}, nil
+				return toTagListDTO(collection), nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoReorderTags, Title: "Reorder Tags", Description: "Replace the workspace tag display order with optimistic revision locking.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"tag_ids":           capability.ArraySchema(capability.StringSchema()),
+					"expected_revision": expectedRevision,
+				}, "tag_ids", "expected_revision"),
+				OutputSchema: tagListSchema, RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
+				EmittedEvents: []string{outbox.TopicTagOrderUpdated}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input reorderTagsInput
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				ids := make([]platform.ID, 0, len(input.TagIDs))
+				for _, raw := range input.TagIDs {
+					id, err := parseCapabilityID("tag_ids", raw)
+					if err != nil {
+						return nil, err
+					}
+					ids = append(ids, id)
+				}
+				collection, err := tags.Reorder(ctx, call.Principal, ids, input.ExpectedRevision)
+				if err != nil {
+					return nil, err
+				}
+				return toTagListDTO(collection), nil
 			},
 		},
 		{
@@ -753,7 +888,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		{
 			Descriptor: capability.Descriptor{
 				Name: CapabilityTodoCreateTag, Title: "Create Tag", Description: "Ensure one normalized workspace tag exists.",
-				InputSchema:  capability.ObjectSchema(map[string]any{"name": capability.StringSchema()}, "name"),
+				InputSchema:  capability.ObjectSchema(map[string]any{"name": tagNameInputSchema}, "name"),
 				OutputSchema: tagSchema, RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
 				EmittedEvents: []string{outbox.TopicTagCreated}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
@@ -775,7 +910,7 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 		{
 			Descriptor: capability.Descriptor{
 				Name: CapabilityTodoRenameTag, Title: "Rename Tag", Description: "Rename a workspace tag and refresh affected Todo search projections.",
-				InputSchema:  capability.ObjectSchema(map[string]any{"tag_id": inputID, "expected_revision": expectedRevision, "name": capability.StringSchema()}, "tag_id", "expected_revision", "name"),
+				InputSchema:  capability.ObjectSchema(map[string]any{"tag_id": inputID, "expected_revision": expectedRevision, "name": tagNameInputSchema}, "tag_id", "expected_revision", "name"),
 				OutputSchema: tagSchema, RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
 				EmittedEvents: []string{outbox.TopicTagRenamed}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
 			},
@@ -870,6 +1005,107 @@ func CapabilityDefinitions(todos *Service, tags *TagService, links *LinkService)
 				return DeleteTagDTO{TagID: input.TagID, Deleted: true}, nil
 			},
 		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoSetTagColor, Title: "Set Tag Color", Description: "Set the base color for one tag or every tag sharing its category prefix.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"tag_id": inputID, "expected_revision": expectedRevision, "color": capability.StringSchema(),
+				}, "tag_id", "expected_revision", "color"),
+				OutputSchema: tagSchema, RequiredScope: capability.ScopeTagWrite, Idempotency: capability.IdempotencyOptional,
+				EmittedEvents: []string{outbox.TopicTagColorUpdated}, TargetType: "tag", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserSystemMCP,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input setTagColorInput
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				item, err := tags.SetColor(ctx, call.Principal, platform.ID(input.TagID), input.ExpectedRevision, input.Color)
+				if err != nil {
+					return nil, err
+				}
+				return toTagDTO(item), nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoListStatusLabels, Title: "List Todo Status Labels", Description: "List active custom Todo status labels in bucket order.",
+				InputSchema: capability.ObjectSchema(map[string]any{}), OutputSchema: statusLabelListSchema,
+				RequiredScope: capability.ScopeTodoRead, Idempotency: capability.IdempotencyNone,
+				EmittedEvents: []string{}, TargetType: "todo_status", WorkspaceScoped: true,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				items, err := statusLabels.List(ctx, call.Principal)
+				if err != nil {
+					return nil, err
+				}
+				return StatusLabelListDTO{Items: toStatusLabelDTOs(items)}, nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoCreateStatusLabel, Title: "Create Todo Status Label", Description: "Create a custom Todo status display label bound to one lifecycle bucket.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"name": capability.StringSchema(), "bucket": capability.EnumSchema(string(StatusOpen), string(StatusDoing), string(StatusWaiting), string(StatusBlocked), string(StatusDone), string(StatusCanceled)),
+				}, "name", "bucket"),
+				OutputSchema: statusLabelSchema, RequiredScope: capability.ScopeTodoWrite, Idempotency: capability.IdempotencyOptional,
+				EmittedEvents: []string{outbox.TopicTodoStatusLabelCreated}, TargetType: "todo_status", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input createStatusLabelInput
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				item, err := statusLabels.Create(ctx, call.Principal, input.Name, Status(input.Bucket))
+				if err != nil {
+					return nil, err
+				}
+				return toStatusLabelDTO(item), nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoRenameStatusLabel, Title: "Rename Todo Status Label", Description: "Rename a custom Todo status display label with optimistic revision locking.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"status_label_id": inputID, "expected_revision": expectedRevision, "name": capability.StringSchema(),
+				}, "status_label_id", "expected_revision", "name"),
+				OutputSchema: statusLabelSchema, RequiredScope: capability.ScopeTodoWrite, Idempotency: capability.IdempotencyOptional,
+				EmittedEvents: []string{outbox.TopicTodoStatusLabelRenamed}, TargetType: "todo_status", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input renameStatusLabelInput
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				item, err := statusLabels.Rename(ctx, call.Principal, platform.ID(input.StatusLabelID), input.ExpectedRevision, input.Name)
+				if err != nil {
+					return nil, err
+				}
+				return toStatusLabelDTO(item), nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name: CapabilityTodoArchiveStatusLabel, Title: "Archive Todo Status Label", Description: "Archive an unused custom Todo status label.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"status_label_id": inputID, "expected_revision": expectedRevision,
+				}, "status_label_id", "expected_revision"),
+				OutputSchema: capability.ObjectSchema(map[string]any{
+					"status_label_id": capability.StringSchema(), "archived": capability.BooleanSchema(),
+				}, "status_label_id", "archived"),
+				RequiredScope: capability.ScopeTodoWrite, Idempotency: capability.IdempotencyOptional,
+				EmittedEvents: []string{outbox.TopicTodoStatusLabelArchived}, TargetType: "todo_status", Mutating: true, WorkspaceScoped: true, AllowedActors: actorUserOrSystem,
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input archiveStatusLabelInput
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				if err := statusLabels.Archive(ctx, call.Principal, platform.ID(input.StatusLabelID), input.ExpectedRevision); err != nil {
+					return nil, err
+				}
+				return ArchiveStatusLabelDTO{StatusLabelID: input.StatusLabelID, Archived: true}, nil
+			},
+		},
 	}
 }
 
@@ -878,7 +1114,7 @@ func updateSchema(todoID, expectedRevision any) json.RawMessage {
 		"todo_id": todoID, "expected_revision": expectedRevision,
 		"title": capability.StringSchema(), "note": capability.NullableStringSchema(),
 		"next_action": capability.NullableStringSchema(), "acceptance_criteria": capability.NullableStringSchema(),
-		"status": capability.StringSchema(), "status_reason": capability.NullableStringSchema(),
+		"status": capability.StringSchema(), "status_label_id": capability.NullableStringSchema(), "status_reason": capability.NullableStringSchema(),
 		"priority": capability.NullableStringSchema(), "due_kind": capability.StringSchema(),
 		"due_day": capability.NullableIntegerSchema(), "due_at_ms": capability.NullableIntegerSchema(),
 		"remind_at_ms": capability.NullableIntegerSchema(), "owner_user_id": capability.NullableStringSchema(),
@@ -1029,11 +1265,19 @@ func createInputFromDTO(input createTodoInput) (CreateInput, error) {
 	if err != nil {
 		return CreateInput{}, err
 	}
+	var statusLabelID *platform.ID
+	if input.StatusLabelID.Set && !input.StatusLabelID.IsNull {
+		id, err := parseCapabilityID("status_label_id", input.StatusLabelID.Value)
+		if err != nil {
+			return CreateInput{}, err
+		}
+		statusLabelID = &id
+	}
 	return CreateInput{
 		Title: title, Note: optionalCreateNullableString(input.Note),
 		NextAction:         optionalCreateNullableString(input.NextAction),
 		AcceptanceCriteria: optionalCreateNullableString(input.AcceptanceCriteria),
-		Status:             status, StatusReason: optionalCreateNullableString(input.StatusReason),
+		Status:             status, StatusLabelID: statusLabelID, StatusReason: optionalCreateNullableString(input.StatusReason),
 		Priority: priority, Due: due, RemindAt: remindAt, Source: source,
 		OwnerUserID: owner, TagNames: tagNames,
 	}, nil
@@ -1117,6 +1361,17 @@ func updateInputFromDTO(input updateTodoInput, call capability.Call) (UpdateInpu
 			return UpdateInput{}, platform.NewForbidden("changing a Todo into a closed state requires workspace.todo.complete")
 		}
 		result.Status = Some(Status(input.Status.Value))
+	}
+	if input.StatusLabelID.Set {
+		if input.StatusLabelID.IsNull {
+			result.StatusLabelID = Some[*platform.ID](nil)
+		} else {
+			id, err := parseCapabilityID("status_label_id", input.StatusLabelID.Value)
+			if err != nil {
+				return UpdateInput{}, err
+			}
+			result.StatusLabelID = Some(&id)
+		}
 	}
 	if input.Priority.Set {
 		if input.Priority.IsNull {
@@ -1225,11 +1480,15 @@ func parseCapabilityIDs(field string, raw []string) ([]platform.ID, error) {
 
 func toTodoDTO(item Todo) TodoDTO {
 	tags := toTagDTOs(item.Tags)
+	statusLabel := DefaultStatusLabel(item.Status)
+	if item.StatusLabel != nil && item.StatusLabel.Bucket == item.Status {
+		statusLabel = item.StatusLabel.Name
+	}
 	dto := TodoDTO{
 		ID: item.ID.String(), WorkspaceID: item.WorkspaceID.String(),
 		Title: item.Title, Note: item.Note, NextAction: item.NextAction,
 		AcceptanceCriteria: item.AcceptanceCriteria, Status: string(item.Status),
-		StatusReason: item.StatusReason, DueKind: string(item.Due.Kind),
+		StatusLabel: statusLabel, StatusReason: item.StatusReason, DueKind: string(item.Due.Kind),
 		SourceType: string(item.Source.Type), SourceID: item.Source.ID,
 		CreatedByType: string(item.CreatedBy.Type), CreatedByID: item.CreatedBy.ID,
 		Revision: item.Revision, CreatedAtMs: platform.UnixMillis(item.CreatedAt),
@@ -1238,6 +1497,10 @@ func toTodoDTO(item Todo) TodoDTO {
 	if item.Links != nil {
 		linkDTOs := toLinkDTOs(item.Links)
 		dto.Links = &linkDTOs
+	}
+	if item.StatusLabelID != nil {
+		value := item.StatusLabelID.String()
+		dto.StatusLabelID = &value
 	}
 	if item.OwnerUserID != nil {
 		value := item.OwnerUserID.String()
@@ -1296,6 +1559,10 @@ func toActivityDTO(item Activity) TodoActivityDTO {
 	}
 }
 
+func toTagListDTO(collection TagCollection) TagListDTO {
+	return TagListDTO{Items: toTagDTOs(collection.Items), Revision: collection.Revision}
+}
+
 func toTagDTOs(items []Tag) []TagDTO {
 	result := make([]TagDTO, 0, len(items))
 	for _, item := range items {
@@ -1305,10 +1572,49 @@ func toTagDTOs(items []Tag) []TagDTO {
 }
 
 func toTagDTO(item Tag) TagDTO {
+	var category *string
+	value := item.Name
+	categoryName := strings.TrimSpace(item.CategoryName)
+	if separator := strings.Index(item.Name, "::"); separator > 0 && strings.LastIndex(item.Name, "::") == separator {
+		if categoryName == "" {
+			categoryName = strings.TrimSpace(item.Name[:separator])
+		}
+		value = strings.TrimSpace(item.Name[separator+2:])
+	}
+	if categoryName != "" {
+		prefix := categoryName
+		category = &prefix
+	}
+	color := item.Color
+	if color == "" {
+		color = TagColorPalette[0]
+	}
 	return TagDTO{
 		ID: item.ID.String(), WorkspaceID: item.WorkspaceID.String(), Name: item.Name,
-		NormalizedKey: item.NormalizedKey, Revision: item.Revision,
+		NormalizedKey: item.NormalizedKey, Category: category, Value: value, Color: color,
+		Revision: item.Revision, CreatedAtMs: platform.UnixMillis(item.CreatedAt), UpdatedAtMs: platform.UnixMillis(item.UpdatedAt),
+	}
+}
+
+func toStatusLabelDTOs(items []StatusLabel) []StatusLabelDTO {
+	result := make([]StatusLabelDTO, 0, len(items))
+	for _, item := range items {
+		result = append(result, toStatusLabelDTO(item))
+	}
+	return result
+}
+
+func toStatusLabelDTO(item StatusLabel) StatusLabelDTO {
+	var archivedAt *int64
+	if item.ArchivedAt != nil {
+		value := platform.UnixMillis(*item.ArchivedAt)
+		archivedAt = &value
+	}
+	return StatusLabelDTO{
+		ID: item.ID.String(), WorkspaceID: item.WorkspaceID.String(), Name: item.Name,
+		NormalizedKey: item.NormalizedKey, Bucket: string(item.Bucket), Revision: item.Revision,
 		CreatedAtMs: platform.UnixMillis(item.CreatedAt), UpdatedAtMs: platform.UnixMillis(item.UpdatedAt),
+		ArchivedAtMs: archivedAt,
 	}
 }
 

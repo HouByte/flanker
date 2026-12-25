@@ -12,7 +12,7 @@ import {
   toastMessageForError,
 } from "../workbench/errors";
 import { createIdempotencyKey } from "../workbench/ids";
-import type { Tag } from "../workbench/client";
+import type { Tag, TodoStatus } from "../workbench/client";
 import {
   dueKindLabel,
   formatDateTime,
@@ -25,10 +25,12 @@ import {
   websiteLinkURL,
   priorityLabel,
   statusLabel,
+  tagNameLengthError,
   todoSummary,
 } from "./todoPresentation";
 import { TodoTimeline } from "./TodoTimeline";
 import type { TodoController } from "./useTodoController";
+import { orderTagsByWorkspace, tagVisualStyle } from "./tagVisual";
 
 interface TodoInspectorProps {
   controller: TodoController;
@@ -38,6 +40,14 @@ interface TodoInspectorProps {
 }
 
 const TAG_LISTBOX_ID = "todo-tag-suggestions";
+const STATUS_BUCKETS: Array<{ bucket: TodoStatus; label: string }> = [
+  { bucket: "open", label: "未开始" },
+  { bucket: "doing", label: "进行中" },
+  { bucket: "waiting", label: "等待" },
+  { bucket: "blocked", label: "阻塞" },
+  { bucket: "done", label: "已完成" },
+  { bucket: "canceled", label: "已取消" },
+];
 
 interface TagAutocompleteOption {
   id: string;
@@ -57,6 +67,193 @@ function inspectorError(error: unknown): string {
   return "操作失败，请稍后重试";
 }
 
+function StatusLabelManager({ controller }: { controller: TodoController }) {
+  const [name, setName] = useState("");
+  const [bucket, setBucket] = useState<TodoStatus>("open");
+  const [creating, setCreating] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || creating) {
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      await controller.createStatusLabel({ name: trimmed, bucket });
+      setName("");
+    } catch (caught) {
+      setError(inspectorError(caught));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const rename = async (statusLabelId: string, expectedRevision: number) => {
+    const trimmed = editingName.trim();
+    if (!trimmed || busyId) {
+      return;
+    }
+    setBusyId(statusLabelId);
+    setError(null);
+    try {
+      await controller.renameStatusLabel({
+        status_label_id: statusLabelId,
+        expected_revision: expectedRevision,
+        name: trimmed,
+      });
+      setEditingId(null);
+      setEditingName("");
+    } catch (caught) {
+      setError(inspectorError(caught));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const archive = async (statusLabelId: string, expectedRevision: number) => {
+    if (busyId) {
+      return;
+    }
+    setBusyId(statusLabelId);
+    setError(null);
+    try {
+      await controller.archiveStatusLabel({
+        status_label_id: statusLabelId,
+        expected_revision: expectedRevision,
+      });
+    } catch (caught) {
+      setError(inspectorError(caught));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="todo-status-manager">
+      <div className="todo-status-manager-head">
+        <strong>自定义状态</strong>
+        <span>归入阶段后生效，不改变系统流程</span>
+      </div>
+      <div className="todo-status-manager-list">
+        {controller.statusLabels.map((item) => (
+          <div className="todo-status-label-row" key={item.id}>
+            {editingId === item.id ? (
+              <>
+                <input
+                  aria-label={`重命名状态 ${item.name}`}
+                  value={editingName}
+                  maxLength={60}
+                  onChange={(event) => setEditingName(event.target.value)}
+                />
+                <span className="todo-status-bucket">{statusLabel(item.bucket)}</span>
+                <button
+                  className="todo-text-button"
+                  type="button"
+                  aria-label={`保存状态 ${item.name}`}
+                  disabled={busyId === item.id}
+                  onClick={() => void rename(item.id, item.revision)}
+                >
+                  保存
+                </button>
+                <button
+                  className="todo-text-button"
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null);
+                    setEditingName("");
+                  }}
+                >
+                  取消
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="todo-status-label-name">{item.name}</span>
+                <span className="todo-status-bucket">{statusLabel(item.bucket)}</span>
+                <button
+                  className="todo-text-button"
+                  type="button"
+                  aria-label={`重命名状态 ${item.name}`}
+                  onClick={() => {
+                    setEditingId(item.id);
+                    setEditingName(item.name);
+                  }}
+                >
+                  重命名
+                </button>
+                <button
+                  className="todo-text-button todo-text-danger"
+                  type="button"
+                  aria-label={`删除状态 ${item.name}`}
+                  disabled={busyId === item.id}
+                  onClick={() => void archive(item.id, item.revision)}
+                >
+                  删除
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+        {controller.statusLabels.length === 0 && (
+          <span className="todo-muted-copy">还没有自定义状态</span>
+        )}
+      </div>
+      <div className="todo-status-create-row">
+        <input
+          aria-label="新状态名称"
+          placeholder="状态名称，例如：等设计稿"
+          value={name}
+          maxLength={60}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void create();
+            }
+          }}
+        />
+        <select
+          aria-label="状态所属阶段"
+          value={bucket}
+          onChange={(event) => setBucket(event.target.value as TodoStatus)}
+        >
+          {STATUS_BUCKETS.map((item) => (
+            <option key={item.bucket} value={item.bucket}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        <button
+          className="todo-secondary-button"
+          type="button"
+          disabled={creating || !name.trim()}
+          onClick={() => void create()}
+        >
+          {creating ? "添加中…" : "添加状态"}
+        </button>
+      </div>
+      <p className="todo-status-manager-note">
+        待验收由 Agent 流程控制，不开放自定义。
+      </p>
+      {controller.statusLabelsError && (
+        <p className="todo-inline-error" role="alert">
+          {controller.statusLabelsError}
+        </p>
+      )}
+      {error && (
+        <p className="todo-inline-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TodoInspector({
   controller,
   overlay,
@@ -72,6 +269,7 @@ export function TodoInspector({
   const [activeTagOptionId, setActiveTagOptionId] = useState<string | null>(null);
   const [tagInputError, setTagInputError] = useState<string | null>(null);
   const [tagCreating, setTagCreating] = useState(false);
+  const [statusManagerOpen, setStatusManagerOpen] = useState(false);
   const [websiteLinkInput, setWebsiteLinkInput] = useState("");
   const [websiteLinkName, setWebsiteLinkName] = useState("");
   const [websiteLinkSubmitting, setWebsiteLinkSubmitting] = useState(false);
@@ -135,6 +333,11 @@ export function TodoInspector({
   const draft = controller.draft;
   const selectedId = controller.selectedId;
   const closed = detail?.status === "done" || detail?.status === "canceled";
+  const statusSelectValue = draft
+    ? draft.statusLabelId
+      ? `label:${draft.statusLabelId}`
+      : `default:${draft.status}`
+    : "";
   const pending = selectedId ? controller.pendingTodoIds.includes(selectedId) : false;
   const websiteLinks = detail?.links?.filter((link) => websiteLinkURL(link) !== null) ?? [];
   const otherLinks =
@@ -170,6 +373,19 @@ export function TodoInspector({
     }
   };
 
+  const updateTagColor = async (tag: Tag, color: string) => {
+    setTagInputError(null);
+    try {
+      await controller.setTagColor({
+        tag_id: tag.id,
+        expected_revision: tag.revision,
+        color,
+      });
+    } catch (error) {
+      setTagInputError(inspectorError(error));
+    }
+  };
+
   const removeWebsiteLink = async (linkId: string) => {
     setWebsiteLinkError(null);
     setRemovingLinkId(linkId);
@@ -183,6 +399,8 @@ export function TodoInspector({
   };
 
   const normalizedTagInput = normalizeTagName(tagInput);
+  const tagLengthError = tagNameLengthError(tagInput);
+  const visibleTagInputError = tagInputError ?? tagLengthError;
   const exactExistingTag = normalizedTagInput
     ? controller.tags.find((tag) => tag.normalized_key === normalizedTagInput.key)
     : undefined;
@@ -236,7 +454,15 @@ export function TodoInspector({
   };
 
   const addTagFromInput = async () => {
-    if (!normalizedTagInput || tagCreating) {
+    if (tagCreating) {
+      return;
+    }
+    if (!normalizedTagInput) {
+      if (tagLengthError) {
+        setTagInputError(tagLengthError);
+      } else if (tagInput.trim()) {
+        setTagInputError("分类标签格式应为 分类::名称");
+      }
       return;
     }
     if (exactExistingTag) {
@@ -539,27 +765,59 @@ export function TodoInspector({
 
             <div className="todo-field-grid">
               <div className="todo-field">
-                <label htmlFor="todo-inspector-status">状态</label>
+                <div className="todo-field-head">
+                  <label htmlFor="todo-inspector-status">状态</label>
+                  <button
+                    className="todo-text-button"
+                    type="button"
+                    aria-expanded={statusManagerOpen}
+                    aria-controls="todo-status-manager"
+                    onClick={() => setStatusManagerOpen((current) => !current)}
+                  >
+                    {statusManagerOpen ? "收起" : "管理"}
+                  </button>
+                </div>
                 <select
                   id="todo-inspector-status"
-                  value={draft.status}
+                  value={statusSelectValue}
                   disabled={closed}
-                  onChange={(event) =>
-                    controller.updateDraft({
-                      status: event.target.value as typeof draft.status,
-                    })
-                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value.startsWith("default:")) {
+                      controller.updateDraft({
+                        status: value.slice("default:".length) as typeof draft.status,
+                        statusLabelId: null,
+                      });
+                      return;
+                    }
+                    const statusLabelId = value.slice("label:".length);
+                    const selected = controller.statusLabels.find((item) => item.id === statusLabelId);
+                    if (selected) {
+                      controller.updateDraft({
+                        status: selected.bucket,
+                        statusLabelId: selected.id,
+                      });
+                    }
+                  }}
                 >
-                  <option value="open">{statusLabel("open")}</option>
-                  <option value="doing">{statusLabel("doing")}</option>
-                  <option value="waiting">{statusLabel("waiting")}</option>
-                  <option value="blocked">{statusLabel("blocked")}</option>
-                  <option value="done">{statusLabel("done")}</option>
-                  <option value="canceled">{statusLabel("canceled")}</option>
+                  {STATUS_BUCKETS.map((item) => (
+                    <optgroup key={item.bucket} label={item.label}>
+                      <option value={`default:${item.bucket}`}>{statusLabel(item.bucket)}</option>
+                      {controller.statusLabels
+                        .filter((statusLabelItem) => statusLabelItem.bucket === item.bucket)
+                        .map((statusLabelItem) => (
+                          <option key={statusLabelItem.id} value={`label:${statusLabelItem.id}`}>
+                            {statusLabelItem.name}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
                 </select>
               </div>
               <div className="todo-field">
-                <label htmlFor="todo-inspector-priority">优先级</label>
+                <div className="todo-field-head">
+                  <label htmlFor="todo-inspector-priority">优先级</label>
+                </div>
                 <select
                   id="todo-inspector-priority"
                   value={draft.priority}
@@ -578,27 +836,76 @@ export function TodoInspector({
               </div>
             </div>
 
+            {statusManagerOpen && (
+              <div className="todo-field todo-status-manager-field" id="todo-status-manager">
+                <StatusLabelManager controller={controller} />
+              </div>
+            )}
+
             <div className="todo-field">
               <label htmlFor="todo-inspector-tags">标签</label>
               <div className="todo-inspector-tags" id="todo-inspector-tags">
-                {draft.tagIds.map((tagId) => {
-                  const tag = controller.tags.find((item) => item.id === tagId);
-                  if (!tag) {
-                    return null;
-                  }
-                  return (
-                    <button
-                      key={tag.id}
-                      className="todo-selected-tag"
-                      type="button"
-                      aria-label={`移除标签 ${tag.name}`}
-                      onClick={() => controller.removeDraftTag(tag.id)}
-                    >
-                      <span>#{tag.name}</span>
-                      <Icon name="close" size={10} />
-                    </button>
-                  );
-                })}
+                {orderTagsByWorkspace(
+                  [...draft.tagIds]
+                    .map((tagId) => controller.tags.find((item) => item.id === tagId))
+                    .filter((tag): tag is Tag => Boolean(tag)),
+                  controller.tags,
+                ).map((tag) => {
+                    const color = /^#[0-9A-Fa-f]{6}$/.test(tag.color)
+                      ? tag.color
+                      : "#3F7FD9";
+                    return (
+                      <span
+                        key={tag.id}
+                        className="todo-inline-tag-item todo-selected-tag-item"
+                        style={tagVisualStyle(tag.color)}
+                      >
+                        <span
+                          className={`todo-selected-tag${tag.category ? " is-category" : ""}`}
+                        >
+                          {tag.category ? (
+                            <>
+                              <span className="todo-tag-category-prefix">{tag.category}</span>
+                              <span className="todo-tag-category-value">{tag.value}</span>
+                            </>
+                          ) : (
+                            <span className="todo-tag-single-label">{tag.name}</span>
+                          )}
+                        </span>
+                        <span className="todo-inline-tag-actions todo-selected-tag-actions">
+                          <label
+                            className="todo-tag-color-picker"
+                            title={
+                              tag.category
+                                ? `修改分类颜色：${tag.category}`
+                                : `修改标签颜色：${tag.name}`
+                            }
+                          >
+                            <input
+                              type="color"
+                              value={color}
+                              aria-label={
+                                tag.category
+                                  ? `修改分类颜色 ${tag.category}`
+                                  : `修改标签颜色 ${tag.name}`
+                              }
+                              onChange={(event) =>
+                                void updateTagColor(tag, event.target.value)
+                              }
+                            />
+                          </label>
+                          <button
+                            className="todo-tag-remove"
+                            type="button"
+                            aria-label={`移除标签 ${tag.name}`}
+                            onClick={() => controller.removeDraftTag(tag.id)}
+                          >
+                            <Icon name="minus" size={10} />
+                          </button>
+                        </span>
+                      </span>
+                    );
+                  })}
                 {draft.tagIds.length === 0 && (
                   <span className="todo-muted-copy">尚未添加标签</span>
                 )}
@@ -612,11 +919,11 @@ export function TodoInspector({
                   aria-haspopup="listbox"
                   aria-expanded={tagListboxOpen}
                   aria-controls={TAG_LISTBOX_ID}
-                  aria-invalid={Boolean(tagInputError)}
+                  aria-invalid={Boolean(visibleTagInputError)}
                   aria-activedescendant={
                     tagListboxOpen && activeTagOption ? activeTagOption.id : undefined
                   }
-                  placeholder="搜索标签，或输入新名称后回车"
+                  placeholder="输入单标签或 分类::名称"
                   value={tagInput}
                   onChange={(event) => {
                     const next = event.target.value;
@@ -712,10 +1019,30 @@ export function TodoInspector({
                         }}
                         onClick={() => activateTagOption(option)}
                       >
-                        <span>
-                          {option.kind === "create"
-                            ? `创建标签 #${option.name}`
-                            : `#${option.name}`}
+                        <span className="todo-autocomplete-preview">
+                          {option.kind === "create" ? (
+                            `创建标签 ${option.name}`
+                          ) : option.tag ? (
+                            <span
+                              className={`todo-row-tag${option.tag.category ? " is-category" : ""}`}
+                              style={tagVisualStyle(option.tag.color)}
+                            >
+                              {option.tag.category ? (
+                                <>
+                                  <span className="todo-tag-category-prefix">
+                                    {option.tag.category}
+                                  </span>
+                                  <span className="todo-tag-category-value">
+                                    {option.tag.value}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="todo-tag-single-label">{option.tag.name}</span>
+                              )}
+                            </span>
+                          ) : (
+                            option.name
+                          )}
                         </span>
                         <span className="todo-autocomplete-meta">
                           {option.kind === "create"
@@ -729,9 +1056,9 @@ export function TodoInspector({
                   </>
                 )}
               </div>
-              {tagInputError && (
+              {visibleTagInputError && (
                 <p className="todo-inline-error" role="alert">
-                  {tagInputError}
+                  {visibleTagInputError}
                 </p>
               )}
               {controller.tagAssociationError && (

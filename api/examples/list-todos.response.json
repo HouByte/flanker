@@ -11,6 +11,8 @@
         "next_action": null,
         "acceptance_criteria": null,
         "status": "open",
+        "status_label_id": null,
+        "status_label": "未开始",
         "status_reason": null,
         "priority": null,
         "due_kind": "none",

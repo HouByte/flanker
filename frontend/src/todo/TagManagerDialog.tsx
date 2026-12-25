@@ -13,8 +13,14 @@ import {
   toastMessageForError,
 } from "../workbench/errors";
 import { createIdempotencyKey } from "../workbench/ids";
-import { normalizeTagName } from "./todoPresentation";
+import type { Tag } from "../workbench/client";
+import {
+  MAX_TAG_NAME_LENGTH,
+  normalizeTagName,
+  tagNameLengthError,
+} from "./todoPresentation";
 import type { TodoController } from "./useTodoController";
+import { tagVisualStyle } from "./tagVisual";
 
 interface TagManagerDialogProps {
   controller: TodoController;
@@ -64,8 +70,12 @@ export function TagManagerDialog({
   const mergeAttemptRef = useRef<{ signature: string; key: string } | null>(null);
   const deleteAttemptRef = useRef<{ signature: string; key: string } | null>(null);
   const [mutationKind, setMutationKind] = useState<MutationKind | null>(null);
+  const [reorderBusy, setReorderBusy] = useState(false);
+  const [reorderError, setReorderError] = useState<string | null>(null);
+  const [draggingTagId, setDraggingTagId] = useState<string | null>(null);
   const mutationTokenRef = useRef(0);
   const mutationInFlightRef = useRef(false);
+  const reorderAttemptRef = useRef<{ signature: string; key: string } | null>(null);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -79,11 +89,13 @@ export function TagManagerDialog({
     .map((id) => tagsById.get(id))
     .filter((tag): tag is NonNullable<typeof tag> => Boolean(tag));
   const mergeSignature = `${[...sourceIds].sort().join(",")}|${targetId ?? ""}`;
+  const createLengthError = tagNameLengthError(createName);
+  const renameLengthError = renameId ? tagNameLengthError(renameName) : null;
 
-  const mutationBusy = mutationKind !== null;
+  const mutationBusy = mutationKind !== null || reorderBusy;
 
   const beginMutation = (kind: MutationKind): number | null => {
-    if (mutationInFlightRef.current) {
+    if (mutationInFlightRef.current || reorderBusy) {
       return null;
     }
     mutationTokenRef.current += 1;
@@ -100,6 +112,71 @@ export function TagManagerDialog({
     setMutationKind(null);
   };
 
+  const saveTagOrder = async (nextTags: Tag[]) => {
+    if (reorderBusy || mutationInFlightRef.current || nextTags.length < 2) {
+      return;
+    }
+    const tagIds = nextTags.map((tag) => tag.id);
+    const signature = tagIds.join(",");
+    if (!reorderAttemptRef.current || reorderAttemptRef.current.signature !== signature) {
+      reorderAttemptRef.current = { signature, key: createIdempotencyKey() };
+    }
+    const key = reorderAttemptRef.current.key;
+    setReorderBusy(true);
+    setReorderError(null);
+    try {
+      await controller.reorderTags(tagIds, { idempotencyKey: key });
+      reorderAttemptRef.current = null;
+      setConflictMessage(null);
+      setConflictOperation(null);
+    } catch (error) {
+      if (isWorkbenchError(error) && error.code === "revision_conflict") {
+        reorderAttemptRef.current = null;
+        setReorderError("标签顺序已被其他操作更新，已载入最新顺序；请重新调整。");
+        await controller.refreshTags();
+      } else {
+        if (isWorkbenchError(error) && error.code === "idempotency_conflict") {
+          reorderAttemptRef.current = null;
+        }
+        setReorderError(managerError(error));
+      }
+    } finally {
+      setReorderBusy(false);
+    }
+  };
+
+  const moveTagByOffset = (index: number, offset: -1 | 1) => {
+    const target = index + offset;
+    if (target < 0 || target >= controller.tags.length) {
+      return;
+    }
+    const next = [...controller.tags];
+    const [moved] = next.splice(index, 1);
+    if (!moved) {
+      return;
+    }
+    next.splice(target, 0, moved);
+    void saveTagOrder(next);
+  };
+
+  const moveDraggedTagTo = (draggedId: string, targetId: string) => {
+    if (draggedId === targetId) {
+      return;
+    }
+    const next = [...controller.tags];
+    const from = next.findIndex((tag) => tag.id === draggedId);
+    const to = next.findIndex((tag) => tag.id === targetId);
+    if (from < 0 || to < 0) {
+      return;
+    }
+    const [moved] = next.splice(from, 1);
+    if (!moved) {
+      return;
+    }
+    next.splice(to, 0, moved);
+    void saveTagOrder(next);
+  };
+
   const handleRevisionConflict = async (
     operation: Exclude<ConflictOperation, null>,
     relatedTagIds: string[],
@@ -109,7 +186,7 @@ export function TagManagerDialog({
     const latest = await controller.refreshTags();
     const summaries = relatedTagIds.map((id) => {
       const tag = latest.find((item) => item.id === id);
-      return tag ? `#${tag.name} revision ${tag.revision}` : `${id} 已不存在`;
+      return tag ? `${tag.name} revision ${tag.revision}` : `${id} 已不存在`;
     });
     setConflictMessage(
       `标签已被其他操作更新，已重新载入最新版本；当前输入与选择已保留。${
@@ -123,6 +200,11 @@ export function TagManagerDialog({
       return;
     }
     const tag = tagsById.get(tagId);
+    const lengthError = tagNameLengthError(renameName);
+    if (lengthError) {
+      setRenameError(lengthError);
+      return;
+    }
     const normalized = normalizeTagName(renameName);
     if (!tag) {
       const message = "标签已不存在，已保留当前输入，请核对最新标签后重试";
@@ -159,7 +241,7 @@ export function TagManagerDialog({
       setRenameName((current) => (current === submittedName ? "" : current));
       setConflictMessage(null);
       setConflictOperation(null);
-      notify(`已重命名为 #${renamed.name}`);
+      notify(`已重命名为 ${renamed.name}`);
     } catch (error) {
       if (mutationTokenRef.current !== token) {
         return;
@@ -251,7 +333,7 @@ export function TagManagerDialog({
       setTargetId((current) => (current === submittedTargetId ? null : current));
       setConflictMessage(null);
       setConflictOperation(null);
-      notify(`已将 ${result.merged_source_ids.length} 个标签合并到 #${result.target.name}`);
+      notify(`已将 ${result.merged_source_ids.length} 个标签合并到 ${result.target.name}`);
     } catch (error) {
       if (mutationTokenRef.current !== token) {
         return;
@@ -317,7 +399,7 @@ export function TagManagerDialog({
       }
       setConflictMessage(null);
       setConflictOperation(null);
-      notify(`已删除标签 #${tag.name}`);
+      notify(`已删除标签 ${tag.name}`);
     } catch (error) {
       if (mutationTokenRef.current !== token) {
         return;
@@ -358,6 +440,12 @@ export function TagManagerDialog({
     if (creating || mutationInFlightRef.current) {
       return;
     }
+    const lengthError = tagNameLengthError(createName);
+    if (lengthError) {
+      setCreateError(lengthError);
+      createInputRef.current?.focus();
+      return;
+    }
     const normalized = normalizeTagName(createName);
     if (!normalized) {
       setCreateError("请输入标签名称");
@@ -387,7 +475,7 @@ export function TagManagerDialog({
       setCreateName((current) => (current === submittedName ? "" : current));
       setConflictMessage(null);
       setConflictOperation(null);
-      notify(`已创建标签 #${tag.name}`);
+      notify(`已创建标签 ${tag.name}`);
       createInputRef.current?.focus();
     } catch (error) {
       if (mutationTokenRef.current !== token) {
@@ -437,7 +525,7 @@ export function TagManagerDialog({
           <div>
             <span className="context-kicker">标签管理</span>
             <h2 id="tag-manager-title">管理标签</h2>
-            <p>创建、重命名、合并或删除工作空间中的真实标签；修订冲突不会丢失当前输入。</p>
+            <p>创建、重命名、排序、合并或删除工作空间中的真实标签；修订冲突不会丢失当前输入。</p>
           </div>
           <button
             ref={closeRef}
@@ -489,9 +577,8 @@ export function TagManagerDialog({
                 ref={createInputRef}
                 id="tag-manager-new-name"
                 type="text"
-                placeholder="输入标签名称，例如 设计"
+                placeholder={`输入标签名称，例如 设计（最多 ${MAX_TAG_NAME_LENGTH} 个字符）`}
                 value={createName}
-                maxLength={100}
                 disabled={mutationBusy}
                 onChange={(event) => {
                   setCreateName(event.target.value);
@@ -502,14 +589,17 @@ export function TagManagerDialog({
               <button
                 className="todo-button todo-button-primary"
                 type="submit"
-                disabled={creating || mutationBusy || !normalizeTagName(createName)}
+                disabled={creating || mutationBusy || Boolean(createLengthError) || !normalizeTagName(createName)}
               >
                 {creating ? "创建中…" : "创建标签"}
               </button>
             </div>
-            {createError && (
+            <p className="tag-create-hint">
+              最多 {MAX_TAG_NAME_LENGTH} 个字符；分类标签使用 <code>分类::名称</code>。
+            </p>
+            {(createError || createLengthError) && (
               <p className="todo-inline-error" role="alert">
-                {createError}
+                {createError || createLengthError}
               </p>
             )}
           </form>
@@ -559,24 +649,104 @@ export function TagManagerDialog({
           <section aria-labelledby="tag-list-title">
             <div className="todo-section-heading">
               <h3 id="tag-list-title">工作空间标签</h3>
-              <span className="todo-section-count">{controller.tags.length} 个</span>
+              <span className="tag-order-status" role="status" aria-live="polite">
+                {reorderBusy ? "正在保存顺序…" : `${controller.tags.length} 个`}
+              </span>
             </div>
+            {controller.tags.length > 1 && (
+              <p className="todo-muted-copy">
+                拖动左侧手柄，或使用上下按钮调整顺序；筛选栏与待办中的标签会同步。
+              </p>
+            )}
+            {reorderError && (
+              <p className="todo-inline-error" role="alert">
+                {reorderError}
+              </p>
+            )}
             {controller.tags.length === 0 && (
               <div className="todo-state-panel todo-state-panel-compact">
                 <p>
                   {controller.tagsLoading
                     ? "正在加载标签…"
-                    : "还没有标签。可在上方创建，或在待办中通过 #标签 新建。"}
+                    : "还没有标签。可在上方创建，或在待办详情中新建。"}
                 </p>
               </div>
             )}
             <ul className="tag-manager-list">
-              {controller.tags.map((tag) => {
+              {controller.tags.map((tag, index) => {
                 const isRename = renameId === tag.id;
                 const isDeleteConfirm = deleteConfirmId === tag.id;
                 const isSource = sourceIds.includes(tag.id);
                 return (
-                  <li key={tag.id} className="tag-manager-row">
+                  <li
+                    key={tag.id}
+                    className={`tag-manager-row${draggingTagId === tag.id ? " is-dragging" : ""}`}
+                    onDragOver={(event) => {
+                      if (draggingTagId && draggingTagId !== tag.id) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                      }
+                    }}
+                    onDrop={(event) => {
+                      if (!draggingTagId) {
+                        return;
+                      }
+                      event.preventDefault();
+                      moveDraggedTagTo(draggingTagId, tag.id);
+                      setDraggingTagId(null);
+                    }}
+                  >
+                    <div className="tag-order-controls" role="group" aria-label={`排序 ${tag.name}`}>
+                      <button
+                        className="tag-order-handle"
+                        type="button"
+                        draggable={!mutationBusy}
+                        aria-label={`拖动排序 ${tag.name}`}
+                        title="拖动排序；聚焦后按 ↑/↓ 移动"
+                        disabled={mutationBusy}
+                        onDragStart={(event) => {
+                          if (mutationBusy) {
+                            event.preventDefault();
+                            return;
+                          }
+                          setDraggingTagId(tag.id);
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", tag.id);
+                        }}
+                        onDragEnd={() => setDraggingTagId(null)}
+                        onKeyDown={(event) => {
+                          if (event.key === "ArrowUp") {
+                            event.preventDefault();
+                            moveTagByOffset(index, -1);
+                          } else if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            moveTagByOffset(index, 1);
+                          }
+                        }}
+                      >
+                        <Icon name="grip" size={14} />
+                      </button>
+                      <button
+                        className="tag-order-move"
+                        type="button"
+                        aria-label={`上移 ${tag.name}`}
+                        title="上移"
+                        disabled={mutationBusy || index === 0}
+                        onClick={() => moveTagByOffset(index, -1)}
+                      >
+                        <Icon name="chevron-up" size={12} />
+                      </button>
+                      <button
+                        className="tag-order-move"
+                        type="button"
+                        aria-label={`下移 ${tag.name}`}
+                        title="下移"
+                        disabled={mutationBusy || index === controller.tags.length - 1}
+                        onClick={() => moveTagByOffset(index, 1)}
+                      >
+                        <Icon name="chevron-down" size={12} />
+                      </button>
+                    </div>
                     <div className="tag-manager-selectors">
                       <label className="tag-checkbox-label">
                         <input
@@ -622,7 +792,6 @@ export function TagManagerDialog({
                             type="text"
                             aria-label={`重命名 ${tag.name}`}
                             value={renameName}
-                            maxLength={100}
                             disabled={mutationBusy}
                             onChange={(event) => {
                               setRenameName(event.target.value);
@@ -639,7 +808,12 @@ export function TagManagerDialog({
                           <button
                             className="todo-button todo-button-primary"
                             type="button"
-                            disabled={renaming || mutationBusy}
+                            disabled={
+                              renaming ||
+                              mutationBusy ||
+                              Boolean(renameLengthError) ||
+                              !normalizeTagName(renameName)
+                            }
                             onClick={() => void submitRename(tag.id)}
                           >
                             {renaming ? "保存中…" : "保存"}
@@ -660,13 +834,26 @@ export function TagManagerDialog({
                         </div>
                       ) : (
                         <div className="tag-manager-name-row">
-                          <span className="tag-manager-name">#{tag.name}</span>
+                          <span
+                            className={`tag-manager-badge todo-row-tag${tag.category ? " is-category" : ""}`}
+                            style={tagVisualStyle(tag.color)}
+                            title={tag.name}
+                          >
+                            {tag.category ? (
+                              <>
+                                <span className="todo-tag-category-prefix">{tag.category}</span>
+                                <span className="todo-tag-category-value">{tag.value}</span>
+                              </>
+                            ) : (
+                              <span className="todo-tag-single-label">{tag.name}</span>
+                            )}
+                          </span>
                           <span className="tag-revision">revision {tag.revision}</span>
                         </div>
                       )}
-                      {renameError && isRename && (
+                      {(renameError || renameLengthError) && isRename && (
                         <p className="todo-inline-error" role="alert">
-                          {renameError}
+                          {renameError || renameLengthError}
                         </p>
                       )}
                     </div>

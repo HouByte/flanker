@@ -106,8 +106,8 @@ func TestCoreWiresGatewayEventsRemindersAndPersistence(t *testing.T) {
 	if err := json.Unmarshal(capsResponse.Data, &caps); err != nil {
 		t.Fatalf("decode capabilities: %v", err)
 	}
-	if len(caps.Capabilities) != 22 {
-		t.Fatalf("capability count = %d, want 22", len(caps.Capabilities))
+	if len(caps.Capabilities) != 28 {
+		t.Fatalf("capability count = %d, want 28", len(caps.Capabilities))
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

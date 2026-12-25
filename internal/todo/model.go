@@ -42,6 +42,28 @@ func (s Status) IsClosed() bool {
 	return s == StatusDone || s == StatusCanceled
 }
 
+// DefaultStatusLabel returns the system display label for a lifecycle bucket.
+func DefaultStatusLabel(status Status) string {
+	switch status {
+	case StatusOpen:
+		return "未开始"
+	case StatusDoing:
+		return "进行中"
+	case StatusWaiting:
+		return "等待"
+	case StatusBlocked:
+		return "阻塞"
+	case Status("review"):
+		return "待验收"
+	case StatusDone:
+		return "已完成"
+	case StatusCanceled:
+		return "已取消"
+	default:
+		return string(status)
+	}
+}
+
 // Priority is a Todo priority level.
 type Priority string
 
@@ -153,9 +175,25 @@ type Tag struct {
 	WorkspaceID   platform.ID
 	Name          string
 	NormalizedKey string
+	CategoryName  string
+	CategoryKey   string
+	Color         string
 	Revision      platform.Revision
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+// StatusLabel is a workspace-scoped custom display label bound to a lifecycle bucket.
+type StatusLabel struct {
+	ID            platform.ID
+	WorkspaceID   platform.ID
+	Name          string
+	NormalizedKey string
+	Bucket        Status
+	Revision      platform.Revision
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	ArchivedAt    *time.Time
 }
 
 // Activity is an append-only Todo history record.
@@ -180,6 +218,8 @@ type Todo struct {
 	NextAction         *string
 	AcceptanceCriteria *string
 	Status             Status
+	StatusLabelID      *platform.ID
+	StatusLabel        *StatusLabel
 	StatusReason       *string
 	Priority           *Priority
 	Due                Due
@@ -202,6 +242,7 @@ type CreateInput struct {
 	NextAction         *string
 	AcceptanceCriteria *string
 	Status             Status
+	StatusLabelID      *platform.ID
 	StatusReason       *string
 	Priority           *Priority
 	Due                Due
@@ -229,6 +270,7 @@ type UpdateInput struct {
 	NextAction         Optional[*string]
 	AcceptanceCriteria Optional[*string]
 	Status             Optional[Status]
+	StatusLabelID      Optional[*platform.ID]
 	StatusReason       Optional[*string]
 	Priority           Optional[*Priority]
 	Due                Optional[Due]
@@ -248,6 +290,9 @@ type AddActivityInput struct {
 type TagSpec struct {
 	Name          string
 	NormalizedKey string
+	CategoryName  string
+	CategoryKey   string
+	Color         string
 	ID            platform.ID
 	CreatedEvent  *outbox.Event
 }
@@ -256,6 +301,9 @@ type TagSpec struct {
 type ParsedTag struct {
 	Name          string
 	NormalizedKey string
+	CategoryName  string
+	CategoryKey   string
+	Value         string
 }
 
 // QuickCreateResult is the parsed title and tags for quick creation.

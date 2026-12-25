@@ -18,6 +18,7 @@ const (
 	pathWorkspaceTodos
 	pathWorkspaceEvents
 	pathWorkspaceTags
+	pathTagOrder
 	pathTodo
 	pathTodoReopen
 	pathTodoTags
@@ -25,7 +26,10 @@ const (
 	pathTodoLinks
 	pathTodoActivities
 	pathTag
+	pathTagColor
 	pathTagMerges
+	pathWorkspaceTodoStatuses
+	pathTodoStatus
 )
 
 type apiPath struct {
@@ -33,16 +37,18 @@ type apiPath struct {
 	workspaceRaw string
 	todoRaw      string
 	tagRaw       string
+	statusRaw    string
 }
 
 type routeContext struct {
-	requestID string
-	grant     auth.Grant
-	workspace platform.ID
-	todoID    platform.ID
-	tagID     platform.ID
-	req       *http.Request
-	resp      http.ResponseWriter
+	requestID     string
+	grant         auth.Grant
+	workspace     platform.ID
+	todoID        platform.ID
+	tagID         platform.ID
+	statusLabelID platform.ID
+	req           *http.Request
+	resp          http.ResponseWriter
 }
 
 func parseAPIPath(path string) (apiPath, bool) {
@@ -68,6 +74,8 @@ func parseAPIPath(path string) (apiPath, bool) {
 		return apiPath{kind: pathWorkspaceTodos, workspaceRaw: workspaceRaw}, true
 	case len(parts) == 3 && parts[2] == "tags":
 		return apiPath{kind: pathWorkspaceTags, workspaceRaw: workspaceRaw}, true
+	case len(parts) == 4 && parts[2] == "tags" && parts[3] == "order":
+		return apiPath{kind: pathTagOrder, workspaceRaw: workspaceRaw}, true
 	case len(parts) == 3 && parts[2] == "tag-merges":
 		return apiPath{kind: pathTagMerges, workspaceRaw: workspaceRaw}, true
 	case len(parts) == 4 && parts[2] == "todos" && parts[3] == "events":
@@ -76,6 +84,12 @@ func parseAPIPath(path string) (apiPath, bool) {
 		return apiPath{kind: pathTodo, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
 	case len(parts) == 4 && parts[2] == "tags":
 		return apiPath{kind: pathTag, workspaceRaw: workspaceRaw, tagRaw: parts[3]}, true
+	case len(parts) == 5 && parts[2] == "tags" && parts[4] == "color":
+		return apiPath{kind: pathTagColor, workspaceRaw: workspaceRaw, tagRaw: parts[3]}, true
+	case len(parts) == 3 && parts[2] == "todo-statuses":
+		return apiPath{kind: pathWorkspaceTodoStatuses, workspaceRaw: workspaceRaw}, true
+	case len(parts) == 4 && parts[2] == "todo-statuses":
+		return apiPath{kind: pathTodoStatus, workspaceRaw: workspaceRaw, statusRaw: parts[3]}, true
 	case len(parts) == 5 && parts[2] == "todos" && parts[4] == "reopen":
 		return apiPath{kind: pathTodoReopen, workspaceRaw: workspaceRaw, todoRaw: parts[3]}, true
 	case len(parts) == 5 && parts[2] == "todos" && parts[4] == "tags":
@@ -100,6 +114,8 @@ func allowedMethods(kind apiPathKind) []string {
 		return []string{http.MethodGet}
 	case pathWorkspaceTags:
 		return []string{http.MethodGet, http.MethodPost}
+	case pathTagOrder:
+		return []string{http.MethodPut}
 	case pathTodo:
 		return []string{http.MethodDelete, http.MethodGet, http.MethodPatch}
 	case pathTodoReopen:
@@ -114,8 +130,14 @@ func allowedMethods(kind apiPathKind) []string {
 		return []string{http.MethodGet, http.MethodPost}
 	case pathTag:
 		return []string{http.MethodDelete, http.MethodPatch}
+	case pathTagColor:
+		return []string{http.MethodPatch}
 	case pathTagMerges:
 		return []string{http.MethodPost}
+	case pathWorkspaceTodoStatuses:
+		return []string{http.MethodGet, http.MethodPost}
+	case pathTodoStatus:
+		return []string{http.MethodDelete, http.MethodPatch}
 	default:
 		return nil
 	}
@@ -137,6 +159,8 @@ func routeRequiredScope(kind apiPathKind, method string) capability.Scope {
 			return capability.ScopeTagRead
 		}
 		return capability.ScopeTagWrite
+	case pathTagOrder:
+		return capability.ScopeTagWrite
 	case pathTodo:
 		if method == http.MethodGet {
 			return capability.ScopeTodoRead
@@ -156,8 +180,15 @@ func routeRequiredScope(kind apiPathKind, method string) capability.Scope {
 		return capability.ScopeTodoWrite
 	case pathTodoLinks:
 		return capability.ScopeTodoRead
-	case pathTag, pathTagMerges:
+	case pathTag, pathTagColor, pathTagMerges:
 		return capability.ScopeTagWrite
+	case pathWorkspaceTodoStatuses:
+		if method == http.MethodGet {
+			return capability.ScopeTodoRead
+		}
+		return capability.ScopeTodoWrite
+	case pathTodoStatus:
+		return capability.ScopeTodoWrite
 	default:
 		return ""
 	}
@@ -232,6 +263,17 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 		}
 		route.tagID = parsed
 	}
+	if path.statusRaw != "" {
+		parsed, err := platform.ParseID(path.statusRaw)
+		if err != nil {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusBadRequest, code: gateway.CodeInvalidRequest,
+				title: "Invalid request", detail: "status_label_id must be a canonical ULID", field: "status_label_id", fieldCode: "invalid_id",
+			})
+			return
+		}
+		route.statusLabelID = parsed
+	}
 
 	scope := routeRequiredScope(path.kind, r.Method)
 	if scope != "" && !grant.HasScope(scope) {
@@ -259,6 +301,8 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 		} else {
 			s.handleCreateTag(route)
 		}
+	case pathTagOrder:
+		s.handleReorderTags(route)
 	case pathTodo:
 		switch r.Method {
 		case http.MethodGet:
@@ -292,8 +336,22 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 		} else {
 			s.handleDeleteTag(route)
 		}
+	case pathTagColor:
+		s.handlePatchTagColor(route)
 	case pathTagMerges:
 		s.handleMergeTags(route)
+	case pathWorkspaceTodoStatuses:
+		if r.Method == http.MethodGet {
+			s.handleListStatusLabels(route)
+		} else {
+			s.handleCreateStatusLabel(route)
+		}
+	case pathTodoStatus:
+		if r.Method == http.MethodPatch {
+			s.handlePatchStatusLabel(route)
+		} else {
+			s.handleDeleteStatusLabel(route)
+		}
 	}
 }
 

@@ -91,6 +91,98 @@ export interface paths {
         patch: operations["renameTag"];
         trace?: never;
     };
+    "/workspaces/{workspace_id}/tags/{tag_id}/color": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Tag color
+         * @description Updates one tag color or every tag sharing its category prefix.
+         */
+        patch: operations["setTagColor"];
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/tags/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reorder Workspace Tags
+         * @description Replaces the complete Workspace tag order with optimistic revision locking.
+         */
+        put: operations["reorderTags"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todo-statuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        /** List custom Todo status labels */
+        get: operations["listTodoStatusLabels"];
+        put?: never;
+        /** Create custom Todo status label */
+        post: operations["createTodoStatusLabel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspace_id}/todo-statuses/{status_label_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+                status_label_id: components["parameters"]["StatusLabelID"];
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive unused custom Todo status label */
+        delete: operations["archiveTodoStatusLabel"];
+        options?: never;
+        head?: never;
+        /** Rename custom Todo status label */
+        patch: operations["renameTodoStatusLabel"];
+        trace?: never;
+    };
     "/workspaces/{workspace_id}/todos": {
         parameters: {
             query?: never;
@@ -295,6 +387,11 @@ export interface components {
         AddActivityRequest: {
             body: string;
         };
+        CreateStatusLabelRequest: {
+            /** @enum {string} */
+            bucket: "open" | "doing" | "waiting" | "blocked" | "done" | "canceled";
+            name: string;
+        };
         CreateTagRequest: {
             name: string;
         };
@@ -312,6 +409,7 @@ export interface components {
             source_type?: components["schemas"]["SourceType"];
             /** @enum {string} */
             status?: "open" | "doing" | "waiting" | "blocked";
+            status_label_id?: string | null;
             status_reason?: string | null;
             tag_names?: string[];
             title: string;
@@ -355,8 +453,14 @@ export interface components {
             /** Format: uri */
             type: string;
         };
+        RenameStatusLabelRequest: {
+            name: string;
+        };
         RenameTagRequest: {
             name: string;
+        };
+        ReorderTagsRequest: {
+            tag_ids: string[];
         };
         ReplaceTagsRequest: {
             tag_ids: string[];
@@ -382,6 +486,9 @@ export interface components {
             data: components["schemas"]["Session"];
             request_id: string;
         };
+        SetTagColorRequest: {
+            color: string;
+        };
         /** @enum {string} */
         SourceType: "manual" | "conversation" | "agent" | "routine" | "mcp" | "import";
         SSEEvent: {
@@ -395,12 +502,15 @@ export interface components {
             workspace_id: string;
         };
         Tag: {
+            category: string | null;
+            color: string;
             created_at_ms: number;
             id: string;
             name: string;
             normalized_key: string;
             revision: number;
             updated_at_ms: number;
+            value: string;
             workspace_id: string;
         };
         TagEnvelope: {
@@ -435,6 +545,8 @@ export interface components {
             source_id: string | null;
             source_type: components["schemas"]["SourceType"];
             status: components["schemas"]["TodoStatus"];
+            status_label: string;
+            status_label_id: string | null;
             status_reason: string | null;
             tags: components["schemas"]["Tag"][];
             title: string;
@@ -494,6 +606,28 @@ export interface components {
         };
         /** @enum {string} */
         TodoStatus: "open" | "doing" | "waiting" | "blocked" | "done" | "canceled";
+        TodoStatusLabel: {
+            archived_at_ms: number | null;
+            bucket: components["schemas"]["TodoStatus"];
+            created_at_ms: number;
+            id: string;
+            name: string;
+            normalized_key: string;
+            revision: number;
+            updated_at_ms: number;
+            workspace_id: string;
+        };
+        TodoStatusLabelEnvelope: {
+            data: components["schemas"]["TodoStatusLabel"];
+            request_id: string;
+        };
+        TodoStatusLabelList: {
+            items: components["schemas"]["TodoStatusLabel"][];
+        };
+        TodoStatusLabelListEnvelope: {
+            data: components["schemas"]["TodoStatusLabelList"];
+            request_id: string;
+        };
         UpdateTodoRequest: {
             acceptance_criteria?: string | null;
             due_at_ms?: number | null;
@@ -505,8 +639,17 @@ export interface components {
             priority?: components["schemas"]["Priority"] | null;
             remind_at_ms?: number | null;
             status?: components["schemas"]["TodoStatus"];
+            status_label_id?: string | null;
             status_reason?: string | null;
             title?: string;
+        };
+        WorkspaceTagList: {
+            items: components["schemas"]["Tag"][];
+            revision: number;
+        };
+        WorkspaceTagListEnvelope: {
+            data: components["schemas"]["WorkspaceTagList"];
+            request_id: string;
         };
     };
     responses: {
@@ -644,6 +787,8 @@ export interface components {
         SourceTypeFilter: components["schemas"]["SourceType"][];
         /** @description Repeat to select multiple Todo statuses. */
         StatusFilter: components["schemas"]["TodoStatus"][];
+        /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+        StatusLabelID: string;
         /** @description Canonical ULID of a Tag in the authenticated Workspace. */
         TagID: string;
         /** @description Repeat to require all listed normalized tag names. */
@@ -751,13 +896,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Matching Workspace tags. */
+            /** @description Matching Workspace tags in configured order. */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TagListEnvelope"];
+                    "application/json": components["schemas"]["WorkspaceTagListEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -879,6 +1025,251 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    setTagColor: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                tag_id: components["parameters"]["TagID"];
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTagColorRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Tag color. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    reorderTags: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderTagsRequest"];
+            };
+        };
+        responses: {
+            /** @description Tags in the saved order. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceTagListEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    listTodoStatusLabels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active custom status labels in bucket order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoStatusLabelListEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createTodoStatusLabel: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStatusLabelRequest"];
+            };
+        };
+        responses: {
+            /** @description Custom status label created. */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoStatusLabelEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+        };
+    };
+    archiveTodoStatusLabel: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+                status_label_id: components["parameters"]["StatusLabelID"];
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Custom status label archived. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            428: components["responses"]["PreconditionRequired"];
+        };
+    };
+    renameTodoStatusLabel: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
+                 *     normalized input. Replaying the same key and input returns the stored result.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+                status_label_id: components["parameters"]["StatusLabelID"];
+                /** @description Workspace bound to the authenticated API key. */
+                workspace_id: components["parameters"]["WorkspaceID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameStatusLabelRequest"];
+            };
+        };
+        responses: {
+            /** @description Renamed custom status label. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodoStatusLabelEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -44,21 +44,22 @@ func (c *testClock) Advance(delta time.Duration) {
 }
 
 type testEnv struct {
-	t            *testing.T
-	path         string
-	db           *DB
-	clock        *testClock
-	ids          platform.Generator
-	bootstrapper *identity.Bootstrapper
-	identity     *IdentityStore
-	todos        *TodoStore
-	tags         *TagStore
-	outbox       *OutboxStore
-	reminders    *ReminderStore
-	todoService  *todo.Service
-	tagService   *todo.TagService
-	scanner      *reminder.Scanner
-	principal    identity.Principal
+	t                  *testing.T
+	path               string
+	db                 *DB
+	clock              *testClock
+	ids                platform.Generator
+	bootstrapper       *identity.Bootstrapper
+	identity           *IdentityStore
+	todos              *TodoStore
+	tags               *TagStore
+	outbox             *OutboxStore
+	reminders          *ReminderStore
+	todoService        *todo.Service
+	tagService         *todo.TagService
+	statusLabelService *todo.StatusLabelService
+	scanner            *reminder.Scanner
+	principal          identity.Principal
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -94,6 +95,7 @@ func openTestEnv(t *testing.T, path string) *testEnv {
 	}
 	env.todoService = todo.NewService(env.todos, ids, clock)
 	env.tagService = todo.NewTagService(env.tags, ids, clock)
+	env.statusLabelService = todo.NewStatusLabelService(env.todos, ids, clock)
 	env.scanner = reminder.NewScanner(env.reminders, clock, 100)
 
 	principal, err := env.bootstrapper.Run(context.Background())

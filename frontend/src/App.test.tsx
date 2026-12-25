@@ -85,7 +85,9 @@ function createClient(options: ClientOptions = {}) {
     copyText,
     openExternalURL: vi.fn(async () => undefined),
     listTodos: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
+    listTags: vi.fn(async () => ({ items: [], revision: 1 })),
     searchTags: vi.fn(async () => []),
+    reorderTags: vi.fn(async () => ({ items: [], revision: 2 })),
     listTodoActivities: vi.fn(async () => []),
     getTodo: vi.fn(async () => {
       throw new WorkbenchError("not_found", "Todo not found");

@@ -321,6 +321,28 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	if err := json.Unmarshal(body, &createdTag); err != nil || createdTag.Name != "MCP 追加标签" {
 		t.Fatalf("created tag = %+v, err = %v", createdTag, err)
 	}
+	result, body = callTool(t, session, "todo_list_tags", map[string]any{})
+	if result.IsError {
+		t.Fatalf("todo_list_tags before reorder = %s", body)
+	}
+	var tagList todo.TagListDTO
+	if err := json.Unmarshal(body, &tagList); err != nil || len(tagList.Items) != 2 || tagList.Revision < 1 {
+		t.Fatalf("tag list before reorder = %+v, err = %v", tagList, err)
+	}
+	reorderedIDs := []string{tagList.Items[1].ID, tagList.Items[0].ID}
+	result, body = callTool(t, session, "todo_reorder_tags", map[string]any{
+		"tag_ids":           reorderedIDs,
+		"expected_revision": tagList.Revision,
+	})
+	if result.IsError {
+		t.Fatalf("todo_reorder_tags = %s", body)
+	}
+	var reordered todo.TagListDTO
+	if err := json.Unmarshal(body, &reordered); err != nil || len(reordered.Items) != 2 ||
+		reordered.Items[0].ID != reorderedIDs[0] || reordered.Revision != tagList.Revision+1 {
+		t.Fatalf("reordered tags = %+v, err = %v", reordered, err)
+	}
+
 	result, body = callTool(t, session, "todo_replace_tags", map[string]any{
 		"todo_id":           created.ID,
 		"expected_revision": 7,
@@ -396,7 +418,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	for _, capabilityName := range []string{
 		todo.CapabilityTodoCreate, todo.CapabilityTodoUpdate, todo.CapabilityTodoComplete,
 		todo.CapabilityTodoReopen, todo.CapabilityTodoAddActivity,
-		todo.CapabilityTodoCreateTag, todo.CapabilityTodoRenameTag, todo.CapabilityTodoMergeTags,
+		todo.CapabilityTodoCreateTag, todo.CapabilityTodoRenameTag, todo.CapabilityTodoReorderTags, todo.CapabilityTodoMergeTags,
 		todo.CapabilityTodoDeleteTag, todo.CapabilityTodoReplaceTags,
 		todo.CapabilityTodoLink, todo.CapabilityTodoUnlink,
 	} {
@@ -581,8 +603,10 @@ func (h *testHarness) patchTodoREST(todoID string, expectedRevision int64, title
 
 var toolNames = []string{
 	"todo_search", "todo_read", "todo_create", "todo_update",
-	"todo_complete", "todo_reopen", "todo_list_tags", "todo_add_activity",
+	"todo_complete", "todo_reopen", "todo_list_tags", "todo_reorder_tags", "todo_add_activity",
 	"todo_create_tag", "todo_rename_tag", "todo_merge_tags", "todo_delete_tag",
+	"todo_set_tag_color", "todo_list_status_labels", "todo_create_status_label",
+	"todo_rename_status_label", "todo_archive_status_label",
 	"todo_replace_tags", "todo_link", "todo_unlink",
 }
 

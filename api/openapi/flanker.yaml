@@ -52,6 +52,14 @@ components:
       schema:
         type: string
         pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+    StatusLabelID:
+      name: status_label_id
+      in: path
+      required: true
+      description: Canonical ULID of a custom Todo status label in the authenticated Workspace.
+      schema:
+        type: string
+        pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -406,12 +414,15 @@ components:
     Tag:
       type: object
       additionalProperties: false
-      required: [id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms]
+      required: [id, workspace_id, name, normalized_key, category, value, color, revision, created_at_ms, updated_at_ms]
       properties:
         id: {type: string}
         workspace_id: {type: string}
         name: {type: string}
         normalized_key: {type: string}
+        category: {type: [string, 'null']}
+        value: {type: string}
+        color: {type: string, pattern: '^#[0-9A-F]{6}$'}
         revision: {type: integer, minimum: 1}
         created_at_ms: {type: integer}
         updated_at_ms: {type: integer}
@@ -424,6 +435,42 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Tag'
+    WorkspaceTagList:
+      type: object
+      additionalProperties: false
+      required: [items, revision]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+        revision:
+          type: integer
+          minimum: 1
+    TodoStatusLabel:
+      type: object
+      additionalProperties: false
+      required: [id, workspace_id, name, normalized_key, bucket, revision, created_at_ms, updated_at_ms, archived_at_ms]
+      properties:
+        id: {type: string}
+        workspace_id: {type: string}
+        name: {type: string}
+        normalized_key: {type: string}
+        bucket:
+          $ref: '#/components/schemas/TodoStatus'
+        revision: {type: integer, minimum: 1}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+        archived_at_ms: {type: [integer, 'null']}
+    TodoStatusLabelList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TodoStatusLabel'
     Todo:
       type: object
       additionalProperties: false
@@ -436,6 +483,8 @@ components:
         - next_action
         - acceptance_criteria
         - status
+        - status_label_id
+        - status_label
         - status_reason
         - priority
         - due_kind
@@ -462,6 +511,8 @@ components:
         acceptance_criteria: {type: [string, 'null']}
         status:
           $ref: '#/components/schemas/TodoStatus'
+        status_label_id: {type: [string, 'null']}
+        status_label: {type: string}
         status_reason: {type: [string, 'null']}
         priority:
           oneOf:
@@ -586,6 +637,7 @@ components:
         status:
           type: string
           enum: [open, doing, waiting, blocked]
+        status_label_id: {type: [string, 'null']}
         status_reason: {type: [string, 'null'], maxLength: 500}
         priority:
           $ref: '#/components/schemas/Priority'
@@ -612,6 +664,7 @@ components:
         acceptance_criteria: {type: [string, 'null']}
         status:
           $ref: '#/components/schemas/TodoStatus'
+        status_label_id: {type: [string, 'null']}
         status_reason: {type: [string, 'null'], maxLength: 500}
         priority:
           oneOf:
@@ -644,13 +697,44 @@ components:
       additionalProperties: false
       required: [name]
       properties:
-        name: {type: string, minLength: 1, maxLength: 64}
+        name: {type: string, minLength: 1, maxLength: 24}
     RenameTagRequest:
       type: object
       additionalProperties: false
       required: [name]
       properties:
-        name: {type: string, minLength: 1, maxLength: 64}
+        name: {type: string, minLength: 1, maxLength: 24}
+    ReorderTagsRequest:
+      type: object
+      additionalProperties: false
+      required: [tag_ids]
+      properties:
+        tag_ids:
+          type: array
+          items:
+            type: string
+            pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+    SetTagColorRequest:
+      type: object
+      additionalProperties: false
+      required: [color]
+      properties:
+        color: {type: string, pattern: '^#[0-9A-Fa-f]{6}$'}
+    CreateStatusLabelRequest:
+      type: object
+      additionalProperties: false
+      required: [name, bucket]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 60}
+        bucket:
+          type: string
+          enum: [open, doing, waiting, blocked, done, canceled]
+    RenameStatusLabelRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 60}
     MergeTagsRequest:
       type: object
       additionalProperties: false
@@ -710,6 +794,30 @@ components:
         request_id: {type: string}
         data:
           $ref: '#/components/schemas/TagList'
+    WorkspaceTagListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data:
+          $ref: '#/components/schemas/WorkspaceTagList'
+    TodoStatusLabelEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data:
+          $ref: '#/components/schemas/TodoStatusLabel'
+    TodoStatusLabelListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data:
+          $ref: '#/components/schemas/TodoStatusLabelList'
     TodoLinkListEnvelope:
       type: object
       additionalProperties: false
@@ -864,8 +972,12 @@ paths:
         - todo.activity-added
         - tag.created
         - tag.renamed
+        - tag.color-updated
         - tag.merged
         - tag.deleted
+        - todo.status-label-created
+        - todo.status-label-renamed
+        - todo.status-label-archived
         - reminder-due
       parameters:
         - $ref: '#/components/parameters/LastEventID'
@@ -1151,11 +1263,13 @@ paths:
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':
-          description: Matching Workspace tags.
+          description: Matching Workspace tags in configured order.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TagListEnvelope'
+                $ref: '#/components/schemas/WorkspaceTagListEnvelope'
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1190,6 +1304,42 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/UnprocessableEntity'}
+  /workspaces/{workspace_id}/tags/order:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
+    put:
+      tags: [Tags]
+      operationId: reorderTags
+      summary: Reorder Workspace Tags
+      description: Replaces the complete Workspace tag order with optimistic revision locking.
+      x-required-scopes: [workspace.tag.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReorderTagsRequest'
+      responses:
+        '200':
+          description: Tags in the saved order.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceTagListEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
   /workspaces/{workspace_id}/tags/{tag_id}:
     parameters:
       - $ref: '#/components/parameters/WorkspaceID'
@@ -1241,6 +1391,145 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /workspaces/{workspace_id}/tags/{tag_id}/color:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
+      - $ref: '#/components/parameters/TagID'
+    patch:
+      tags: [Tags]
+      operationId: setTagColor
+      summary: Set Tag color
+      description: Updates one tag color or every tag sharing its category prefix.
+      x-required-scopes: [workspace.tag.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetTagColorRequest'
+      responses:
+        '200':
+          description: Updated Tag color.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /workspaces/{workspace_id}/todo-statuses:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
+    get:
+      tags: [Todos]
+      operationId: listTodoStatusLabels
+      summary: List custom Todo status labels
+      x-required-scopes: [workspace.todo.read]
+      responses:
+        '200':
+          description: Active custom status labels in bucket order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodoStatusLabelListEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Todos]
+      operationId: createTodoStatusLabel
+      summary: Create custom Todo status label
+      x-required-scopes: [workspace.todo.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStatusLabelRequest'
+      responses:
+        '201':
+          description: Custom status label created.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodoStatusLabelEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+  /workspaces/{workspace_id}/todo-statuses/{status_label_id}:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceID'
+      - $ref: '#/components/parameters/StatusLabelID'
+    patch:
+      tags: [Todos]
+      operationId: renameTodoStatusLabel
+      summary: Rename custom Todo status label
+      x-required-scopes: [workspace.todo.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameStatusLabelRequest'
+      responses:
+        '200':
+          description: Renamed custom status label.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodoStatusLabelEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+    delete:
+      tags: [Todos]
+      operationId: archiveTodoStatusLabel
+      summary: Archive unused custom Todo status label
+      x-required-scopes: [workspace.todo.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Custom status label archived.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
   /workspaces/{workspace_id}/tag-merges:

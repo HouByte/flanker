@@ -157,7 +157,8 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	todoService := todo.NewService(todoStore, options.IDs, options.Clock)
 	tagService := todo.NewTagService(tagStore, options.IDs, options.Clock)
 	linkService := todo.NewLinkService(todoStore, todoStore, options.IDs, options.Clock)
-	definitions := todo.CapabilityDefinitions(todoService, tagService, linkService)
+	statusLabelService := todo.NewStatusLabelService(todoStore, options.IDs, options.Clock)
+	definitions := todo.CapabilityDefinitions(todoService, tagService, linkService, statusLabelService)
 	definitions = append(definitions, options.ExtraDefinitions...)
 	capsGateway, err := gateway.New(definitions, gatewayStore, gateway.Options{
 		Clock:  options.Clock,

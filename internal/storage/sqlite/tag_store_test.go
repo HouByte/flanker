@@ -100,6 +100,71 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	}
 }
 
+func TestTagReorderPersistsOrderAndRevision(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	ensured, err := env.tagService.Ensure(ctx, env.principal, []string{"Zeta", "Alpha", "Beta"})
+	if err != nil || len(ensured) != 3 {
+		t.Fatalf("Ensure() = %+v, err = %v", ensured, err)
+	}
+	if _, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{
+		Title:    "Ordered tags",
+		TagNames: []string{"Zeta", "Alpha", "Beta"},
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	before, err := env.tagService.ListCollection(ctx, env.principal)
+	if err != nil {
+		t.Fatalf("ListCollection() error = %v", err)
+	}
+	if before.Revision != 2 {
+		t.Fatalf("initial order revision = %d, want 2", before.Revision)
+	}
+	if got := []string{before.Items[0].Name, before.Items[1].Name, before.Items[2].Name}; got[0] != "Zeta" || got[1] != "Alpha" || got[2] != "Beta" {
+		t.Fatalf("initial order = %v, want [Zeta Alpha Beta]", got)
+	}
+
+	ordered := []platform.ID{before.Items[2].ID, before.Items[0].ID, before.Items[1].ID}
+	after, err := env.tagService.Reorder(ctx, env.principal, ordered, before.Revision)
+	if err != nil {
+		t.Fatalf("Reorder() error = %v", err)
+	}
+	if after.Revision != 3 {
+		t.Fatalf("reordered revision = %d, want 3", after.Revision)
+	}
+	if got := []string{after.Items[0].Name, after.Items[1].Name, after.Items[2].Name}; got[0] != "Beta" || got[1] != "Zeta" || got[2] != "Alpha" {
+		t.Fatalf("reordered tags = %v, want [Beta Zeta Alpha]", got)
+	}
+	if _, err := env.tagService.Reorder(ctx, env.principal, ordered, before.Revision); !errors.Is(err, platform.ErrRevisionConflict) {
+		t.Fatalf("stale Reorder() error = %v, want ErrRevisionConflict", err)
+	}
+
+	page, err := env.todoService.List(ctx, env.principal, todo.ListInput{Limit: 10})
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(page.Items) != 1 || len(page.Items[0].Tags) != 3 {
+		t.Fatalf("listed Todo tags = %+v", page.Items)
+	}
+	if got := []string{page.Items[0].Tags[0].Name, page.Items[0].Tags[1].Name, page.Items[0].Tags[2].Name}; got[0] != "Beta" || got[1] != "Zeta" || got[2] != "Alpha" {
+		t.Fatalf("Todo tag order = %v, want [Beta Zeta Alpha]", got)
+	}
+
+	events := env.events(env.principal.WorkspaceID(), outbox.TopicTagOrderUpdated)
+	if len(events) != 1 {
+		t.Fatalf("tag.order-updated events = %d, want 1", len(events))
+	}
+	var payload outbox.TagOrderPayload
+	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+		t.Fatalf("decode tag.order-updated payload: %v", err)
+	}
+	if payload.Revision != 3 || len(payload.TagIDs) != 3 || payload.TagIDs[0] != ordered[0].String() {
+		t.Fatalf("tag.order-updated payload = %+v", payload)
+	}
+}
+
 func TestTagMutationsRequireCurrentRevision(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -466,5 +531,56 @@ func TestTagDeleteAndTodoTagReplacement(t *testing.T) {
 	}
 	if len(deletedPayload.AffectedTodoIDs) != 1 || deletedPayload.AffectedTodoIDs[0] != item.ID.String() {
 		t.Fatalf("tag.deleted affected Todos = %v, want %s", deletedPayload.AffectedTodoIDs, item.ID)
+	}
+}
+
+func TestCategoryTagsShareColorAndColorUpdatesPropagate(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	ensured, err := env.tagService.Ensure(ctx, env.principal, []string{"里程碑::v48", "里程碑::v49", "flanker"})
+	if err != nil {
+		t.Fatalf("Ensure() error = %v", err)
+	}
+	if len(ensured) != 3 {
+		t.Fatalf("Ensure() tags = %+v, want 3", ensured)
+	}
+	byName := map[string]todo.Tag{}
+	for _, tag := range ensured {
+		byName[tag.Name] = tag
+		if _, err := todo.NormalizeTagColor(tag.Color); err != nil {
+			t.Fatalf("tag %s color = %q: %v", tag.Name, tag.Color, err)
+		}
+	}
+	v48 := byName["里程碑::v48"]
+	v49 := byName["里程碑::v49"]
+	if v48.CategoryName != "里程碑" || v48.CategoryKey != "里程碑" || v48.Color != v49.Color {
+		t.Fatalf("category tags did not share color: v48=%+v v49=%+v", v48, v49)
+	}
+	single := byName["flanker"]
+	originalSingleColor := single.Color
+
+	env.clock.Advance(time.Second)
+	updated, err := env.tagService.SetColor(ctx, env.principal, v48.ID, v48.Revision, "#123456")
+	if err != nil {
+		t.Fatalf("SetColor() error = %v", err)
+	}
+	if updated.Color != "#123456" {
+		t.Fatalf("updated color = %q, want #123456", updated.Color)
+	}
+	tags := env.tagsByKey()
+	groupV48 := tags["里程碑::v48"]
+	groupV49 := tags["里程碑::v49"]
+	if groupV48.Color != "#123456" || groupV49.Color != "#123456" {
+		t.Fatalf("category color propagation = v48:%+v v49:%+v", groupV48, groupV49)
+	}
+	if groupV49.Revision <= v49.Revision {
+		t.Fatalf("sibling revision did not advance: before=%d after=%d", v49.Revision, groupV49.Revision)
+	}
+	if tags["flanker"].Color != originalSingleColor {
+		t.Fatalf("single tag color changed: before=%s after=%s", originalSingleColor, tags["flanker"].Color)
+	}
+	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTagColorUpdated)) != 1 {
+		t.Fatal("category color update did not emit tag.color-updated")
 	}
 }

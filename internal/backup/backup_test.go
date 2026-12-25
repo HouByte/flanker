@@ -305,6 +305,17 @@ func TestRestoreFromPreviousSchemaMigratesAndPreservesData(t *testing.T) {
 			`DROP INDEX IF EXISTS ux_outbox_global_sequence`,
 			`DROP INDEX IF EXISTS ix_outbox_pending_workspace_sequence`,
 			`ALTER TABLE outbox_events DROP COLUMN sequence`,
+			`DROP INDEX IF EXISTS ix_todos_status_label`,
+			`DROP INDEX IF EXISTS ix_todo_statuses_bucket`,
+			`DROP INDEX IF EXISTS ix_tags_workspace_category`,
+			`DROP INDEX IF EXISTS ix_tags_workspace_order`,
+			`DROP TABLE IF EXISTS tag_order_state`,
+			`ALTER TABLE tags DROP COLUMN sort_order`,
+			`ALTER TABLE todos DROP COLUMN status_label_id`,
+			`DROP TABLE IF EXISTS todo_statuses`,
+			`ALTER TABLE tags DROP COLUMN category_name`,
+			`ALTER TABLE tags DROP COLUMN category_key`,
+			`ALTER TABLE tags DROP COLUMN color`,
 			`DELETE FROM schema_migrations WHERE version >= 5`,
 		} {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
