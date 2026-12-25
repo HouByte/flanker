@@ -12,18 +12,23 @@ import (
 
 // Stable outbox topics used by the first release.
 const (
-	TopicTodoCreated       = "todo.created"
-	TopicTodoUpdated       = "todo.updated"
-	TopicTodoCompleted     = "todo.completed"
-	TopicTodoReopened      = "todo.reopened"
-	TopicTodoDeleted       = "todo.deleted"
-	TopicTodoActivityAdded = "todo.activity-added"
-	TopicTodoTagsReplaced  = "todo.tags-replaced"
-	TopicTagCreated        = "tag.created"
-	TopicTagRenamed        = "tag.renamed"
-	TopicTagMerged         = "tag.merged"
-	TopicTagDeleted        = "tag.deleted"
-	TopicReminderDue       = "reminder-due"
+	TopicTodoCreated             = "todo.created"
+	TopicTodoUpdated             = "todo.updated"
+	TopicTodoCompleted           = "todo.completed"
+	TopicTodoReopened            = "todo.reopened"
+	TopicTodoDeleted             = "todo.deleted"
+	TopicTodoActivityAdded       = "todo.activity-added"
+	TopicTodoTagsReplaced        = "todo.tags-replaced"
+	TopicTagCreated              = "tag.created"
+	TopicTagRenamed              = "tag.renamed"
+	TopicTagColorUpdated         = "tag.color-updated"
+	TopicTagMerged               = "tag.merged"
+	TopicTagDeleted              = "tag.deleted"
+	TopicTagOrderUpdated         = "tag.order-updated"
+	TopicTodoStatusLabelCreated  = "todo.status-label-created"
+	TopicTodoStatusLabelRenamed  = "todo.status-label-renamed"
+	TopicTodoStatusLabelArchived = "todo.status-label-archived"
+	TopicReminderDue             = "reminder-due"
 )
 
 // Stable aggregate type names.
@@ -112,9 +117,31 @@ type TagEventPayload struct {
 	TagID           string   `json:"tag_id"`
 	Name            string   `json:"name"`
 	NormalizedKey   string   `json:"normalized_key"`
+	CategoryName    string   `json:"category_name,omitempty"`
+	Color           string   `json:"color,omitempty"`
 	ActorType       string   `json:"actor_type"`
 	ActorID         string   `json:"actor_id"`
 	AffectedTodoIDs []string `json:"affected_todo_ids,omitempty"`
+}
+
+// StatusLabelEventPayload is the stable payload for custom Todo status label events.
+type StatusLabelEventPayload struct {
+	WorkspaceID   string `json:"workspace_id"`
+	StatusLabelID string `json:"status_label_id"`
+	Name          string `json:"name"`
+	NormalizedKey string `json:"normalized_key"`
+	Bucket        string `json:"bucket"`
+	ActorType     string `json:"actor_type"`
+	ActorID       string `json:"actor_id"`
+}
+
+// TagOrderPayload is the stable payload for workspace tag ordering events.
+type TagOrderPayload struct {
+	WorkspaceID string            `json:"workspace_id"`
+	TagIDs      []string          `json:"tag_ids"`
+	Revision    platform.Revision `json:"revision"`
+	ActorType   string            `json:"actor_type"`
+	ActorID     string            `json:"actor_id"`
 }
 
 // TagMergePayload is the stable payload for tag merge events.

@@ -10,20 +10,25 @@ import (
 )
 
 func TestCapabilityDescriptorsEmitKnownEvents(t *testing.T) {
-	definitions := CapabilityDefinitions(NewService(nil, nil, nil), NewTagService(nil, nil, nil), NewLinkService(nil, nil, nil, nil))
+	definitions := CapabilityDefinitions(NewService(nil, nil, nil), NewTagService(nil, nil, nil), NewLinkService(nil, nil, nil, nil), NewStatusLabelService(nil, nil, nil))
 	known := map[string]struct{}{
-		outbox.TopicTodoCreated:       {},
-		outbox.TopicTodoUpdated:       {},
-		outbox.TopicTodoCompleted:     {},
-		outbox.TopicTodoReopened:      {},
-		outbox.TopicTodoDeleted:       {},
-		outbox.TopicTodoActivityAdded: {},
-		outbox.TopicTodoTagsReplaced:  {},
-		outbox.TopicTagCreated:        {},
-		outbox.TopicTagRenamed:        {},
-		outbox.TopicTagMerged:         {},
-		outbox.TopicTagDeleted:        {},
-		outbox.TopicReminderDue:       {},
+		outbox.TopicTodoCreated:             {},
+		outbox.TopicTodoUpdated:             {},
+		outbox.TopicTodoCompleted:           {},
+		outbox.TopicTodoReopened:            {},
+		outbox.TopicTodoDeleted:             {},
+		outbox.TopicTodoActivityAdded:       {},
+		outbox.TopicTodoTagsReplaced:        {},
+		outbox.TopicTagCreated:              {},
+		outbox.TopicTagRenamed:              {},
+		outbox.TopicTagMerged:               {},
+		outbox.TopicTagDeleted:              {},
+		outbox.TopicTagColorUpdated:         {},
+		outbox.TopicTagOrderUpdated:         {},
+		outbox.TopicTodoStatusLabelCreated:  {},
+		outbox.TopicTodoStatusLabelRenamed:  {},
+		outbox.TopicTodoStatusLabelArchived: {},
+		outbox.TopicReminderDue:             {},
 	}
 
 	foundReplaceTags := false
@@ -60,7 +65,7 @@ func TestCapabilityDescriptorsEmitKnownEvents(t *testing.T) {
 }
 
 func TestTodoLifecycleConditionalAndMCPDescriptors(t *testing.T) {
-	definitions := CapabilityDefinitions(NewService(nil, nil, nil), NewTagService(nil, nil, nil), NewLinkService(nil, nil, nil, nil))
+	definitions := CapabilityDefinitions(NewService(nil, nil, nil), NewTagService(nil, nil, nil), NewLinkService(nil, nil, nil, nil), NewStatusLabelService(nil, nil, nil))
 	byName := make(map[string]capability.Descriptor, len(definitions))
 	for _, definition := range definitions {
 		byName[definition.Descriptor.Name] = definition.Descriptor
@@ -79,5 +84,17 @@ func TestTodoLifecycleConditionalAndMCPDescriptors(t *testing.T) {
 		if descriptor.RequiredScope != capability.ScopeTodoComplete || !descriptor.AllowsActor(identity.ActorMCPClient) {
 			t.Fatalf("%s descriptor = %+v, want complete scope and MCP actor", capabilityName, descriptor)
 		}
+	}
+}
+func TestTagDTOFallsBackToLegacyScopedName(t *testing.T) {
+	dto := toTagDTO(Tag{
+		ID:            "tag_m48",
+		WorkspaceID:   "ws_test",
+		Name:          "里程碑::v48",
+		NormalizedKey: "里程碑::v48",
+		Color:         "#112233",
+	})
+	if dto.Category == nil || *dto.Category != "里程碑" || dto.Value != "v48" {
+		t.Fatalf("legacy scoped tag DTO = %+v, want category 里程碑 and value v48", dto)
 	}
 }

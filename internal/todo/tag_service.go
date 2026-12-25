@@ -2,7 +2,6 @@ package todo
 
 import (
 	"context"
-	"sort"
 	"strings"
 	"time"
 
@@ -68,6 +67,76 @@ func (s *TagService) List(ctx context.Context, principal identity.Principal) ([]
 	return s.repo.List(ctx, principal.WorkspaceID())
 }
 
+// ListCollection returns all tags with the workspace ordering revision.
+func (s *TagService) ListCollection(ctx context.Context, principal identity.Principal) (TagCollection, error) {
+	if err := validatePrincipal(principal); err != nil {
+		return TagCollection{}, err
+	}
+	return s.repo.ListCollection(ctx, principal.WorkspaceID())
+}
+
+// Reorder replaces the workspace tag display order with an optimistic revision.
+func (s *TagService) Reorder(ctx context.Context, principal identity.Principal, tagIDs []platform.ID, expectedRevision platform.Revision) (TagCollection, error) {
+	if err := validatePrincipal(principal); err != nil {
+		return TagCollection{}, err
+	}
+	if !expectedRevision.Valid() {
+		return TagCollection{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
+	}
+	ordered := make([]platform.ID, 0, len(tagIDs))
+	seen := make(map[platform.ID]struct{}, len(tagIDs))
+	for _, raw := range tagIDs {
+		id, err := canonicalID("tag_ids", raw)
+		if err != nil {
+			return TagCollection{}, err
+		}
+		if _, exists := seen[id]; exists {
+			return TagCollection{}, platform.NewValidation("tag_ids", "duplicate", "each tag may appear only once")
+		}
+		seen[id] = struct{}{}
+		ordered = append(ordered, id)
+	}
+	now := platform.NormalizeTime(s.clock.Now())
+	eventID, err := s.newID("tag order event ID")
+	if err != nil {
+		return TagCollection{}, err
+	}
+	workspaceID := principal.WorkspaceID()
+	orderedIDs := make([]string, 0, len(ordered))
+	for _, id := range ordered {
+		orderedIDs = append(orderedIDs, id.String())
+	}
+	aggregateID := workspaceID.String()
+	if len(ordered) > 0 {
+		aggregateID = ordered[0].String()
+	}
+	event, err := outbox.NewEvent(
+		eventID,
+		&workspaceID,
+		outbox.TopicTagOrderUpdated,
+		outbox.AggregateTag,
+		aggregateID,
+		outbox.TagOrderPayload{
+			WorkspaceID: workspaceID.String(),
+			TagIDs:      orderedIDs,
+			Revision:    expectedRevision.Next(),
+			ActorType:   string(principal.Actor.Type),
+			ActorID:     principal.Actor.ID,
+		},
+		now,
+	)
+	if err != nil {
+		return TagCollection{}, fault.Wrap(err, "create tag order event")
+	}
+	return s.repo.Reorder(ctx, TagOrderParams{
+		WorkspaceID:      workspaceID,
+		TagIDs:           ordered,
+		ExpectedRevision: expectedRevision,
+		Now:              now,
+		Event:            event,
+	})
+}
+
 // ListForTodo returns tags attached to one active Todo.
 func (s *TagService) ListForTodo(ctx context.Context, principal identity.Principal, todoID platform.ID) ([]Tag, error) {
 	if err := validatePrincipal(principal); err != nil {
@@ -109,48 +178,42 @@ func (s *TagService) MissingNames(ctx context.Context, principal identity.Princi
 	return missing, nil
 }
 
-// Search returns tags whose normalized name contains the normalized query.
-func (s *TagService) Search(ctx context.Context, principal identity.Principal, query string, limit int) ([]Tag, error) {
+// Search returns matching tags in workspace order with the ordering revision.
+func (s *TagService) Search(ctx context.Context, principal identity.Principal, query string, limit int) (TagCollection, error) {
 	if err := validatePrincipal(principal); err != nil {
-		return nil, err
+		return TagCollection{}, err
 	}
 	if limit == 0 {
 		limit = DefaultTagSearchLimit
 	}
 	if limit < 1 || limit > MaxTagSearchLimit {
-		return nil, platform.NewValidation("limit", "out_of_range", "limit must be between 1 and 200")
+		return TagCollection{}, platform.NewValidation("limit", "out_of_range", "limit must be between 1 and 200")
 	}
 	terms, err := NormalizeSearchTerms(query)
 	if err != nil {
-		return nil, err
+		return TagCollection{}, err
 	}
 	normalized := strings.Join(terms, " ")
-	tags, err := s.repo.List(ctx, principal.WorkspaceID())
+	collection, err := s.repo.ListCollection(ctx, principal.WorkspaceID())
 	if err != nil {
-		return nil, err
+		return TagCollection{}, err
 	}
 	if normalized != "" {
-		filtered := tags[:0]
-		for _, tag := range tags {
+		filtered := make([]Tag, 0, len(collection.Items))
+		for _, tag := range collection.Items {
 			if strings.Contains(SearchText(tag.Name), normalized) || strings.Contains(SearchText(tag.NormalizedKey), normalized) {
 				filtered = append(filtered, tag)
 			}
 		}
-		tags = filtered
+		collection.Items = filtered
 	}
-	sort.Slice(tags, func(i, j int) bool {
-		if tags[i].NormalizedKey == tags[j].NormalizedKey {
-			return tags[i].ID < tags[j].ID
-		}
-		return tags[i].NormalizedKey < tags[j].NormalizedKey
-	})
-	if len(tags) > limit {
-		tags = tags[:limit]
+	if len(collection.Items) > limit {
+		collection.Items = collection.Items[:limit]
 	}
-	if tags == nil {
-		tags = []Tag{}
+	if collection.Items == nil {
+		collection.Items = []Tag{}
 	}
-	return tags, nil
+	return collection, nil
 }
 
 // Rename changes a tag's display name and normalized uniqueness key.
@@ -165,10 +228,11 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 	if !expectedRevision.Valid() {
 		return Tag{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
-	name, key, err := NormalizeTagName(newName)
+	parsed, err := ParseTagName(newName)
 	if err != nil {
 		return Tag{}, err
 	}
+	name, key := parsed.Name, parsed.NormalizedKey
 	now := platform.NormalizeTime(s.clock.Now())
 	workspaceID := principal.WorkspaceID()
 	return s.repo.Rename(ctx, RenameTagParams{
@@ -177,6 +241,8 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 		ExpectedRevision: expectedRevision,
 		Name:             name,
 		NormalizedKey:    key,
+		CategoryName:     parsed.CategoryName,
+		CategoryKey:      parsed.CategoryKey,
 		Now:              now,
 		EventFactory: func(tag Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
 			eventID, err := s.newID("tag rename event ID")
@@ -198,6 +264,64 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 					TagID:           tag.ID.String(),
 					Name:            tag.Name,
 					NormalizedKey:   tag.NormalizedKey,
+					CategoryName:    tag.CategoryName,
+					Color:           tag.Color,
+					ActorType:       string(principal.Actor.Type),
+					ActorID:         principal.Actor.ID,
+					AffectedTodoIDs: affected,
+				},
+				now,
+			)
+		},
+	})
+}
+
+// SetColor updates one tag color or every tag sharing its category prefix.
+func (s *TagService) SetColor(ctx context.Context, principal identity.Principal, tagID platform.ID, expectedRevision platform.Revision, rawColor string) (Tag, error) {
+	if err := validatePrincipal(principal); err != nil {
+		return Tag{}, err
+	}
+	id, err := canonicalID("tag_id", tagID)
+	if err != nil {
+		return Tag{}, err
+	}
+	if !expectedRevision.Valid() {
+		return Tag{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
+	}
+	color, err := NormalizeTagColor(rawColor)
+	if err != nil {
+		return Tag{}, err
+	}
+	now := platform.NormalizeTime(s.clock.Now())
+	workspaceID := principal.WorkspaceID()
+	return s.repo.SetColor(ctx, SetTagColorParams{
+		WorkspaceID:      workspaceID,
+		TagID:            id,
+		ExpectedRevision: expectedRevision,
+		Color:            color,
+		Now:              now,
+		EventFactory: func(tag Tag, affectedTodoIDs []platform.ID) (outbox.Event, error) {
+			eventID, err := s.newID("tag color update event ID")
+			if err != nil {
+				return outbox.Event{}, err
+			}
+			affected := make([]string, 0, len(affectedTodoIDs))
+			for _, affectedID := range affectedTodoIDs {
+				affected = append(affected, affectedID.String())
+			}
+			return outbox.NewEvent(
+				eventID,
+				&workspaceID,
+				outbox.TopicTagColorUpdated,
+				outbox.AggregateTag,
+				tag.ID.String(),
+				outbox.TagEventPayload{
+					WorkspaceID:     workspaceID.String(),
+					TagID:           tag.ID.String(),
+					Name:            tag.Name,
+					NormalizedKey:   tag.NormalizedKey,
+					CategoryName:    tag.CategoryName,
+					Color:           tag.Color,
 					ActorType:       string(principal.Actor.Type),
 					ActorID:         principal.Actor.ID,
 					AffectedTodoIDs: affected,
@@ -269,9 +393,14 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 		params.TargetID = &targetID
 		params.TargetExpectedRevision = &targetRevision
 	} else {
-		name, key, err := NormalizeTagName(*input.TargetName)
+		parsedTarget, err := ParseTagName(*input.TargetName)
 		if err != nil {
 			return MergeResult{}, err
+		}
+		name, key := parsedTarget.Name, parsedTarget.NormalizedKey
+		targetColor, err := RandomTagColor()
+		if err != nil {
+			return MergeResult{}, fault.Wrap(err, "choose target tag color")
 		}
 		candidateID, err := s.newID("target tag ID")
 		if err != nil {
@@ -292,6 +421,8 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 				TagID:         candidateID.String(),
 				Name:          name,
 				NormalizedKey: key,
+				CategoryName:  parsedTarget.CategoryName,
+				Color:         targetColor,
 				ActorType:     string(principal.Actor.Type),
 				ActorID:       principal.Actor.ID,
 			},
@@ -302,6 +433,9 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 		}
 		params.TargetName = &name
 		params.TargetNormalizedKey = &key
+		params.TargetCategoryName = parsedTarget.CategoryName
+		params.TargetCategoryKey = parsedTarget.CategoryKey
+		params.TargetColor = targetColor
 		params.TargetCandidateID = candidateID
 		params.TargetCreatedEvent = &createdEvent
 		if input.TargetExpectedRevision != nil {
@@ -384,6 +518,8 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 					TagID:           tag.ID.String(),
 					Name:            tag.Name,
 					NormalizedKey:   tag.NormalizedKey,
+					CategoryName:    tag.CategoryName,
+					Color:           tag.Color,
 					ActorType:       string(principal.Actor.Type),
 					ActorID:         principal.Actor.ID,
 					AffectedTodoIDs: affected,
@@ -399,6 +535,10 @@ func (s *TagService) prepareSpecs(principal identity.Principal, parsed []ParsedT
 	specs := make([]TagSpec, 0, len(parsed))
 	workspaceID := principal.WorkspaceID()
 	for _, tag := range parsed {
+		color, err := RandomTagColor()
+		if err != nil {
+			return nil, fault.Wrap(err, "choose tag color")
+		}
 		candidateID, err := s.newID("tag ID")
 		if err != nil {
 			return nil, err
@@ -418,6 +558,8 @@ func (s *TagService) prepareSpecs(principal identity.Principal, parsed []ParsedT
 				TagID:         candidateID.String(),
 				Name:          tag.Name,
 				NormalizedKey: tag.NormalizedKey,
+				CategoryName:  tag.CategoryName,
+				Color:         color,
 				ActorType:     string(principal.Actor.Type),
 				ActorID:       principal.Actor.ID,
 			},
@@ -429,6 +571,9 @@ func (s *TagService) prepareSpecs(principal identity.Principal, parsed []ParsedT
 		specs = append(specs, TagSpec{
 			Name:          tag.Name,
 			NormalizedKey: tag.NormalizedKey,
+			CategoryName:  tag.CategoryName,
+			CategoryKey:   tag.CategoryKey,
+			Color:         color,
 			ID:            candidateID,
 			CreatedEvent:  &event,
 		})

@@ -54,9 +54,24 @@ export interface Tag {
   workspace_id: string;
   name: string;
   normalized_key: string;
+  category: string | null;
+  value: string;
+  color: string;
   revision: number;
   created_at_ms: number;
   updated_at_ms: number;
+}
+
+export interface StatusLabel {
+  id: string;
+  workspace_id: string;
+  name: string;
+  normalized_key: string;
+  bucket: TodoStatus;
+  revision: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+  archived_at_ms: number | null;
 }
 
 export interface TodoLink {
@@ -82,6 +97,8 @@ export interface Todo {
   next_action: string | null;
   acceptance_criteria: string | null;
   status: TodoStatus;
+  status_label_id: string | null;
+  status_label: string;
   status_reason: string | null;
   priority: TodoPriority | null;
   due_kind: DueKind;
@@ -188,6 +205,7 @@ export interface CreateTodoInput {
   next_action?: string | null;
   acceptance_criteria?: string | null;
   status?: Exclude<TodoStatus, "done" | "canceled">;
+  status_label_id?: string | null;
   status_reason?: string | null;
   priority?: TodoPriority;
   due_kind?: DueKind;
@@ -208,6 +226,7 @@ export interface UpdateTodoInput {
   next_action?: string | null;
   acceptance_criteria?: string | null;
   status?: TodoStatus;
+  status_label_id?: string | null;
   status_reason?: string | null;
   priority?: TodoPriority | null;
   due_kind?: DueKind;
@@ -258,6 +277,16 @@ export interface SearchTagsInput {
   limit?: number;
 }
 
+export interface TagList {
+  items: Tag[];
+  revision: number;
+}
+
+export interface ReorderTagsInput {
+  tag_ids: string[];
+  expected_revision: number;
+}
+
 export interface ReplaceTodoTagsInput {
   todo_id: string;
   expected_revision: number;
@@ -285,6 +314,33 @@ export interface MergeTagsInput {
 export interface DeleteTagInput {
   tag_id: string;
   expected_revision: number;
+}
+
+export interface SetTagColorInput {
+  tag_id: string;
+  expected_revision: number;
+  color: string;
+}
+
+export interface CreateStatusLabelInput {
+  name: string;
+  bucket: TodoStatus;
+}
+
+export interface RenameStatusLabelInput {
+  status_label_id: string;
+  expected_revision: number;
+  name: string;
+}
+
+export interface ArchiveStatusLabelInput {
+  status_label_id: string;
+  expected_revision: number;
+}
+
+export interface ArchiveStatusLabelResult {
+  status_label_id: string;
+  archived: boolean;
 }
 
 export type SettingsFeatureStatus = "stopped" | "running" | "error";
@@ -353,10 +409,20 @@ export interface WorkbenchClient {
   listTodoLinks(input: TodoIDInput, options?: RequestOptions): Promise<TodoLink[]>;
   listTodoActivities(input: ListTodoActivitiesInput, options?: RequestOptions): Promise<TodoActivity[]>;
   addTodoActivity(input: AddActivityInput, options: IdempotentRequestOptions): Promise<Todo>;
+  listTags(input?: SearchTagsInput, options?: RequestOptions): Promise<TagList>;
   searchTags(input?: SearchTagsInput, options?: RequestOptions): Promise<Tag[]>;
+  reorderTags(input: ReorderTagsInput, options?: RequestOptions): Promise<TagList>;
   replaceTodoTags(input: ReplaceTodoTagsInput, options?: RequestOptions): Promise<Todo>;
   createTag(input: CreateTagInput, options?: RequestOptions): Promise<Tag>;
   renameTag(input: RenameTagInput, options?: RequestOptions): Promise<Tag>;
   mergeTags(input: MergeTagsInput, options?: RequestOptions): Promise<MergeTagsResult>;
   deleteTag(input: DeleteTagInput, options?: RequestOptions): Promise<DeleteTagResult>;
+  setTagColor(input: SetTagColorInput, options?: RequestOptions): Promise<Tag>;
+  listStatusLabels(options?: RequestOptions): Promise<StatusLabel[]>;
+  createStatusLabel(input: CreateStatusLabelInput, options?: RequestOptions): Promise<StatusLabel>;
+  renameStatusLabel(input: RenameStatusLabelInput, options?: RequestOptions): Promise<StatusLabel>;
+  archiveStatusLabel(
+    input: ArchiveStatusLabelInput,
+    options?: RequestOptions,
+  ): Promise<ArchiveStatusLabelResult>;
 }

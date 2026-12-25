@@ -56,6 +56,8 @@ const todo: Todo = {
   next_action: null,
   acceptance_criteria: null,
   status: "open",
+  status_label_id: null,
+  status_label: "未开始",
   status_reason: null,
   priority: "P1",
   due_kind: "none",
@@ -452,6 +454,7 @@ describe("WailsWorkbenchClient", () => {
       }
       if (request.capability === "todo.search_tags") {
         return envelope(request.request_id, {
+          revision: 1,
           items: [
             {
               id: "01ARZ3NDEKTSV4RRFFQ69G5FB0",
@@ -474,6 +477,9 @@ describe("WailsWorkbenchClient", () => {
     expect(links).toHaveLength(1);
     expect(links[0]?.target_id).toBe("conv-1");
 
+    const tagList = await client.listTags({ q: "desk" });
+    expect(tagList.revision).toBe(1);
+    expect(tagList.items.map((tag) => tag.name)).toEqual(["desktop"]);
     const tags = await client.searchTags({ q: "desk" });
     expect(tags.map((tag) => tag.name)).toEqual(["desktop"]);
   });
@@ -507,6 +513,9 @@ describe("WailsWorkbenchClient", () => {
       if (request.capability === "todo.delete_tag") {
         return envelope(request.request_id, { tag_id: targetID, deleted: true });
       }
+      if (request.capability === "todo.reorder_tags") {
+        return envelope(request.request_id, { items: [tag], revision: 4 });
+      }
       return envelope(request.request_id, {});
     });
     const client = new WailsWorkbenchClient({ bridge: harness.bridge });
@@ -520,7 +529,12 @@ describe("WailsWorkbenchClient", () => {
       target_revision: 3,
     });
     await client.deleteTag({ tag_id: targetID, expected_revision: 4 });
+    const reordered = await client.reorderTags({
+      tag_ids: [targetID, tagID],
+      expected_revision: 3,
+    });
 
+    expect(reordered.revision).toBe(4);
     expect(harness.requests.find((item) => item.capability === "todo.rename_tag")?.input).toEqual({
       tag_id: tagID,
       expected_revision: 2,
@@ -535,6 +549,10 @@ describe("WailsWorkbenchClient", () => {
     expect(harness.requests.find((item) => item.capability === "todo.delete_tag")?.input).toEqual({
       tag_id: targetID,
       expected_revision: 4,
+    });
+    expect(harness.requests.find((item) => item.capability === "todo.reorder_tags")?.input).toEqual({
+      tag_ids: [targetID, tagID],
+      expected_revision: 3,
     });
   });
 

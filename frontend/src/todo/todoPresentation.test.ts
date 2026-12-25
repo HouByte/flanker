@@ -13,7 +13,10 @@ import {
   normalizeWebsiteURL,
   websiteLinkLabel,
   isDraftDirty,
+  tagNameLengthError,
+  MAX_TAG_NAME_LENGTH,
   msFromDatetimeInput,
+  normalizeTagName,
   parseQuickCreateText,
   sameStringSet,
 } from "./todoPresentation";
@@ -28,6 +31,8 @@ function makeTodo(overrides: Partial<Todo>): Todo {
     next_action: null,
     acceptance_criteria: null,
     status: "open",
+    status_label_id: null,
+    status_label: "未开始",
     status_reason: null,
     priority: null,
     due_kind: "none",
@@ -45,10 +50,20 @@ function makeTodo(overrides: Partial<Todo>): Todo {
     deleted_at_ms: null,
     tags: [],
     ...overrides,
-  };
+  } as Todo;
 }
 
 describe("Todo presentation helpers", () => {
+  it("limits normalized tag names to the shared maximum length", () => {
+    const atLimit = "标".repeat(MAX_TAG_NAME_LENGTH);
+    const overLimit = `${atLimit}签`;
+    expect(normalizeTagName(atLimit)).toEqual({ name: atLimit, key: atLimit });
+    expect(normalizeTagName(overLimit)).toBeNull();
+    expect(tagNameLengthError(overLimit)).toBe(
+      `标签名称最多 ${MAX_TAG_NAME_LENGTH} 个字符`,
+    );
+  });
+
   it("parses quick-create hashtags with NFKC, punctuation removal, and case-folded dedupe", () => {
     expect(parseQuickCreateText("  ＃设计  Release  #Work #work  #设计， ")).toEqual({
       title: "Release",
@@ -152,6 +167,9 @@ describe("Todo presentation helpers", () => {
           workspace_id: "ws_1",
           name: "Design",
           normalized_key: "design",
+          category: null,
+          value: "Design",
+          color: "#3F7FD9",
           revision: 1,
           created_at_ms: 1,
           updated_at_ms: 1,

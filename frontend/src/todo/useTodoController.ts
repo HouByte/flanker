@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  ArchiveStatusLabelInput,
+  ArchiveStatusLabelResult,
+  CreateStatusLabelInput,
   CreateTagInput,
   CreateTodoInput,
   DeleteTagInput,
@@ -7,9 +10,12 @@ import type {
   IdempotentRequestOptions,
   MergeTagsInput,
   MergeTagsResult,
+  RenameStatusLabelInput,
   RenameTagInput,
   RequestOptions,
   Session,
+  SetTagColorInput,
+  StatusLabel,
   Tag,
   Todo,
   TodoActivity,
@@ -72,6 +78,9 @@ export interface TodoController {
   tags: Tag[];
   tagsError: string | null;
   tagsLoading: boolean;
+  statusLabels: StatusLabel[];
+  statusLabelsError: string | null;
+  statusLabelsLoading: boolean;
   incompleteCount: number | null;
   listStatus: TodoListStatus;
   listError: string | null;
@@ -116,11 +125,20 @@ export interface TodoController {
   dismissServerUpdate: () => void;
   reopenSelected: () => Promise<void>;
   refreshTags: () => Promise<Tag[]>;
+  reorderTags: (tagIds: string[], options?: RequestOptions) => Promise<Tag[]>;
   searchTagSuggestions: (query: string, signal?: AbortSignal) => Promise<Tag[]>;
   createTag: (input: CreateTagInput, options?: RequestOptions) => Promise<Tag>;
   renameTag: (input: RenameTagInput, options?: RequestOptions) => Promise<Tag>;
   mergeTags: (input: MergeTagsInput, options?: RequestOptions) => Promise<MergeTagsResult>;
   deleteTag: (input: DeleteTagInput, options?: RequestOptions) => Promise<DeleteTagResult>;
+  setTagColor: (input: SetTagColorInput, options?: RequestOptions) => Promise<Tag>;
+  refreshStatusLabels: () => Promise<StatusLabel[]>;
+  createStatusLabel: (input: CreateStatusLabelInput, options?: RequestOptions) => Promise<StatusLabel>;
+  renameStatusLabel: (input: RenameStatusLabelInput, options?: RequestOptions) => Promise<StatusLabel>;
+  archiveStatusLabel: (
+    input: ArchiveStatusLabelInput,
+    options?: RequestOptions,
+  ) => Promise<ArchiveStatusLabelResult>;
   addDraftTag: (tag: Tag) => void;
   removeDraftTag: (tagId: string) => void;
   tagAssociationError: string | null;
@@ -153,6 +171,7 @@ interface UseTodoControllerOptions {
 interface PendingEventRefresh {
   list: boolean;
   tags: boolean;
+  statusLabels: boolean;
   count: boolean;
   selectedDetail: boolean;
   reminderTitles: Set<string>;
@@ -277,6 +296,9 @@ export function useTodoController({
   const [tags, setTags] = useState<Tag[]>([]);
   const [tagsError, setTagsError] = useState<string | null>(null);
   const [tagsLoading, setTagsLoading] = useState(false);
+  const [statusLabels, setStatusLabels] = useState<StatusLabel[]>([]);
+  const [statusLabelsError, setStatusLabelsError] = useState<string | null>(null);
+  const [statusLabelsLoading, setStatusLabelsLoading] = useState(false);
   const [incompleteCount, setIncompleteCount] = useState<number | null>(null);
   const [listStatus, setListStatus] = useState<TodoListStatus>("idle");
   const [listError, setListError] = useState<string | null>(null);
@@ -331,6 +353,8 @@ export function useTodoController({
 
   const todosRef = useRef<Todo[]>([]);
   const tagsRef = useRef<Tag[]>([]);
+  const tagOrderRevisionRef = useRef(1);
+  const statusLabelsRef = useRef<StatusLabel[]>([]);
   const incompleteCountRef = useRef<number | null>(null);
   const listStatusRef = useRef<TodoListStatus>("idle");
   const effectiveSearchRef = useRef("");
@@ -361,6 +385,8 @@ export function useTodoController({
   const loadMoreAbortRef = useRef<AbortController | null>(null);
   const tagsGenerationRef = useRef(0);
   const tagsAbortRef = useRef<AbortController | null>(null);
+  const statusLabelsGenerationRef = useRef(0);
+  const statusLabelsAbortRef = useRef<AbortController | null>(null);
   const countGenerationRef = useRef(0);
   const countAbortRef = useRef<AbortController | null>(null);
   const selectedGenerationRef = useRef(0);
@@ -389,6 +415,7 @@ export function useTodoController({
   const pendingEventRefreshRef = useRef<PendingEventRefresh>({
     list: false,
     tags: false,
+    statusLabels: false,
     count: false,
     selectedDetail: false,
     reminderTitles: new Set(),
@@ -411,6 +438,17 @@ export function useTodoController({
       setTags(value);
     }
   }, []);
+
+  const setStatusLabelsState = useCallback(
+    (next: StatusLabel[] | ((current: StatusLabel[]) => StatusLabel[])) => {
+      const value = typeof next === "function" ? next(statusLabelsRef.current) : next;
+      statusLabelsRef.current = value;
+      if (mountedRef.current) {
+        setStatusLabels(value);
+      }
+    },
+    [],
+  );
 
   const setCountState = useCallback((next: number | null) => {
     incompleteCountRef.current = next;
@@ -631,7 +669,10 @@ export function useTodoController({
     tagsAbortRef.current = controller;
     setTagsLoading(true);
     try {
-      const items = await currentClient.searchTags({ limit: 200 }, { signal: controller.signal });
+      const collection = await currentClient.listTags(
+        { limit: 200 },
+        { signal: controller.signal },
+      );
       if (
         generation !== tagsGenerationRef.current ||
         controller.signal.aborted ||
@@ -639,10 +680,11 @@ export function useTodoController({
       ) {
         return tagsRef.current;
       }
-      setTagsState(items);
+      tagOrderRevisionRef.current = collection.revision;
+      setTagsState(collection.items);
       setTagsError(null);
-      persistCacheNow({ tags: items });
-      return items;
+      persistCacheNow({ tags: collection.items });
+      return collection.items;
     } catch (error) {
       if (generation !== tagsGenerationRef.current || controller.signal.aborted || isCancelled(error)) {
         return tagsRef.current;
@@ -657,6 +699,45 @@ export function useTodoController({
       }
     }
   }, [persistCacheNow, setTagsState]);
+
+  const refreshStatusLabels = useCallback(async (): Promise<StatusLabel[]> => {
+    const currentClient = clientRef.current;
+    const currentSession = sessionRef.current;
+    if (!currentClient || !currentSession) {
+      return statusLabelsRef.current;
+    }
+    const generation = statusLabelsGenerationRef.current + 1;
+    statusLabelsGenerationRef.current = generation;
+    statusLabelsAbortRef.current?.abort();
+    const controller = new AbortController();
+    statusLabelsAbortRef.current = controller;
+    setStatusLabelsLoading(true);
+    try {
+      const items = await currentClient.listStatusLabels({ signal: controller.signal });
+      if (
+        generation !== statusLabelsGenerationRef.current ||
+        controller.signal.aborted ||
+        !mountedRef.current
+      ) {
+        return statusLabelsRef.current;
+      }
+      setStatusLabelsState(items);
+      setStatusLabelsError(null);
+      return items;
+    } catch (error) {
+      if (generation !== statusLabelsGenerationRef.current || controller.signal.aborted || isCancelled(error)) {
+        return statusLabelsRef.current;
+      }
+      if (mountedRef.current) {
+        setStatusLabelsError(errorMessage(error));
+      }
+      return statusLabelsRef.current;
+    } finally {
+      if (generation === statusLabelsGenerationRef.current && mountedRef.current) {
+        setStatusLabelsLoading(false);
+      }
+    }
+  }, [setStatusLabelsState]);
 
   const refreshIncompleteCount = useCallback(async (): Promise<void> => {
     const currentClient = clientRef.current;
@@ -1078,8 +1159,12 @@ export function useTodoController({
       setUndo(null);
       setTodosState([]);
       setTagsState([]);
+      tagOrderRevisionRef.current = 1;
       setTagsError(null);
       setTagsLoading(false);
+      setStatusLabelsState([]);
+      setStatusLabelsError(null);
+      setStatusLabelsLoading(false);
       setCountState(null);
       setListStatusState("idle");
       setListError(null);
@@ -1149,6 +1234,7 @@ export function useTodoController({
       listAbortRef.current?.abort();
       loadMoreAbortRef.current?.abort();
       tagsAbortRef.current?.abort();
+      statusLabelsAbortRef.current?.abort();
       countAbortRef.current?.abort();
       detailAbortRef.current?.abort();
       activitiesAbortRef.current?.abort();
@@ -1170,6 +1256,7 @@ export function useTodoController({
     setSelectedDetail,
     setSelectedId,
     setServerUpdate,
+    setStatusLabelsState,
     setTagsState,
     setTodosState,
     setUndo,
@@ -1187,12 +1274,13 @@ export function useTodoController({
         return;
       }
       void refreshTags();
+      void refreshStatusLabels();
       void refreshIncompleteCount();
     });
     return () => {
       active = false;
     };
-  }, [hydratedKey, identityKey, refreshIncompleteCount, refreshTags]);
+  }, [hydratedKey, identityKey, refreshIncompleteCount, refreshStatusLabels, refreshTags]);
 
   useEffect(() => {
     if (hydratedKey !== identityKey || !identityKey) {
@@ -1358,11 +1446,12 @@ export function useTodoController({
   const refreshAll = useCallback(() => {
     setRefreshNonce((value) => value + 1);
     void refreshTags();
+    void refreshStatusLabels();
     void refreshIncompleteCount();
     if (selectedIdRef.current) {
       void refreshSelectedDetail(true);
     }
-  }, [refreshIncompleteCount, refreshSelectedDetail, refreshTags]);
+  }, [refreshIncompleteCount, refreshSelectedDetail, refreshStatusLabels, refreshTags]);
 
   useEffect(() => {
     const ready = connectionStatus === "ready";
@@ -1532,6 +1621,34 @@ export function useTodoController({
       }
     },
     [persistCacheNow, setDraft, setSelectedDetail, setTodosState],
+  );
+
+  const reorderTags = useCallback(
+    async (tagIds: string[], options?: RequestOptions): Promise<Tag[]> => {
+      const currentClient = clientRef.current;
+      if (!currentClient) {
+        throw new Error("本地服务尚未连接");
+      }
+      const collection = await currentClient.reorderTags(
+        {
+          tag_ids: tagIds,
+          expected_revision: tagOrderRevisionRef.current,
+        },
+        options,
+      );
+      tagOrderRevisionRef.current = collection.revision;
+      setTagsState(collection.items);
+      const order = new Map(collection.items.map((tag, index) => [tag.id, index]));
+      applyTagTransformToLocalData((items) =>
+        [...items].sort((left, right) => {
+          const leftIndex = order.get(left.id) ?? Number.MAX_SAFE_INTEGER;
+          const rightIndex = order.get(right.id) ?? Number.MAX_SAFE_INTEGER;
+          return leftIndex - rightIndex || left.id.localeCompare(right.id);
+        }),
+      );
+      return collection.items;
+    },
+    [applyTagTransformToLocalData, setTagsState],
   );
 
   const handleRevisionConflict = useCallback(
@@ -2349,11 +2466,7 @@ export function useTodoController({
         return;
       }
       if (!tagsRef.current.some((item) => item.id === tag.id)) {
-        setTagsState((items) =>
-          [...items, tag].sort((left, right) =>
-            left.normalized_key.localeCompare(right.normalized_key),
-          ),
-        );
+        setTagsState((items) => [...items, tag]);
       }
       setDraft({ ...current, tagIds: [...current.tagIds, tag.id] });
       setTagAssociationError(null);
@@ -2400,10 +2513,10 @@ export function useTodoController({
       }
       const tag = await currentClient.createTag(input, options);
       setTagsState((items) => {
-        const next = items.some((item) => item.id === tag.id)
-          ? items.map((item) => (item.id === tag.id ? tag : item))
-          : [...items, tag];
-        return next.sort((left, right) => left.normalized_key.localeCompare(right.normalized_key));
+        if (items.some((item) => item.id === tag.id)) {
+          return items.map((item) => (item.id === tag.id ? tag : item));
+        }
+        return [...items, tag];
       });
       void refreshTags();
       return tag;
@@ -2419,9 +2532,7 @@ export function useTodoController({
       }
       const tag = await currentClient.renameTag(input, options);
       setTagsState((items) =>
-        items
-          .map((item) => (item.id === tag.id ? tag : item))
-          .sort((left, right) => left.normalized_key.localeCompare(right.normalized_key)),
+        items.map((item) => (item.id === tag.id ? tag : item)),
       );
       applyTagTransformToLocalData((items) =>
         items.map((item) => (item.id === tag.id ? tag : item)),
@@ -2469,8 +2580,7 @@ export function useTodoController({
       setTagsState((items) =>
         items
           .filter((item) => !removed.has(item.id))
-          .map((item) => (item.id === target.id ? target : item))
-          .sort((left, right) => left.normalized_key.localeCompare(right.normalized_key)),
+          .map((item) => (item.id === target.id ? target : item)),
       );
       setIncludedTagIds((current) => current.filter((id) => !removed.has(id)));
       setExcludedTagIds((current) => current.filter((id) => !removed.has(id)));
@@ -2521,6 +2631,90 @@ export function useTodoController({
       setIncludedTagIds,
       setTagsState,
     ],
+  );
+
+  const setTagColor = useCallback(
+    async (input: SetTagColorInput, options?: RequestOptions): Promise<Tag> => {
+      const currentClient = clientRef.current;
+      if (!currentClient) {
+        throw new Error("本地服务尚未连接");
+      }
+      const tag = await currentClient.setTagColor(input, options);
+      const updateTags = (items: Tag[]): Tag[] =>
+        items.map((item) =>
+          item.id === tag.id ||
+          (tag.category !== null && item.category === tag.category)
+            ? { ...item, color: tag.color }
+            : item,
+        );
+      setTagsState(updateTags);
+      applyTagTransformToLocalData(updateTags);
+      void refreshTags();
+      setRefreshNonce((value) => value + 1);
+      if (selectedIdRef.current) {
+        void refreshSelectedDetail(true);
+      }
+      return tag;
+    },
+    [applyTagTransformToLocalData, refreshSelectedDetail, refreshTags, setTagsState],
+  );
+
+  const createStatusLabel = useCallback(
+    async (input: CreateStatusLabelInput, options?: RequestOptions): Promise<StatusLabel> => {
+      const currentClient = clientRef.current;
+      if (!currentClient) {
+        throw new Error("本地服务尚未连接");
+      }
+      const item = await currentClient.createStatusLabel(input, options);
+      setStatusLabelsState((items) => [...items, item]);
+      void refreshStatusLabels();
+      return item;
+    },
+    [refreshStatusLabels, setStatusLabelsState],
+  );
+
+  const renameStatusLabel = useCallback(
+    async (input: RenameStatusLabelInput, options?: RequestOptions): Promise<StatusLabel> => {
+      const currentClient = clientRef.current;
+      if (!currentClient) {
+        throw new Error("本地服务尚未连接");
+      }
+      const item = await currentClient.renameStatusLabel(input, options);
+      setStatusLabelsState((items) =>
+        items.map((current) => (current.id === item.id ? item : current)),
+      );
+      const updateTodoLabel = <T extends Todo>(todo: T): T =>
+        todo.status_label_id === item.id ? { ...todo, status_label: item.name } : todo;
+      setTodosState((items) => items.map(updateTodoLabel));
+      const detail = selectedDetailRef.current;
+      if (detail && detail.status_label_id === item.id) {
+        setSelectedDetail(updateTodoLabel(detail));
+      }
+      void refreshStatusLabels();
+      setRefreshNonce((value) => value + 1);
+      if (selectedIdRef.current) {
+        void refreshSelectedDetail(true);
+      }
+      return item;
+    },
+    [refreshSelectedDetail, refreshStatusLabels, setSelectedDetail, setStatusLabelsState, setTodosState],
+  );
+
+  const archiveStatusLabel = useCallback(
+    async (
+      input: ArchiveStatusLabelInput,
+      options?: RequestOptions,
+    ): Promise<ArchiveStatusLabelResult> => {
+      const currentClient = clientRef.current;
+      if (!currentClient) {
+        throw new Error("本地服务尚未连接");
+      }
+      const result = await currentClient.archiveStatusLabel(input, options);
+      setStatusLabelsState((items) => items.filter((item) => item.id !== input.status_label_id));
+      void refreshStatusLabels();
+      return result;
+    },
+    [refreshStatusLabels, setStatusLabelsState],
   );
 
   const reloadSelectedActivities = useCallback(async (): Promise<void> => {
@@ -2669,6 +2863,7 @@ export function useTodoController({
     const topics = batch.topics ?? [];
     const hasTodoEvent = topics.some((topic) => topic.startsWith("todo."));
     const hasTagEvent = topics.some((topic) => topic.startsWith("tag."));
+    const hasStatusLabelEvent = topics.some((topic) => topic.startsWith("todo.status-label-"));
     const hasReminder = topics.includes("reminder-due");
     const affected = new Set<string>();
     if (batch.todo_id) {
@@ -2691,6 +2886,9 @@ export function useTodoController({
     if (hasTagEvent) {
       pending.tags = true;
     }
+    if (hasStatusLabelEvent) {
+      pending.statusLabels = true;
+    }
     if (hasTodoEvent) {
       pending.count = true;
     }
@@ -2704,6 +2902,7 @@ export function useTodoController({
         pendingEventRefreshRef.current = {
           list: false,
           tags: false,
+          statusLabels: false,
           count: false,
           selectedDetail: false,
           reminderTitles: new Set(),
@@ -2716,6 +2915,9 @@ export function useTodoController({
         }
         if (refresh.tags) {
           void refreshTags();
+        }
+        if (refresh.statusLabels) {
+          void refreshStatusLabels();
         }
         if (refresh.count) {
           void refreshIncompleteCount();
@@ -2798,6 +3000,9 @@ export function useTodoController({
     tags,
     tagsError,
     tagsLoading,
+    statusLabels,
+    statusLabelsError,
+    statusLabelsLoading,
     incompleteCount,
     listStatus,
     listError,
@@ -2844,11 +3049,17 @@ export function useTodoController({
     dismissServerUpdate,
     reopenSelected,
     refreshTags,
+    reorderTags,
     searchTagSuggestions,
     createTag,
     renameTag,
     mergeTags,
     deleteTag,
+    setTagColor,
+    refreshStatusLabels,
+    createStatusLabel,
+    renameStatusLabel,
+    archiveStatusLabel,
     addDraftTag,
     removeDraftTag,
     tagAssociationError,

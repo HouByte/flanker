@@ -32,6 +32,7 @@ export interface TodoGroup {
 export interface TodoDraft {
   title: string;
   status: TodoStatus;
+  statusLabelId: string | null;
   priority: TodoPriority | "";
   dueKind: DueKind;
   dueDate: string;
@@ -281,10 +282,38 @@ export function msFromDatetimeInput(value: string, timeZone: string): number | n
   return candidate;
 }
 
-export function normalizeTagName(raw: string): { name: string; key: string } | null {
+export const MAX_TAG_NAME_LENGTH = 24;
+
+function canonicalTagName(raw: string): string | null {
   let name = raw.normalize("NFKC").trim().replace(/^#+/u, "");
-  name = name.split(/\s+/u).filter(Boolean).join(" ");
-  if (!name) {
+  if (name.includes("::")) {
+    const parts = name.split("::");
+    if (parts.length !== 2) {
+      return null;
+    }
+    const category = (parts[0] ?? "").split(/\s+/u).filter(Boolean).join(" ");
+    const value = (parts[1] ?? "").split(/\s+/u).filter(Boolean).join(" ");
+    if (!category || !value) {
+      return null;
+    }
+    name = `${category}::${value}`;
+  } else {
+    name = name.split(/\s+/u).filter(Boolean).join(" ");
+  }
+  return name || null;
+}
+
+export function tagNameLengthError(raw: string): string | null {
+  const name = canonicalTagName(raw);
+  if (name && Array.from(name).length > MAX_TAG_NAME_LENGTH) {
+    return `标签名称最多 ${MAX_TAG_NAME_LENGTH} 个字符`;
+  }
+  return null;
+}
+
+export function normalizeTagName(raw: string): { name: string; key: string } | null {
+  const name = canonicalTagName(raw);
+  if (!name || Array.from(name).length > MAX_TAG_NAME_LENGTH) {
     return null;
   }
   return { name, key: name.toLocaleLowerCase() };
@@ -572,6 +601,7 @@ export function draftFromTodo(todo: Todo, timeZone: string): TodoDraft {
   return {
     title: todo.title,
     status: todo.status,
+    statusLabelId: todo.status_label_id,
     priority: todo.priority ?? "",
     dueKind: todo.due_kind,
     dueDate:
@@ -593,6 +623,7 @@ export function isDraftDirty(draft: TodoDraft, todo: Todo, timeZone: string): bo
   return (
     draft.title !== base.title ||
     draft.status !== base.status ||
+    draft.statusLabelId !== base.statusLabelId ||
     draft.priority !== base.priority ||
     draft.dueKind !== base.dueKind ||
     draft.dueDate !== base.dueDate ||
@@ -631,6 +662,10 @@ export function buildUpdateTodoInput(
   }
   if (forceAll || draft.status !== base.status) {
     input.status = draft.status;
+    changed = true;
+  }
+  if (forceAll || draft.statusLabelId !== base.statusLabelId) {
+    input.status_label_id = draft.statusLabelId;
     changed = true;
   }
   if (forceAll || draft.priority !== base.priority) {
@@ -703,6 +738,10 @@ export function reconcileDraftAfterSave(
   return {
     title: currentDraft.title === savedDraft.title ? serverDraft.title : currentDraft.title,
     status: currentDraft.status === savedDraft.status ? serverDraft.status : currentDraft.status,
+    statusLabelId:
+      currentDraft.statusLabelId === savedDraft.statusLabelId
+        ? serverDraft.statusLabelId
+        : currentDraft.statusLabelId,
     priority:
       currentDraft.priority === savedDraft.priority ? serverDraft.priority : currentDraft.priority,
     dueKind:
@@ -731,7 +770,7 @@ export function reconcileDraftAfterSave(
 }
 
 export function todoSummary(todo: Todo, timeZone: string): string {
-  const parts = [todo.title, statusLabel(todo.status)];
+  const parts = [todo.title, todo.status_label || statusLabel(todo.status)];
   if (todo.priority) {
     parts.push(priorityLabel(todo.priority));
   }
@@ -752,6 +791,9 @@ function tagSnapshot(tag: Tag): string {
     tag.workspace_id,
     tag.name,
     tag.normalized_key,
+    tag.category ?? "",
+    tag.value,
+    tag.color,
     tag.revision,
     tag.created_at_ms,
     tag.updated_at_ms,
@@ -784,6 +826,8 @@ export function sameTodoCoreSnapshot(left: TodoDetail, right: TodoDetail): boole
     left.next_action !== right.next_action ||
     left.acceptance_criteria !== right.acceptance_criteria ||
     left.status !== right.status ||
+    left.status_label_id !== right.status_label_id ||
+    left.status_label !== right.status_label ||
     left.status_reason !== right.status_reason ||
     left.priority !== right.priority ||
     left.due_kind !== right.due_kind ||

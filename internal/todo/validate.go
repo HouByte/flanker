@@ -71,6 +71,28 @@ func ValidateTodo(t Todo) error {
 	if err := ValidateStatus(t.Status); err != nil {
 		return err
 	}
+	if t.StatusLabelID != nil {
+		if !t.StatusLabelID.Valid() {
+			return platform.NewValidation("status_label_id", "invalid", "status label ID must be a canonical ULID")
+		}
+		if t.StatusLabel == nil || t.StatusLabel.ID != *t.StatusLabelID {
+			return platform.NewValidation("status_label_id", "invalid", "custom status label must be loaded with the Todo")
+		}
+	}
+	if t.StatusLabel != nil {
+		if err := ValidateStatusLabel(*t.StatusLabel); err != nil {
+			return err
+		}
+		if t.StatusLabelID == nil || *t.StatusLabelID != t.StatusLabel.ID {
+			return platform.NewValidation("status_label_id", "invalid", "custom status label ID does not match the loaded label")
+		}
+		if t.StatusLabel.WorkspaceID != t.WorkspaceID {
+			return platform.NewValidation("status_label_id", "workspace_mismatch", "status label belongs to another workspace")
+		}
+		if t.StatusLabel.Bucket != t.Status {
+			return platform.NewValidation("status_label_id", "bucket_mismatch", "status label bucket must match Todo status")
+		}
+	}
 	if err := validateOptionalText("status_reason", t.StatusReason, maxShortTextRunes); err != nil {
 		return err
 	}

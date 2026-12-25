@@ -347,6 +347,45 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	var beta todo.TagDTO
 	decodeDataEnvelope(t, body, &beta)
 
+	status, _, body = h.request(http.MethodPost, workspaceBase+"/tags", fullToken, map[string]string{
+		"Content-Type": "application/json", "Idempotency-Key": "tag-create-too-long",
+	}, map[string]any{"name": strings.Repeat("x", 25)})
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("overlong tag status = %d, body = %s", status, body)
+	}
+
+	status, headers, body = h.request(http.MethodGet, workspaceBase+"/tags?limit=200", fullToken, nil, nil)
+	if status != http.StatusOK || headers.Get("ETag") != `"rev-3"` {
+		t.Fatalf("list tags before reorder status = %d, headers = %v, body = %s", status, headers, body)
+	}
+	var allTags todo.TagListDTO
+	decodeDataEnvelope(t, body, &allTags)
+	if allTags.Revision != 3 || len(allTags.Items) != 2 {
+		t.Fatalf("tag list before reorder = %+v", allTags)
+	}
+	reorderHeaders := map[string]string{
+		"Content-Type": "application/json", "If-Match": headers.Get("ETag"), "Idempotency-Key": "tags-reorder-1",
+	}
+	status, headers, body = h.request(http.MethodPut, workspaceBase+"/tags/order", fullToken, reorderHeaders, map[string]any{
+		"tag_ids": []string{beta.ID, alpha.ID},
+	})
+	if status != http.StatusOK || headers.Get("ETag") != `"rev-4"` {
+		t.Fatalf("reorder tags status = %d, headers = %v, body = %s", status, headers, body)
+	}
+	var reordered todo.TagListDTO
+	decodeDataEnvelope(t, body, &reordered)
+	if reordered.Revision != 4 || len(reordered.Items) != 2 || reordered.Items[0].ID != beta.ID || reordered.Items[1].ID != alpha.ID {
+		t.Fatalf("reordered tags = %+v", reordered)
+	}
+	status, _, body = h.request(http.MethodPut, workspaceBase+"/tags/order", fullToken, map[string]string{
+		"Content-Type": "application/json", "If-Match": `"rev-3"`, "Idempotency-Key": "tags-reorder-2",
+	}, map[string]any{
+		"tag_ids": []string{alpha.ID, beta.ID},
+	})
+	if status != http.StatusPreconditionFailed {
+		t.Fatalf("stale reorder tags status = %d, body = %s", status, body)
+	}
+
 	status, _, body = h.request(http.MethodGet, workspaceBase+"/tags?q=alp&limit=10", fullToken, nil, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list tags status = %d, body = %s", status, body)
@@ -591,4 +630,85 @@ func firstProblemError(problem map[string]any) (string, string) {
 	field, _ := first["field"].(string)
 	code, _ := first["code"].(string)
 	return field, code
+}
+
+func TestRESTTagCategoriesColorAndCustomStatusLabels(t *testing.T) {
+	h := newTestHarness(t)
+	base := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+
+	status, _, body := h.request(http.MethodPost, base+"/todo-statuses", fullToken,
+		map[string]string{"Content-Type": "application/json; charset=utf-8"}, map[string]any{
+			"name": "等外部确认", "bucket": "waiting",
+		})
+	if status != http.StatusCreated {
+		t.Fatalf("create status label status = %d, body = %s", status, body)
+	}
+	var createdLabel todo.StatusLabelDTO
+	decodeDataEnvelope(t, body, &createdLabel)
+	if createdLabel.ID == "" || createdLabel.Bucket != "waiting" || createdLabel.Revision != 1 {
+		t.Fatalf("created status label = %+v", createdLabel)
+	}
+	status, _, body = h.request(http.MethodGet, base+"/todo-statuses", fullToken, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list status labels status = %d, body = %s", status, body)
+	}
+	var labels todo.StatusLabelListDTO
+	decodeDataEnvelope(t, body, &labels)
+	if len(labels.Items) != 1 || labels.Items[0].Name != "等外部确认" {
+		t.Fatalf("status labels = %+v", labels.Items)
+	}
+	status, _, body = h.request(http.MethodPatch, base+"/todo-statuses/"+createdLabel.ID, fullToken,
+		map[string]string{"Content-Type": "application/json; charset=utf-8", "If-Match": `"rev-1"`}, map[string]any{"name": "等管理员确认"})
+	if status != http.StatusOK {
+		t.Fatalf("rename status label status = %d, body = %s", status, body)
+	}
+	var renamedLabel todo.StatusLabelDTO
+	decodeDataEnvelope(t, body, &renamedLabel)
+	if renamedLabel.Name != "等管理员确认" || renamedLabel.Revision != 2 {
+		t.Fatalf("renamed status label = %+v", renamedLabel)
+	}
+	status, _, body = h.request(http.MethodDelete, base+"/todo-statuses/"+createdLabel.ID, fullToken,
+		map[string]string{"If-Match": `"rev-2"`}, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("archive status label status = %d, body = %s", status, body)
+	}
+
+	status, _, body = h.request(http.MethodPost, base+"/tags", fullToken,
+		map[string]string{"Content-Type": "application/json; charset=utf-8"}, map[string]any{"name": "里程碑::v48"})
+	if status != http.StatusCreated {
+		t.Fatalf("create category tag status = %d, body = %s", status, body)
+	}
+	var tag48 todo.TagDTO
+	decodeDataEnvelope(t, body, &tag48)
+	if tag48.Category == nil || *tag48.Category != "里程碑" || tag48.Value != "v48" || tag48.Color == "" {
+		t.Fatalf("created category tag = %+v", tag48)
+	}
+	status, _, body = h.request(http.MethodPost, base+"/tags", fullToken,
+		map[string]string{"Content-Type": "application/json; charset=utf-8"}, map[string]any{"name": "里程碑::v49"})
+	if status != http.StatusCreated {
+		t.Fatalf("create sibling tag status = %d, body = %s", status, body)
+	}
+	var tag49 todo.TagDTO
+	decodeDataEnvelope(t, body, &tag49)
+	if tag49.Color != tag48.Color {
+		t.Fatalf("sibling colors = v48:%s v49:%s", tag48.Color, tag49.Color)
+	}
+	status, _, body = h.request(http.MethodPatch, base+"/tags/"+tag48.ID+"/color", fullToken,
+		map[string]string{"Content-Type": "application/json; charset=utf-8", "If-Match": `"rev-1"`}, map[string]any{"color": "#B85C75"})
+	if status != http.StatusOK {
+		t.Fatalf("set tag color status = %d, body = %s", status, body)
+	}
+	status, _, body = h.request(http.MethodGet, base+"/tags?limit=200", fullToken, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list tags status = %d, body = %s", status, body)
+	}
+	var tags todo.TagListDTO
+	decodeDataEnvelope(t, body, &tags)
+	colors := map[string]string{}
+	for _, tag := range tags.Items {
+		colors[tag.Name] = tag.Color
+	}
+	if colors["里程碑::v48"] != "#B85C75" || colors["里程碑::v49"] != "#B85C75" {
+		t.Fatalf("category colors after update = %+v", colors)
+	}
 }

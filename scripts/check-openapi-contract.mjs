@@ -18,8 +18,12 @@ const expected = {
   "/workspaces/{workspace_id}/todos/{todo_id}/links": ["get"],
   "/workspaces/{workspace_id}/todos/{todo_id}/activities": ["get", "post"],
   "/workspaces/{workspace_id}/tags": ["get", "post"],
+  "/workspaces/{workspace_id}/tags/order": ["put"],
   "/workspaces/{workspace_id}/tags/{tag_id}": ["patch", "delete"],
+  "/workspaces/{workspace_id}/tags/{tag_id}/color": ["patch"],
   "/workspaces/{workspace_id}/tag-merges": ["post"],
+  "/workspaces/{workspace_id}/todo-statuses": ["get", "post"],
+  "/workspaces/{workspace_id}/todo-statuses/{status_label_id}": ["patch", "delete"],
 };
 const methods = new Set(["get", "post", "put", "patch", "delete", "options", "head", "trace"]);
 const scopes = new Set([

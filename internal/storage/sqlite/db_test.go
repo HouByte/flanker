@@ -100,7 +100,7 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 	}
 
 	required := []string{
-		"workspaces", "users", "workspace_members", "todos", "tags", "todo_tags",
+		"workspaces", "users", "workspace_members", "todo_statuses", "todos", "tags", "todo_tags",
 		"todo_links", "todo_activities", "schema_migrations", "outbox_events",
 		"todo_reminders", "todo_fts", "capability_idempotency", "capability_audit_logs", "ui_event_consumers",
 	}
@@ -401,7 +401,10 @@ func TestInitialMigrationCreatesDraftIndexes(t *testing.T) {
 		"ix_todos_active_updated",
 		"ix_todos_source",
 		"ix_todos_remind",
+		"ix_todos_status_label",
+		"ix_todo_statuses_bucket",
 		"ix_tags_workspace_name",
+		"ix_tags_workspace_category",
 		"ix_todo_tags_lookup",
 		"ix_todo_tags_todo",
 		"ix_todo_links_todo",

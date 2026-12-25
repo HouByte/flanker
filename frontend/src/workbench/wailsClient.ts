@@ -3,8 +3,11 @@ import { BrowserOpenURL, ClipboardSetText, EventsOn } from "../../wailsjs/runtim
 import type {
   AddActivityInput,
   AppInfo,
+  ArchiveStatusLabelInput,
+  ArchiveStatusLabelResult,
   CapabilityDescriptor,
   ConnectionState,
+  CreateStatusLabelInput,
   CreateTagInput,
   CreateTodoInput,
   DeleteTagInput,
@@ -18,7 +21,9 @@ import type {
   ListTodosInput,
   MergeTagsInput,
   MergeTagsResult,
+  RenameStatusLabelInput,
   RenameTagInput,
+  ReorderTagsInput,
   ReplaceTodoTagsInput,
   RequestOptions,
   RevisionActionInput,
@@ -26,9 +31,12 @@ import type {
   SearchTagsInput,
   Session,
   SetFeatureEnabledInput,
+  SetTagColorInput,
   SettingsCommandResult,
   SettingsSnapshot,
+  StatusLabel,
   Tag,
+  TagList,
   Todo,
   TodoActivity,
   TodoDetail,
@@ -535,16 +543,33 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     });
   }
 
-  async searchTags(input: SearchTagsInput = {}, options?: RequestOptions): Promise<Tag[]> {
-    const result = await this.invokeCapability<{ items?: unknown }>("todo.search_tags", input, {
-      ...(options ?? {}),
-      workspaceScoped: true,
-      retryable: true,
-    });
-    if (!Array.isArray(result.items)) {
+  async listTags(input: SearchTagsInput = {}, options?: RequestOptions): Promise<TagList> {
+    const result = await this.invokeCapability<{ items?: unknown; revision?: unknown }>(
+      "todo.search_tags",
+      input,
+      {
+        ...(options ?? {}),
+        workspaceScoped: true,
+        retryable: true,
+      },
+    );
+    if (
+      !Array.isArray(result.items) ||
+      typeof result.revision !== "number" ||
+      !Number.isInteger(result.revision) ||
+      result.revision < 1
+    ) {
       throw invalidResponseError("tag list was malformed");
     }
-    return result.items as Tag[];
+    return { items: result.items as Tag[], revision: result.revision };
+  }
+
+  async searchTags(input: SearchTagsInput = {}, options?: RequestOptions): Promise<Tag[]> {
+    return (await this.listTags(input, options)).items;
+  }
+
+  reorderTags(input: ReorderTagsInput, options?: RequestOptions): Promise<TagList> {
+    return this.mutation("todo.reorder_tags", input, options);
   }
 
   replaceTodoTags(input: ReplaceTodoTagsInput, options?: RequestOptions): Promise<Todo> {
@@ -565,6 +590,37 @@ export class WailsWorkbenchClient implements WorkbenchClient {
 
   deleteTag(input: DeleteTagInput, options?: RequestOptions): Promise<DeleteTagResult> {
     return this.mutation("todo.delete_tag", input, options);
+  }
+
+  setTagColor(input: SetTagColorInput, options?: RequestOptions): Promise<Tag> {
+    return this.mutation("todo.set_tag_color", input, options);
+  }
+
+  async listStatusLabels(options?: RequestOptions): Promise<StatusLabel[]> {
+    const result = await this.invokeCapability<{ items?: unknown }>("todo.list_status_labels", {}, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+    if (!Array.isArray(result.items)) {
+      throw invalidResponseError("status label list was malformed");
+    }
+    return result.items as StatusLabel[];
+  }
+
+  createStatusLabel(input: CreateStatusLabelInput, options?: RequestOptions): Promise<StatusLabel> {
+    return this.mutation("todo.create_status_label", input, options);
+  }
+
+  renameStatusLabel(input: RenameStatusLabelInput, options?: RequestOptions): Promise<StatusLabel> {
+    return this.mutation("todo.rename_status_label", input, options);
+  }
+
+  archiveStatusLabel(
+    input: ArchiveStatusLabelInput,
+    options?: RequestOptions,
+  ): Promise<ArchiveStatusLabelResult> {
+    return this.mutation("todo.archive_status_label", input, options);
   }
 
   private mutation<T>(

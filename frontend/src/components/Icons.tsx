@@ -19,6 +19,8 @@ export type IconName =
   | "eye-off"
   | "folder"
   | "chevron-down"
+  | "chevron-up"
+  | "grip"
   | "arrow-left"
   | "cpu"
   | "bolt"
@@ -29,6 +31,7 @@ export type IconName =
   | "user"
   | "workspace"
   | "plus"
+  | "minus"
   | "check"
   | "calendar"
   | "clock"
@@ -145,6 +148,17 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2h7.5A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5Z" />
   ),
   "chevron-down": <path d="m7 9 5 5 5-5" />,
+  "chevron-up": <path d="m7 15 5-5 5 5" />,
+  grip: (
+    <>
+      <circle cx="9" cy="7" r="1" />
+      <circle cx="15" cy="7" r="1" />
+      <circle cx="9" cy="12" r="1" />
+      <circle cx="15" cy="12" r="1" />
+      <circle cx="9" cy="17" r="1" />
+      <circle cx="15" cy="17" r="1" />
+    </>
+  ),
   "arrow-left": (
     <>
       <path d="M19 12H5" />
@@ -198,6 +212,7 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M5 12h14" />
     </>
   ),
+  minus: <path d="M5 12h14" />,
   check: <path d="m5 12.5 4.2 4.2L19 7" />,
   calendar: (
     <>
