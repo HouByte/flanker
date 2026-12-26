@@ -7,7 +7,10 @@ import {
   type SetStateAction,
 } from "react";
 import {
-  AVAILABLE_SETTINGS_CATEGORIES,
+  isDeveloperMode,
+  setDeveloperMode,
+} from "./app/developerMode";
+import {
   AVAILABLE_WORKBENCH_VIEWS,
   DEFAULT_SETTINGS_CATEGORY_ID,
   DEFAULT_WORKBENCH_VIEW_ID,
@@ -15,6 +18,7 @@ import {
   getWorkbenchView,
   isAvailableSettingsCategory,
   isAvailableWorkbenchView,
+  visibleSettingsCategories,
   type SettingsCategory,
   type WorkbenchView,
 } from "./app/navigation";
@@ -96,6 +100,7 @@ export function App({
     initialPlatform ?? null,
   );
   const [windowMaximised, setWindowMaximised] = useState(false);
+  const [developerMode, setDeveloperModeState] = useState(() => isDeveloperMode());
 
   const isNarrow = useMediaQuery("(max-width: 720px)");
   const isWide = useMediaQuery("(min-width: 1341px)");
@@ -557,7 +562,7 @@ export function App({
       keywords: `${view.id} 打开 切换`,
       run: () => navigateToView(view.id),
     })),
-    ...AVAILABLE_SETTINGS_CATEGORIES.map((category) => ({
+    ...visibleSettingsCategories().map((category) => ({
       id: `settings-${category.id}`,
       label: `设置：${category.label}`,
       group: "设置",
@@ -598,6 +603,18 @@ export function App({
         ]
       : []),
   ];
+
+  const changeDeveloperMode = useCallback((enabled: boolean) => {
+    setDeveloperMode(enabled);
+    setDeveloperModeState(enabled);
+    if (!enabled) {
+      setPreferences((current) =>
+        current.selectedSettingsCategory === "models"
+          ? { ...current, selectedSettingsCategory: DEFAULT_SETTINGS_CATEGORY_ID }
+          : current,
+      );
+    }
+  }, []);
 
   const windowControls =
     windowPlatform === "windows" ? (
@@ -671,6 +688,8 @@ export function App({
               notify={showToast}
               theme={preferences.theme}
               onThemeChange={changeTheme}
+              developerMode={developerMode}
+              onDeveloperModeChange={changeDeveloperMode}
             />
           ) : (
             <TodoWorkbench

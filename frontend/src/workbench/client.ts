@@ -348,6 +348,153 @@ export interface ArchiveStatusLabelResult {
   archived: boolean;
 }
 
+export type ModelSlotKey = "assistant" | "quick" | "complex";
+
+export interface ModelConnection {
+  id: string;
+  workspace_id: string;
+  provider_key: string;
+  variant_key: string;
+  provider_name: string;
+  variant_name: string;
+  name: string;
+  endpoint_url: string;
+  has_credential: boolean;
+  enabled: boolean;
+  verify_status: string;
+  model_count: number;
+  revision: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface ModelBinding {
+  id: string;
+  workspace_id: string;
+  connection_id: string;
+  remote_model_id: string;
+  display_name: string;
+  alias: string | null;
+  native_formats: string[];
+  recommended_format: string | null;
+  upstream_format: string | null;
+  resolved_base_url: string | null;
+  capabilities: string[];
+  verify_status: string;
+  revision: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface ModelSlot {
+  slot_key: ModelSlotKey;
+  label: string;
+  connection_id: string | null;
+  model_binding_id: string | null;
+  display_name: string | null;
+  follows_assistant: boolean;
+  revision: number;
+  updated_at_ms: number;
+}
+
+export interface ModelSettingsSnapshot {
+  connections: ModelConnection[];
+  bindings: ModelBinding[];
+  slots: ModelSlot[];
+}
+
+export interface ModelCatalogProtocol {
+  id: string;
+  label: string;
+  endpoint: string;
+}
+
+export interface ModelCatalogVariant {
+  key: string;
+  label: string;
+  domain: string;
+  endpoint: string;
+  protocols: ModelCatalogProtocol[];
+}
+
+export interface ModelCatalogModel {
+  id: string;
+  name: string;
+  family: string;
+  capabilities: string[];
+  native_formats: string[];
+  recommended_format: string;
+}
+
+export interface ModelCatalogProvider {
+  key: string;
+  name: string;
+  domain: string;
+  group: string;
+  mark: string;
+  description: string;
+  key_required: boolean;
+  custom: boolean;
+  variants: ModelCatalogVariant[];
+  models: ModelCatalogModel[];
+}
+
+export interface ModelCatalog {
+  groups: string[];
+  providers: ModelCatalogProvider[];
+}
+
+export interface CreateModelConnectionInput {
+  provider_key: string;
+  variant_key?: string;
+  name?: string;
+  endpoint_url?: string;
+  api_key?: string;
+  enabled?: boolean;
+}
+
+export interface UpdateModelConnectionInput {
+  connection_id: string;
+  expected_revision: number;
+  name?: string | null;
+  endpoint_url?: string | null;
+  api_key?: string | null;
+  enabled?: boolean;
+}
+
+export interface RemoveModelConnectionInput {
+  connection_id: string;
+  expected_revision: number;
+}
+
+export interface ModelBindingInput {
+  remote_model_id: string;
+  display_name?: string;
+  alias?: string | null;
+  native_formats?: string[];
+  recommended_format?: string | null;
+  upstream_format?: string | null;
+  resolved_base_url?: string | null;
+  capabilities?: string[];
+}
+
+export interface UpdateModelConnectionModelsInput {
+  connection_id: string;
+  expected_revision: number;
+  models: ModelBindingInput[];
+}
+
+export interface SetModelSlotInput {
+  slot_key: ModelSlotKey;
+  connection_id?: string | null;
+  model_binding_id?: string | null;
+}
+
+export interface RemoveModelConnectionResult {
+  id: string;
+  removed: boolean;
+}
+
 export type SettingsFeatureStatus = "stopped" | "running" | "error";
 
 export interface SettingsFeature {
@@ -431,4 +578,24 @@ export interface WorkbenchClient {
     input: ArchiveStatusLabelInput,
     options?: RequestOptions,
   ): Promise<ArchiveStatusLabelResult>;
+
+  modelCatalog(options?: RequestOptions): Promise<ModelCatalog>;
+  modelSettings(options?: RequestOptions): Promise<ModelSettingsSnapshot>;
+  createModelConnection(
+    input: CreateModelConnectionInput,
+    options?: RequestOptions,
+  ): Promise<ModelConnection>;
+  updateModelConnection(
+    input: UpdateModelConnectionInput,
+    options?: RequestOptions,
+  ): Promise<ModelConnection>;
+  removeModelConnection(
+    input: RemoveModelConnectionInput,
+    options?: RequestOptions,
+  ): Promise<RemoveModelConnectionResult>;
+  updateModelConnectionModels(
+    input: UpdateModelConnectionModelsInput,
+    options?: RequestOptions,
+  ): Promise<{ items: ModelBinding[] }>;
+  setModelSlot(input: SetModelSlotInput, options?: RequestOptions): Promise<ModelSlot>;
 }

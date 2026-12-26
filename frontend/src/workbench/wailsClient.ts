@@ -22,6 +22,17 @@ import type {
   ListTodosInput,
   MergeTagsInput,
   MergeTagsResult,
+  CreateModelConnectionInput,
+  ModelBinding,
+  ModelCatalog,
+  ModelConnection,
+  ModelSettingsSnapshot,
+  ModelSlot,
+  RemoveModelConnectionInput,
+  RemoveModelConnectionResult,
+  SetModelSlotInput,
+  UpdateModelConnectionInput,
+  UpdateModelConnectionModelsInput,
   RenameStatusLabelInput,
   RenameTagInput,
   ReorderTagsInput,
@@ -396,6 +407,54 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       workspaceScoped: true,
       retryable: false,
     });
+  }
+
+  modelCatalog(options?: RequestOptions): Promise<ModelCatalog> {
+    return this.invokeCapability<ModelCatalog>("model.catalog.get", {}, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+  }
+
+  modelSettings(options?: RequestOptions): Promise<ModelSettingsSnapshot> {
+    return this.invokeCapability<ModelSettingsSnapshot>("model.settings.get", {}, {
+      ...(options ?? {}),
+      workspaceScoped: true,
+      retryable: true,
+    });
+  }
+
+  createModelConnection(
+    input: CreateModelConnectionInput,
+    options?: RequestOptions,
+  ): Promise<ModelConnection> {
+    return this.mutation("model.connection.create", input, options);
+  }
+
+  updateModelConnection(
+    input: UpdateModelConnectionInput,
+    options?: RequestOptions,
+  ): Promise<ModelConnection> {
+    return this.mutation("model.connection.update", input, options);
+  }
+
+  removeModelConnection(
+    input: RemoveModelConnectionInput,
+    options?: RequestOptions,
+  ): Promise<RemoveModelConnectionResult> {
+    return this.mutation("model.connection.remove", input, options);
+  }
+
+  updateModelConnectionModels(
+    input: UpdateModelConnectionModelsInput,
+    options?: RequestOptions,
+  ): Promise<{ items: ModelBinding[] }> {
+    return this.mutation("model.connection.update_models", input, options);
+  }
+
+  setModelSlot(input: SetModelSlotInput, options?: RequestOptions): Promise<ModelSlot> {
+    return this.mutation("model.slot.set", input, options);
   }
 
   async copyText(text: string): Promise<void> {

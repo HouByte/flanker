@@ -16,10 +16,11 @@ import type {
 } from "../workbench/client";
 import { toastMessageForError, WorkbenchError } from "../workbench/errors";
 import {
-  AVAILABLE_SETTINGS_CATEGORIES,
   getSettingsCategory,
+  visibleSettingsCategories,
   type SettingsCategory,
 } from "../app/navigation";
+import { ModelsSettingsView } from "../models/ModelsSettingsView";
 import { trapFocusInContainer } from "../app/focus";
 import { Icon } from "./Icons";
 
@@ -47,7 +48,7 @@ export function SettingsPane({
   const paneRef = useRef<HTMLElement>(null);
   const groups = SETTINGS_GROUPS.map((group) => ({
     group,
-    categories: AVAILABLE_SETTINGS_CATEGORIES.filter((item) => item.group === group),
+    categories: visibleSettingsCategories().filter((item) => item.group === group),
   })).filter((entry) => entry.categories.length > 0);
 
   useEffect(() => {
@@ -132,6 +133,8 @@ interface SettingsContentProps {
   notify: (message: string) => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
+  developerMode?: boolean;
+  onDeveloperModeChange?: (enabled: boolean) => void;
 }
 
 function settingsErrorMessage(error: unknown): string {
@@ -451,11 +454,15 @@ function GeneralSettings({
   notify,
   theme,
   onThemeChange,
+  developerMode,
+  onDeveloperModeChange,
 }: {
   client: WorkbenchClient;
   notify: (message: string) => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
+  developerMode?: boolean;
+  onDeveloperModeChange?: (enabled: boolean) => void;
 }) {
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
@@ -614,6 +621,20 @@ function GeneralSettings({
           </div>
           <ThemeSlider value={theme} onChange={onThemeChange} />
         </div>
+        {onDeveloperModeChange ? (
+          <div className="settings-row">
+            <div className="settings-row-copy">
+              <h2>开发者模式</h2>
+              <p>显示尚未发布的设置页面，例如模型配置。</p>
+            </div>
+            <FeatureSwitch
+              checked={Boolean(developerMode)}
+              disabled={false}
+              label="开发者模式开关"
+              onChange={(checked) => onDeveloperModeChange(checked)}
+            />
+          </div>
+        ) : null}
       </section>
 
       <section className="settings-panel" aria-label="本地功能">
@@ -786,8 +807,10 @@ export function SettingsContent({
   notify,
   theme,
   onThemeChange,
+  developerMode,
+  onDeveloperModeChange,
 }: SettingsContentProps) {
-  if (category !== "general" && category !== "about") {
+  if (category !== "general" && category !== "about" && category !== "models") {
     return null;
   }
   const meta = getSettingsCategory(category);
@@ -804,7 +827,11 @@ export function SettingsContent({
           notify={notify}
           theme={theme}
           onThemeChange={onThemeChange}
+          developerMode={developerMode}
+          onDeveloperModeChange={onDeveloperModeChange}
         />
+      ) : category === "models" ? (
+        <ModelsSettingsView client={client} notify={notify} />
       ) : (
         <AboutSettings client={client} notify={notify} />
       )}
