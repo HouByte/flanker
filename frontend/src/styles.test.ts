@@ -102,6 +102,61 @@ describe("workbench visual tokens", () => {
     );
   });
 
+  it("renders the rail collapse control as an icon without a persistent ring", () => {
+    expect(css).toMatch(
+      /\.rail-collapse\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/s,
+    );
+    expect(css).toMatch(/\.rail-collapse:hover\s*\{[^}]*color:\s*var\(--text\);/s);
+    expect(css).not.toMatch(
+      /\.workbench\.nav-collapsed \.rail-collapse\s*\{[^}]*(?:border-color|background):/s,
+    );
+    expect(css).not.toMatch(
+      /\.workbench\.is-narrow \.rail-collapse\s*\{[^}]*(?:border-color|background):/s,
+    );
+  });
+
+  it("uses draggable chrome regions and platform-specific macOS titlebar spacing", () => {
+    expect(css).toMatch(/\.rail-header\s*\{[^}]*--wails-draggable:\s*drag;/s);
+    expect(css).toMatch(/\.topbar\s*\{[^}]*--wails-draggable:\s*drag;/s);
+    expect(css).toMatch(
+      /button,\s*input,\s*textarea,\s*select,[\s\S]*?\{\s*--wails-draggable:\s*no-drag;/,
+    );
+    expect(css).toMatch(
+      /\.workbench\[data-platform="macos"\] \.rail-header\s*\{[^}]*padding-left:\s*76px;/s,
+    );
+    expect(css).toMatch(
+      /\.workbench\[data-platform="macos"\] \.rail-brand\s*\{[^}]*display:\s*none;/s,
+    );
+    expect(css).toMatch(
+      /\.workbench\[data-platform="macos"\]\.nav-collapsed \.rail-header,[\s\S]*?\.workbench\[data-platform="macos"\]\.is-narrow \.rail-header\s*\{[^}]*width:\s*120px;[\s\S]*?padding-left:\s*76px;/,
+    );
+    expect(css).toMatch(
+      /\.workbench\[data-platform="macos"\]\.nav-collapsed \.topbar,[\s\S]*?\.workbench\[data-platform="macos"\]\.is-narrow \.topbar\s*\{[^}]*padding-left:\s*60px;/,
+    );
+  });
+
+  it("styles 46x56 Windows controls and compacts the topbar at narrow widths", () => {
+    expect(css).toMatch(
+      /\.window-control\s*\{[^}]*width:\s*46px;[^}]*height:\s*56px;/s,
+    );
+    expect(css).toMatch(
+      /\.window-controls\s*\{[^}]*--wails-draggable:\s*no-drag;/s,
+    );
+    expect(css).toMatch(
+      /\.topbar-leading\s*\{[^}]*flex:\s*1 1 auto;[\s\S]*?min-width:\s*0;/s,
+    );
+    expect(css).toMatch(/\.topbar-actions\s*\{[^}]*flex:\s*0 0 auto;/s);
+    const narrow = css.slice(
+      css.indexOf("@media (max-width: 720px)"),
+      css.indexOf("@media (max-width: 480px)"),
+    );
+    expect(narrow).toMatch(/\.connection-pill\s*\{[^}]*display:\s*none;/s);
+    const veryNarrow = css.slice(css.indexOf("@media (max-width: 480px)"));
+    expect(veryNarrow).toMatch(/\.topbar-breadcrumb\s*\{[^}]*display:\s*none;/s);
+    expect(veryNarrow).toMatch(/\.topbar-return\s*\{[^}]*width:\s*32px;/s);
+    expect(veryNarrow).toMatch(/\.topbar-return span\s*\{[^}]*display:\s*none;/s);
+  });
+
   it("styles website links as clickable text with a hover color change", () => {
     expect(css).toMatch(/\.todo-website-link\s*\{[^}]*color:\s*var\(--action\);/s);
     expect(css).toMatch(/\.todo-website-link:hover\s*\{[^}]*color:\s*var\(--action-strong\);/s);

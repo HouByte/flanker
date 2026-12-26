@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode, Ref } from "react";
 import type { ConnectionState } from "../workbench/client";
 import { connectionLabel, connectionTone } from "../app/format";
 import { shortcutLabel } from "../app/platform";
@@ -17,6 +17,8 @@ interface TopbarProps {
   connection: ConnectionState;
   panelToggle?: PanelToggle;
   panelToggleRef?: Ref<HTMLButtonElement>;
+  windowControls?: ReactNode;
+  onToggleMaximise?: () => void;
   returnAction?: {
     label: string;
     onClick: () => void;
@@ -30,12 +32,33 @@ export function Topbar({
   connection,
   panelToggle,
   panelToggleRef,
+  windowControls,
+  onToggleMaximise,
   returnAction,
   onOpenPalette,
 }: TopbarProps) {
   const statusLabel = connectionLabel(connection);
+  const handleDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!onToggleMaximise) {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest(
+        "button, input, textarea, select, a, [role='button'], [contenteditable='true']",
+      )
+    ) {
+      return;
+    }
+    onToggleMaximise();
+  };
+
   return (
-    <header className="topbar">
+    <header
+      className={`topbar${windowControls ? " has-window-controls" : ""}`}
+      onDoubleClick={handleDoubleClick}
+    >
       <div className="topbar-leading">
         {panelToggle && (
           <button
@@ -47,10 +70,7 @@ export function Topbar({
             aria-label={panelToggle.label}
             onClick={panelToggle.onToggle}
           >
-            <Icon
-              name={panelToggle.expanded ? "panel-collapse" : "panel-expand"}
-              size={16}
-            />
+            <Icon name="panel-left" size={16} />
           </button>
         )}
         <div className="topbar-heading">
@@ -79,6 +99,8 @@ export function Topbar({
           <button
             className="topbar-return"
             type="button"
+            aria-label={returnAction.label}
+            title={returnAction.label}
             onClick={returnAction.onClick}
           >
             <Icon name="arrow-left" size={14} />
@@ -99,6 +121,7 @@ export function Topbar({
           <kbd className="command-trigger-kbd">{shortcutLabel("K")}</kbd>
         </button>
       </div>
+      {windowControls}
     </header>
   );
 }
