@@ -157,6 +157,28 @@ void (async () => {
     return document.querySelector(`.rail-nav-item[aria-label="${label}"]`);
   }
 
+  function workbench() {
+    return document.querySelector(".workbench");
+  }
+
+  function isPanelLeftIcon(icon) {
+    if (!icon) {
+      return false;
+    }
+    const rect = icon.querySelector("rect");
+    const paths = icon.querySelectorAll("path");
+    const path = paths.length === 1 ? paths[0].getAttribute("d") || "" : "";
+    const transform = getComputedStyle(icon).transform;
+    return (
+      rect?.getAttribute("x") === "3" &&
+      rect?.getAttribute("y") === "4" &&
+      rect?.getAttribute("width") === "18" &&
+      rect?.getAttribute("height") === "16" &&
+      path.replace(/\s+/g, " ") === "M9 4v16" &&
+      (transform === "none" || transform === "matrix(1, 0, 0, 1, 0, 0)")
+    );
+  }
+
   function clickButton(label) {
     const button = buttonByLabel(label);
     if (!button) {
@@ -243,6 +265,80 @@ void (async () => {
     );
     progress("core-connected");
     checks.connection_ready = true;
+
+    await waitFor(() => workbench(), 10000, "workbench shell");
+    if (workbench().classList.contains("nav-collapsed")) {
+      clickButton("展开全局导航");
+      await waitFor(() => !workbench().classList.contains("nav-collapsed"), 3000, "navigation expansion for shell checks");
+    }
+    const environment = await window.runtime.Environment();
+    const rawPlatform = String(environment?.platform || "").toLowerCase();
+    const expectedPlatform = rawPlatform === "darwin" ? "macos" : rawPlatform;
+    await waitFor(
+      () => workbench()?.dataset.platform === expectedPlatform,
+      3000,
+      "resolved window platform shell",
+    );
+    requireCheck(
+      "platform_shell",
+      (expectedPlatform === "macos" || expectedPlatform === "windows") &&
+        workbench()?.dataset.platform === expectedPlatform,
+      `platform shell did not match runtime platform ${rawPlatform}`,
+    );
+    const brand = document.querySelector(".rail-brand");
+    const brandVisible = Boolean(
+      brand && !brand.hidden && getComputedStyle(brand).display !== "none",
+    );
+    const brandExpected = expectedPlatform !== "macos";
+    requireCheck(
+      "platform_brand_visibility",
+      brandVisible === brandExpected,
+      `brand visibility was ${brandVisible}, expected ${brandExpected} on ${expectedPlatform}`,
+    );
+    const controls = document.querySelector(".window-controls");
+    const controlButtons = controls ? Array.from(controls.querySelectorAll("button")) : [];
+    const controlLabels = controlButtons.map((button) => button.getAttribute("aria-label") || "");
+    const topbar = document.querySelector(".topbar");
+    const expectedWindowsControls = expectedPlatform === "windows";
+    const windowControlsCorrect = expectedWindowsControls
+      ? Boolean(
+          controls &&
+            controlButtons.length === 3 &&
+            controlButtons.every((button) => button.querySelector("svg")) &&
+            controlLabels[0] === "最小化窗口" &&
+            (controlLabels[1] === "最大化窗口" || controlLabels[1] === "还原窗口") &&
+            controlLabels[2] === "关闭窗口" &&
+            topbar?.classList.contains("has-window-controls"),
+        )
+      : controls === null && !topbar?.classList.contains("has-window-controls");
+    requireCheck(
+      "window_controls_presence",
+      windowControlsCorrect,
+      `window controls did not match ${expectedPlatform}`,
+    );
+    const railPanelIcon = buttonByLabel("收起全局导航")?.querySelector("svg");
+    window.dispatchEvent(keyEvent("k", { code: "KeyK", metaKey: true }));
+    const panelPalette = await waitFor(
+      () => document.querySelector(".command-palette [role=\"dialog\"]"),
+      3000,
+      "command palette for panel icon",
+    );
+    await microtasks(6);
+    const navToggleOption = Array.from(
+      panelPalette.querySelectorAll('[role="option"]'),
+    ).find((option) => (option.textContent || "").includes("切换全局导航"));
+    const palettePanelIcon = navToggleOption?.querySelector("svg");
+    requireCheck(
+      "panel_left_icon",
+      isPanelLeftIcon(railPanelIcon) && isPanelLeftIcon(palettePanelIcon),
+      "rail and command palette did not share the arrowless panel-left icon",
+    );
+    window.dispatchEvent(keyEvent("Escape", { code: "Escape" }));
+    await waitFor(
+      () => !document.querySelector(".command-palette"),
+      3000,
+      "command palette close after panel icon check",
+    );
 
     const todoNav = navButton("待办");
     await waitFor(() => todoNav && !todoNav.disabled, 10000, "Todo navigation button");
@@ -404,7 +500,6 @@ void (async () => {
     );
     progress("drag-selection-check-passed");
 
-    const workbench = () => document.querySelector(".workbench");
     if (workbench().classList.contains("nav-collapsed")) {
       clickButton("展开全局导航");
       await waitFor(() => !workbench().classList.contains("nav-collapsed"), 3000, "navigation expansion");

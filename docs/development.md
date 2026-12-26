@@ -244,7 +244,7 @@ WebView 烟测是显式 opt-in 的 Wails 应用内脚本：
 make webview-smoke
 ```
 
-脚本只在 `FLANKER_WEBVIEW_SMOKE=1` 时注入；它使用临时 `FLANKER_DATA_DIR` 与临时 WebView profile，通过真实 WKWebView/WebView2 执行中文输入组合保护、Quick Create、真实标签筛选、pointer/drag/selection 事件链、快捷键、全局导航与设置分类栏收起持久化、窄屏设置栏/模态框/命令面板 `Esc`、滚动和 390px 缩放无水平溢出的检查，并在结束或失败时恢复原 localStorage 偏好。Go 侧要求 18 项必需检查全部存在且为 true；watchdog 在 OnStartup 启动，脚本有外部超时和临时 profile/data 清理。测试细节、CI 诊断与人工烟测清单见 [webview-smoke.md](webview-smoke.md)。
+脚本只在 `FLANKER_WEBVIEW_SMOKE=1` 时注入；它使用临时 `FLANKER_DATA_DIR` 与临时 WebView profile，通过真实 WKWebView/WebView2 执行平台壳与品牌显隐、分栏图标与 Windows 窗口控件存在性、中文输入组合保护、Quick Create、真实标签筛选、pointer/drag/selection 事件链、快捷键、全局导航与设置分类栏收起持久化、窄屏设置栏/模态框/命令面板 `Esc`、滚动和 390px 缩放无水平溢出的检查，并在结束或失败时恢复原 localStorage 偏好。Go 侧要求 22 项必需检查全部存在且为 true；watchdog 在 OnStartup 启动，脚本有外部超时和临时 profile/data 清理。测试细节、CI 诊断与人工烟测清单见 [webview-smoke.md](webview-smoke.md)。
 
 ## 发布与安全
 

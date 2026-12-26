@@ -29,6 +29,10 @@ const (
 
 var webViewSmokeRequiredChecks = []string{
 	"connection_ready",
+	"platform_shell",
+	"platform_brand_visibility",
+	"panel_left_icon",
+	"window_controls_presence",
 	"composition_guard",
 	"quick_create_unicode",
 	"tag_filter",

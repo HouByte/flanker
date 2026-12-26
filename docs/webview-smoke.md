@@ -40,26 +40,30 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 
 脚本在当前真实 WebView 中检查：
 
-必需检查集合如下，共 18 项：
+必需检查集合如下，共 22 项：
 
 1. `connection_ready`：本地核心连接就绪。
-2. `composition_guard`：中文输入组合期间按 Enter 不创建 Todo。
-3. `quick_create_unicode`：组合结束后 Quick Create 创建中文 Todo 和 `#标签`，并清空输入。
-4. `tag_filter`：用真实 `#冒烟` 标签筛选 Todo、验证结果并清除筛选。
-5. `drag_pointer_selection`：验证 WebView 的 pointer、drag 和文本 Selection/Range 事件链路（产品暂时没有拖拽排序，但事件链不能静默跳过）。
-6. `nav_collapse_persistence`：全局导航收起状态持久化。
-7. `settings_pane_persistence`：设置分类栏收起/展开状态跨关闭与重开设置保持，并校验当前可用导航只包含「待办」、设置分类只包含「常规」，且设置页为单列并展示 MCP 开关与 API Key。
-8. `shortcut_meta_k`：`⌘K` 打开命令面板。
-9. `shortcut_ctrl_k`：`Ctrl+K` 打开命令面板。
-10. `shortcut_meta_comma`：`⌘,` 打开设置。
-11. `shortcut_ctrl_comma`：`Ctrl+,` 打开设置。
-12. `command_palette_escape`：命令面板由 `Esc` 关闭。
-13. `dialog_escape`：标签管理模态对话框接收焦点并由 `Esc` 关闭。
-14. `scrolling`：创建足够条目后滚动 Todo 工作区，确认滚动位置改变。
-15. `window_resize`：`WindowSetSize(390, 700)` 必须存在并生效，确认窗口缩到 390px、导航为窄屏状态、rail 宽度不超过 61px；缺失 API 直接失败。
-16. `responsive_390_no_overflow`：390px 下页面无水平溢出且 rail 宽度受约束。
-17. `settings_pane_escape`：390px 窄屏下设置分类栏以覆盖层打开，`Esc` 关闭面板并移除遮罩。
-18. `preferences_restored`：脚本开始前保存 `flanker.workbench.preferences.v1` 原始值，结束或失败后恢复并校验。
+2. `platform_shell`：`Environment()` 返回的平台与工作台 `data-platform` 壳一致，只接受 macOS 或 Windows 桌面宿主。
+3. `platform_brand_visibility`：macOS 隐藏 F 与 Flanker 品牌，Windows 在展开态保留品牌。
+4. `panel_left_icon`：全局导航收起/展开按钮与命令面板的分栏操作使用同一个无箭头 `panel-left` 图标且不旋转。
+5. `window_controls_presence`：仅 Windows 渲染最小化、最大化/还原和关闭三枚 SVG 窗口按钮；macOS 不渲染。
+6. `composition_guard`：中文输入组合期间按 Enter 不创建 Todo。
+7. `quick_create_unicode`：组合结束后 Quick Create 创建中文 Todo 和 `#标签`，并清空输入。
+8. `tag_filter`：用真实 `#冒烟` 标签筛选 Todo、验证结果并清除筛选。
+9. `drag_pointer_selection`：验证 WebView 的 pointer、drag 和文本 Selection/Range 事件链路（产品暂时没有拖拽排序，但事件链不能静默跳过）。
+10. `nav_collapse_persistence`：全局导航收起状态持久化。
+11. `settings_pane_persistence`：设置分类栏收起/展开状态跨关闭与重开设置保持，并校验当前可用导航只包含「待办」、设置分类只包含「常规」，且设置页为单列并展示 MCP 开关与 API Key。
+12. `shortcut_meta_k`：`⌘K` 打开命令面板。
+13. `shortcut_ctrl_k`：`Ctrl+K` 打开命令面板。
+14. `shortcut_meta_comma`：`⌘,` 打开设置。
+15. `shortcut_ctrl_comma`：`Ctrl+,` 打开设置。
+16. `command_palette_escape`：命令面板由 `Esc` 关闭。
+17. `dialog_escape`：标签管理模态对话框接收焦点并由 `Esc` 关闭。
+18. `scrolling`：创建足够条目后滚动 Todo 工作区，确认滚动位置改变。
+19. `window_resize`：`WindowSetSize(390, 700)` 必须存在并生效，确认窗口缩到 390px、导航为窄屏状态、rail 宽度不超过 61px；缺失 API 直接失败。
+20. `responsive_390_no_overflow`：390px 下页面无水平溢出且 rail 宽度受约束。
+21. `settings_pane_escape`：390px 窄屏下设置分类栏以覆盖层打开，`Esc` 关闭面板并移除遮罩。
+22. `preferences_restored`：脚本开始前保存 `flanker.workbench.preferences.v1` 原始值，结束或失败后恢复并校验。
 
 测试用临时数据目录可能包含新建 Todo，但不会写入生产 Workspace。
 
@@ -84,4 +88,7 @@ CI 在 `macos-15-intel` 和 `windows-latest` 分别执行原生 Wails 构建与�
 - 在系统浅色/深色外观之间切换，确认界面实时跟随且无残留暗色/亮色表面。
 - 开启系统“减少动态效果”，确认过渡和其他动效降级，界面无阻塞。
 - 使用键盘 Tab/Shift+Tab 走完 Todo 创建、检查器、完成、撤销、标签弹窗和命令面板，确认焦点可见、焦点不丢失。
+- 在 macOS WKWebView 上确认原生红绿灯与分栏按钮在展开、60px 收起和 390px 窄屏下始终位于同一行且不重叠，并确认原有关闭后保留 Dock 图标的行为。
+- 在 Windows WebView2 上确认无标题栏窗口仍保留 DWM 圆角、阴影和 1px 外轮廓，边缘可缩放，顶栏空白区可拖动和双击最大化/还原，右上角按钮可最小化、最大化/还原并关闭到托盘；Win+方向键、Win+Z 和拖边贴靠保持可用。
+- 在浅色、深色和跟随系统三种主题下缩放或最大化窗口，确认 WebView 背景同步且不闪白边；在 100%/150%/200% DPI 下检查窗口按钮、标题和操作不重叠。
 - 在真实 Windows WebView2 和 macOS WKWebView 窗口上确认 390px 最小宽度、标题栏/关闭按钮和临时 profile 清理；真实 Windows 实机行为不能仅由 macOS 本地烟测替代。
