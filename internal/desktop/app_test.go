@@ -294,7 +294,7 @@ func TestWebViewSmokeIsOptInAndReportsChecks(t *testing.T) {
 	if !report.OK ||
 		len(report.Checks) != len(webViewSmokeRequiredChecks) ||
 		!report.Checks["composition_guard"] ||
-		!report.Checks["settings_pane_persistence"] ||
+		!report.Checks["settings_pane_fixed"] ||
 		!report.Checks["settings_pane_escape"] {
 		t.Fatalf("report = %+v", report)
 	}
