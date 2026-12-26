@@ -75,11 +75,11 @@ New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $artifact) | Out-Null
 Remove-Item -LiteralPath $artifact -Force -ErrorAction SilentlyContinue
 try {
-    & $candle -nologo -arch x64 "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-out=$wixObj" $wixSource
+    & $candle -nologo -arch x64 "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" -out $wixObj $wixSource
     if ($LASTEXITCODE -ne 0) {
         throw "candle failed with exit code $LASTEXITCODE"
     }
-    & $light -nologo "-out=$artifact" $wixObj
+    & $light -nologo -out $artifact $wixObj
     if ($LASTEXITCODE -ne 0) {
         throw "light failed with exit code $LASTEXITCODE"
     }
