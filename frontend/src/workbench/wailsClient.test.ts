@@ -203,7 +203,7 @@ function createHarness(
 
   return {
     bridge: {
-      info: vi.fn(async () => ({ name: "Flanker", version: "0.0.1" })),
+      info: vi.fn(async () => ({ name: "Flanker", version: "0.0.2" })),
       invoke,
       cancel,
       subscribe,
