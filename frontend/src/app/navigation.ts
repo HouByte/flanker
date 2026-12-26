@@ -1,4 +1,5 @@
 import type { IconName } from "../components/Icons";
+import { isDeveloperMode } from "./developerMode";
 
 export const WORKBENCH_VIEWS = [
   {
@@ -62,10 +63,10 @@ export const SETTINGS_CATEGORIES = [
   },
   {
     id: "models",
-    label: "模型与路由",
+    label: "模型",
     group: "工作空间",
     icon: "cpu",
-    description: "模型提供方、路由与降级策略将在后续版本接入。",
+    description: "模型连接、可用模型与用途槽位",
     available: false,
   },
   {
@@ -132,6 +133,19 @@ export const AVAILABLE_SETTINGS_CATEGORIES = SETTINGS_CATEGORIES.filter(
   (category) => category.available,
 );
 
+export function isSettingsCategoryVisible(
+  category: SettingsCategoryMeta,
+): boolean {
+  if (category.available) {
+    return true;
+  }
+  return category.id === "models" && isDeveloperMode();
+}
+
+export function visibleSettingsCategories(): SettingsCategoryMeta[] {
+  return SETTINGS_CATEGORIES.filter(isSettingsCategoryVisible);
+}
+
 function firstAvailable<T>(items: readonly T[], label: string): T {
   const first = items[0];
   if (!first) {
@@ -173,7 +187,7 @@ export function isAvailableSettingsCategory(
 ): value is SettingsCategory {
   return (
     typeof value === "string" &&
-    AVAILABLE_SETTINGS_CATEGORIES.some((item) => item.id === value)
+    visibleSettingsCategories().some((item) => item.id === value)
   );
 }
 
@@ -185,8 +199,9 @@ export function getWorkbenchView(id: WorkbenchView): WorkbenchViewMeta {
 }
 
 export function getSettingsCategory(id: SettingsCategory): SettingsCategoryMeta {
+  const visible = visibleSettingsCategories();
   return (
-    AVAILABLE_SETTINGS_CATEGORIES.find((item) => item.id === id) ??
-    firstAvailable(AVAILABLE_SETTINGS_CATEGORIES, "settings category")
+    visible.find((item) => item.id === id) ??
+    firstAvailable(visible.length ? visible : AVAILABLE_SETTINGS_CATEGORIES, "settings category")
   );
 }
