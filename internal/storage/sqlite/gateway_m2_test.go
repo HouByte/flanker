@@ -928,8 +928,8 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
 		t.Fatalf("read latest migration version: %v", err)
 	}
-	if latest != 7 {
-		t.Fatalf("latest migration version = %d, want 7", latest)
+	if latest != 8 {
+		t.Fatalf("latest migration version = %d, want 8", latest)
 	}
 }
 
@@ -1017,8 +1017,8 @@ func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 7 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 {
-		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4 5 6 7]", versions)
+	if len(versions) != 8 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 || versions[7] != 8 {
+		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4 5 6 7 8]", versions)
 	}
 	for _, table := range []string{"capability_idempotency", "capability_audit_logs", "ui_event_consumers"} {
 		if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table); got != 1 {
@@ -1066,8 +1066,8 @@ func TestM3MigrationUpgradesEarlyM2Database(t *testing.T) {
 		}
 		versions = append(versions, version)
 	}
-	if len(versions) != 7 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 {
-		t.Fatalf("upgrade versions = %v, want [1 2 3 4 5 6 7]", versions)
+	if len(versions) != 8 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 || versions[7] != 8 {
+		t.Fatalf("upgrade versions = %v, want [1 2 3 4 5 6 7 8]", versions)
 	}
 	columns := map[string]bool{}
 	columnRows, err := db.Reader().QueryContext(ctx, `PRAGMA table_info(ui_event_consumers)`)

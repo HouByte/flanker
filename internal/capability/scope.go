@@ -16,6 +16,10 @@ const (
 	ScopeTagRead Scope = "workspace.tag.read"
 	// ScopeTagWrite permits creating and mutating tags.
 	ScopeTagWrite Scope = "workspace.tag.write"
+	// ScopeModelRead permits reading model connections, bindings, and slot assignments.
+	ScopeModelRead Scope = "workspace.model.read"
+	// ScopeModelWrite permits creating and mutating model connections, bindings, and slots.
+	ScopeModelWrite Scope = "workspace.model.write"
 )
 
 // AllScopes returns every workspace scope defined for the first release.
@@ -27,13 +31,16 @@ func AllScopes() []Scope {
 		ScopeTodoComplete,
 		ScopeTagRead,
 		ScopeTagWrite,
+		ScopeModelRead,
+		ScopeModelWrite,
 	}
 }
 
 // Valid reports whether s is a defined workspace scope.
 func (s Scope) Valid() bool {
 	switch s {
-	case ScopeWorkspaceRead, ScopeTodoRead, ScopeTodoWrite, ScopeTodoComplete, ScopeTagRead, ScopeTagWrite:
+	case ScopeWorkspaceRead, ScopeTodoRead, ScopeTodoWrite, ScopeTodoComplete, ScopeTagRead, ScopeTagWrite,
+		ScopeModelRead, ScopeModelWrite:
 		return true
 	default:
 		return false
