@@ -367,7 +367,7 @@ describe("App workbench shell", () => {
     expect(await screen.findByText("版本 0.0.1")).toBeInTheDocument();
     expect(screen.getByText("围绕任务、知识与执行构建的个人工作台。")).toBeInTheDocument();
     expect(info).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Apache License 2.0")).toBeInTheDocument();
+    expect(screen.getByText("MIT License")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "打开项目主页" }));
     await waitFor(() =>

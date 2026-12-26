@@ -76,6 +76,6 @@ flowchart TB
 
 ## 许可
 
-本项目基于 [Apache License 2.0](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。
 
-第三方依赖及内置上游技能保留各自许可；仓库内直接包含的第三方运行时和技能许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。Apache-2.0 不授予 Flanker 名称、商标或 Logo 的使用权。
+第三方依赖及内置上游技能保留各自许可；仓库内直接包含的第三方运行时和技能许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。MIT License 不授予 Flanker 名称、商标或 Logo 的使用权。

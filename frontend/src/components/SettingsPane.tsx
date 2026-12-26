@@ -664,7 +664,7 @@ const ABOUT_LINKS = [
   {
     id: "license",
     title: "开源许可",
-    description: "Flanker 使用 Apache License 2.0 开源。",
+    description: "Flanker 使用 MIT License 开源。",
     url: "https://github.com/HouByte/flanker/blob/main/LICENSE",
   },
   {
@@ -748,7 +748,7 @@ function AboutSettings({
           </div>
           <div className="about-fact">
             <dt>开源许可</dt>
-            <dd>Apache License 2.0</dd>
+            <dd>MIT License</dd>
           </div>
           <div className="about-fact">
             <dt>版权</dt>
