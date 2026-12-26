@@ -1,14 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   isDeveloperMode,
-  setDeveloperMode,
+  toggleDeveloperMode,
 } from "./app/developerMode";
 import {
   AVAILABLE_WORKBENCH_VIEWS,
@@ -41,7 +34,7 @@ import {
 import { GlobalRail } from "./components/GlobalRail";
 import { SettingsContent, SettingsPane } from "./components/SettingsPane";
 import { ToastRegion, type ToastItem } from "./components/Toast";
-import { Topbar, type PanelToggle } from "./components/Topbar";
+import { Topbar } from "./components/Topbar";
 import { WindowControls } from "./components/WindowControls";
 import { TodoInspector } from "./todo/TodoInspector";
 import { TodoWorkbench } from "./todo/TodoWorkbench";
@@ -70,13 +63,6 @@ function fallbackConnectionError(error: unknown): WorkbenchError {
   );
 }
 
-function updatePreferences(
-  setter: Dispatch<SetStateAction<WorkbenchPreferences>>,
-  patch: Partial<WorkbenchPreferences>,
-) {
-  setter((current) => ({ ...current, ...patch }));
-}
-
 export function App({
   client = wailsClient,
   windowChrome: chrome = defaultWindowChrome,
@@ -100,7 +86,7 @@ export function App({
     initialPlatform ?? null,
   );
   const [windowMaximised, setWindowMaximised] = useState(false);
-  const [developerMode, setDeveloperModeState] = useState(() => isDeveloperMode());
+  const [, setDeveloperModeState] = useState(() => isDeveloperMode());
 
   const isNarrow = useMediaQuery("(max-width: 720px)");
   const isWide = useMediaQuery("(min-width: 1341px)");
@@ -108,7 +94,6 @@ export function App({
   const toastSequenceRef = useRef(0);
   const toastTimersRef = useRef<number[]>([]);
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
-  const panelToggleRef = useRef<HTMLButtonElement>(null);
   const overlayReturnFocusRef = useRef<HTMLElement | null>(null);
   const overlayWasOpenRef = useRef(false);
   const todoInspectorReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -159,6 +144,31 @@ export function App({
   useEffect(() => {
     savePreferences(preferences);
   }, [preferences]);
+
+  useEffect(() => {
+    const handleDeveloperShortcut = (event: KeyboardEvent) => {
+      if (
+        event.code !== "KeyD" ||
+        !event.altKey ||
+        !event.shiftKey ||
+        !(event.metaKey || event.ctrlKey)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      const enabled = toggleDeveloperMode();
+      setDeveloperModeState(enabled);
+      if (!enabled) {
+        setPreferences((current) =>
+          current.selectedSettingsCategory === "models"
+            ? { ...current, selectedSettingsCategory: DEFAULT_SETTINGS_CATEGORY_ID }
+            : current,
+        );
+      }
+    };
+    window.addEventListener("keydown", handleDeveloperShortcut);
+    return () => window.removeEventListener("keydown", handleDeveloperShortcut);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -279,9 +289,7 @@ export function App({
       if (isNarrow && !settingsOpen) {
         const active = document.activeElement;
         overlayReturnFocusRef.current =
-          active instanceof HTMLElement && active !== document.body
-            ? active
-            : panelToggleRef.current;
+          active instanceof HTMLElement && active !== document.body ? active : null;
         paletteReturnFocusRef.current = null;
       }
       setAccountMenuOpen(false);
@@ -345,23 +353,6 @@ export function App({
   const hideWindowToTray = useCallback(() => {
     chrome.hideToTray();
   }, [chrome]);
-
-  const toggleSettingsPane = useCallback(() => {
-    setPreferences((current) => ({
-      ...current,
-      settingsCollapsed: !current.settingsCollapsed,
-    }));
-  }, []);
-
-  const toggleSettingsPanel = useCallback(() => {
-    if (!settingsOpen) {
-      return;
-    }
-    if (isNarrow) {
-      overlayReturnFocusRef.current = panelToggleRef.current;
-    }
-    toggleSettingsPane();
-  }, [isNarrow, settingsOpen, toggleSettingsPane]);
 
   const selectSettingsCategory = useCallback((category: SettingsCategory) => {
     if (!isAvailableSettingsCategory(category)) {
@@ -480,8 +471,8 @@ export function App({
         closeTodoInspector();
         return;
       }
-      if (isNarrow && settingsOpen && !preferences.settingsCollapsed) {
-        setPreferences((current) => ({ ...current, settingsCollapsed: true }));
+      if (isNarrow && settingsOpen) {
+        returnToWorkbench();
       }
     };
 
@@ -493,7 +484,7 @@ export function App({
     isNarrow,
     openSettings,
     paletteOpen,
-    preferences.settingsCollapsed,
+    returnToWorkbench,
     settingsOpen,
     showTodoInspectorOverlay,
   ]);
@@ -506,8 +497,8 @@ export function App({
     ? `${workspaceName} / 设置`
     : `${workspaceName} / 工作台`;
 
-  const showSettingsPane = settingsOpen && !preferences.settingsCollapsed;
-  const showOverlay = isNarrow && showSettingsPane;
+  const showSettingsPane = settingsOpen;
+  const showOverlay = isNarrow && settingsOpen;
 
   useEffect(() => {
     if (showOverlay) {
@@ -521,19 +512,11 @@ export function App({
     const recorded = overlayReturnFocusRef.current;
     overlayReturnFocusRef.current = null;
     const target =
-      recorded && recorded.isConnected ? recorded : panelToggleRef.current;
+      recorded && recorded.isConnected
+        ? recorded
+        : document.querySelector<HTMLElement>(".rail-account");
     target?.focus();
   }, [showOverlay]);
-
-  let panelToggle: PanelToggle | undefined;
-  if (settingsOpen) {
-    panelToggle = {
-      controlsId: "settings-pane",
-      expanded: !preferences.settingsCollapsed,
-      label: preferences.settingsCollapsed ? "展开设置分类栏" : "收起设置分类栏",
-      onToggle: toggleSettingsPanel,
-    };
-  }
 
   const shellClasses = ["workbench"];
   if (preferences.navCollapsed) {
@@ -541,6 +524,9 @@ export function App({
   }
   if (isNarrow) {
     shellClasses.push("is-narrow");
+  }
+  if (settingsOpen) {
+    shellClasses.push("settings-shell");
   }
   if (!isNarrow && showSettingsPane) {
     shellClasses.push("has-settings");
@@ -550,7 +536,7 @@ export function App({
   }
 
   const closeOverlay = () => {
-    updatePreferences(setPreferences, { settingsCollapsed: true });
+    returnToWorkbench();
   };
 
   const paletteCommands: CommandPaletteCommand[] = [
@@ -590,31 +576,7 @@ export function App({
             run: toggleNav,
           },
         ]),
-    ...(settingsOpen
-      ? [
-          {
-            id: "toggle-settings",
-            label: "切换设置分类栏",
-            group: "布局",
-            icon: "settings" as const,
-            keywords: "设置 分类 侧栏 收起 展开",
-            run: toggleSettingsPanel,
-          },
-        ]
-      : []),
   ];
-
-  const changeDeveloperMode = useCallback((enabled: boolean) => {
-    setDeveloperMode(enabled);
-    setDeveloperModeState(enabled);
-    if (!enabled) {
-      setPreferences((current) =>
-        current.selectedSettingsCategory === "models"
-          ? { ...current, selectedSettingsCategory: DEFAULT_SETTINGS_CATEGORY_ID }
-          : current,
-      );
-    }
-  }, []);
 
   const windowControls =
     windowPlatform === "windows" ? (
@@ -631,21 +593,23 @@ export function App({
       className={shellClasses.join(" ")}
       data-platform={windowPlatform ?? undefined}
     >
-      <GlobalRail
-        session={session}
-        connection={connection}
-        activeView={activeView}
-        settingsOpen={settingsOpen}
-        navCollapsed={preferences.navCollapsed}
-        forceCompact={isNarrow}
-        hideBrand={windowPlatform === "macos"}
-        todoIncompleteCount={todo.incompleteCount}
-        accountMenuOpen={accountMenuOpen}
-        onAccountMenuOpenChange={setAccountMenuOpen}
-        onToggleNav={toggleNav}
-        onSelectView={navigateToView}
-        onOpenSettings={() => openSettings()}
-      />
+      {!settingsOpen && (
+        <GlobalRail
+          session={session}
+          connection={connection}
+          activeView={activeView}
+          settingsOpen={settingsOpen}
+          navCollapsed={preferences.navCollapsed}
+          forceCompact={isNarrow}
+          hideBrand={windowPlatform === "macos"}
+          todoIncompleteCount={todo.incompleteCount}
+          accountMenuOpen={accountMenuOpen}
+          onAccountMenuOpenChange={setAccountMenuOpen}
+          onToggleNav={toggleNav}
+          onSelectView={navigateToView}
+          onOpenSettings={() => openSettings()}
+        />
+      )}
 
       {settingsOpen && (
         <SettingsPane
@@ -654,11 +618,7 @@ export function App({
           selectedCategory={selectedSettingsCategory}
           onSelectCategory={selectSettingsCategory}
           onReturn={returnToWorkbench}
-          onClose={
-            isNarrow && showSettingsPane
-              ? () => updatePreferences(setPreferences, { settingsCollapsed: true })
-              : undefined
-          }
+          onClose={isNarrow && settingsOpen ? returnToWorkbench : undefined}
         />
       )}
 
@@ -667,16 +627,10 @@ export function App({
           breadcrumb={topbarBreadcrumb}
           title={topbarTitle}
           connection={connection}
-          panelToggle={panelToggle}
-          panelToggleRef={panelToggleRef}
+          hideHeading={settingsOpen}
           windowControls={windowControls}
           onToggleMaximise={
             windowPlatform === "windows" ? toggleMaximiseWindow : undefined
-          }
-          returnAction={
-            settingsOpen && preferences.settingsCollapsed
-              ? { label: "返回工作台", onClick: returnToWorkbench }
-              : undefined
           }
           onOpenPalette={openPalette}
         />
@@ -688,8 +642,6 @@ export function App({
               notify={showToast}
               theme={preferences.theme}
               onThemeChange={changeTheme}
-              developerMode={developerMode}
-              onDeveloperModeChange={changeDeveloperMode}
             />
           ) : (
             <TodoWorkbench

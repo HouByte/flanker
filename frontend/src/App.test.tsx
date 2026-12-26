@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { setDeveloperMode } from "./app/developerMode";
 import { PREFERENCES_STORAGE_KEY } from "./app/preferences";
 import type {
   WindowChrome,
@@ -303,6 +304,10 @@ async function openSettingsFromAccountMenu() {
   return document.getElementById("settings-pane") as HTMLElement;
 }
 
+afterEach(() => {
+  setDeveloperMode(false);
+});
+
 describe("App workbench shell", () => {
   it("renders Todo as the only released primary view and keeps real session data", async () => {
     const { client, emitConnection } = createClient();
@@ -530,12 +535,11 @@ describe("App workbench shell", () => {
       expect(stored.selectedSettingsCategory).toBe("general");
       expect(stored.navCollapsed).toBe(true);
       expect(stored.conversationCollapsed).toBe(true);
-      expect(stored.settingsCollapsed).toBe(true);
+      expect(stored.settingsCollapsed).toBeUndefined();
     });
 
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(screen.getByRole("heading", { level: 1, name: "常规" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "展开设置分类栏" }));
     const settingsPane = document.getElementById("settings-pane") as HTMLElement;
     expect(settingsPane).not.toHaveAttribute("hidden");
     expect(within(settingsPane).getByRole("button", { name: "常规" })).toHaveAttribute(
@@ -550,10 +554,14 @@ describe("App workbench shell", () => {
 
     const settingsPane = await openSettingsFromAccountMenu();
     expect(settingsPane).not.toHaveAttribute("hidden");
+    expect(screen.queryByText("管理")).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "全局导航" })).not.toBeInTheDocument();
+    expect(document.querySelector(".topbar-leading")).toBeNull();
     const visibleCategories = Array.from(
       settingsPane.querySelectorAll(".settings-nav-item"),
     ).map((item) => (item.textContent ?? "").trim());
     expect(visibleCategories).toEqual(["常规", "关于"]);
+    expect(within(settingsPane).queryByText("开发者模式")).not.toBeInTheDocument();
 
     [
       "模型与路由",
@@ -670,31 +678,6 @@ describe("App workbench shell", () => {
     expect(screen.queryByText(/帮助中心尚未接入/)).not.toBeInTheDocument();
   });
 
-  it("persists settings pane collapse across closing and reopening settings", async () => {
-    render(<App client={createClient().client} />);
-    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
-
-    fireEvent.keyDown(window, { key: ",", metaKey: true });
-    let settingsPane = document.getElementById("settings-pane") as HTMLElement;
-    expect(settingsPane).not.toHaveAttribute("hidden");
-
-    fireEvent.click(screen.getByRole("button", { name: "收起设置分类栏" }));
-    expect(settingsPane).toHaveAttribute("hidden");
-    expect(readStoredPreferences().settingsCollapsed).toBe(true);
-
-    fireEvent.click(screen.getByRole("button", { name: "返回工作台" }));
-    expect(document.getElementById("settings-pane")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "待办" })).toBeInTheDocument();
-
-    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-    settingsPane = document.getElementById("settings-pane") as HTMLElement;
-    expect(settingsPane).toHaveAttribute("hidden");
-    expect(screen.getByRole("button", { name: "展开设置分类栏" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "展开设置分类栏" }));
-    expect(settingsPane).not.toHaveAttribute("hidden");
-    expect(readStoredPreferences().settingsCollapsed).toBe(false);
-  });
-
   it("reveals MCP connection actions only when enabled and copies a setup prompt", async () => {
     const { client, settings, setFeatureEnabled, rotateFeatureKey, copyText } = createClient();
     render(<App client={client} />);
@@ -789,6 +772,35 @@ describe("App workbench shell", () => {
     expect(readStoredPreferences().theme).toBe("system");
   });
 
+  it("reveals unreleased settings only through the hidden runtime shortcut", async () => {
+    render(<App client={createClient().client} />);
+    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+    const settingsPane = await openSettingsFromAccountMenu();
+
+    expect(within(settingsPane).queryByRole("button", { name: "模型" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, {
+      key: "d",
+      code: "KeyD",
+      metaKey: true,
+      altKey: true,
+      shiftKey: true,
+    });
+    await waitFor(() => {
+      expect(within(settingsPane).getByRole("button", { name: "模型" })).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, {
+      key: "d",
+      code: "KeyD",
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: true,
+    });
+    await waitFor(() => {
+      expect(within(settingsPane).queryByRole("button", { name: "模型" })).not.toBeInTheDocument();
+    });
+  });
+
   it("limits the command palette to released pages, settings and layout controls", async () => {
     render(<App client={createClient().client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
@@ -832,7 +844,7 @@ describe("App workbench shell", () => {
     expect(screen.getByRole("button", { name: "展开全局导航" })).toBeInTheDocument();
   });
 
-  it("scopes layout commands to the active context and keeps settings navigation available", async () => {
+  it("removes settings collapse from the layout command palette", async () => {
     render(<App client={createClient().client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
 
@@ -840,22 +852,17 @@ describe("App workbench shell", () => {
     let dialog = await screen.findByRole("dialog", { name: "命令面板" });
     expect(within(dialog).getByRole("option", { name: /切换全局导航/ })).toBeInTheDocument();
     expect(
-      within(dialog).queryByRole("option", { name: /切换设置分类栏/ }),
+      within(dialog).queryByRole("option", { name: /设置.*折叠|切换设置分类栏|收起设置/ }),
     ).not.toBeInTheDocument();
     fireEvent.keyDown(within(dialog).getByRole("combobox"), { key: "Escape" });
 
     fireEvent.keyDown(window, { key: ",", metaKey: true });
+    expect(document.getElementById("settings-pane")).not.toHaveAttribute("hidden");
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     dialog = await screen.findByRole("dialog", { name: "命令面板" });
-    const input = within(dialog).getByRole("combobox");
-    const toggleSettings = within(dialog).getByRole("option", {
-      name: /切换设置分类栏/,
-    });
-    expect(toggleSettings).toBeInTheDocument();
-    fireEvent.change(input, { target: { value: "切换设置分类栏" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(document.getElementById("settings-pane")).toHaveAttribute("hidden");
-    expect(readStoredPreferences().settingsCollapsed).toBe(true);
+    expect(
+      within(dialog).queryByRole("option", { name: /设置.*折叠|切换设置分类栏|收起设置/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("uses narrow settings overlays with focus trapping, focus return and Escape", async () => {
@@ -869,7 +876,7 @@ describe("App workbench shell", () => {
       const settingsPane = document.getElementById("settings-pane") as HTMLElement;
       expect(settingsPane).not.toHaveAttribute("hidden");
       expect(screen.getByTestId("pane-scrim")).toBeInTheDocument();
-      const closeSettings = screen.getByRole("button", { name: "关闭设置分类栏" });
+      const closeSettings = screen.getByRole("button", { name: "关闭设置" });
       expect(closeSettings).toHaveFocus();
 
       const lastSetting = within(settingsPane).getByRole("button", { name: "关于" });
@@ -877,23 +884,18 @@ describe("App workbench shell", () => {
       fireEvent.keyDown(lastSetting, { key: "Tab" });
       expect(closeSettings).toHaveFocus();
 
-      fireEvent.click(screen.getByRole("button", { name: "账户与设置：Lin Chen" }));
-      const menu = screen.getByRole("menu", { name: "账户菜单" });
-      expect(within(menu).getByRole("menuitem", { name: /设置/ })).toBeInTheDocument();
-      expect(within(menu).queryByText(/帮助/)).not.toBeInTheDocument();
-      fireEvent.keyDown(menu, { key: "Escape" });
-      expect(screen.getByTestId("pane-scrim")).toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: "全局导航" })).not.toBeInTheDocument();
 
       fireEvent.keyDown(window, { key: "Escape" });
-      expect(settingsPane).toHaveAttribute("hidden");
+      expect(document.getElementById("settings-pane")).toBeNull();
       expect(screen.queryByTestId("pane-scrim")).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "展开设置分类栏" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "账户与设置：Lin Chen" })).toHaveFocus();
 
-      fireEvent.click(screen.getByRole("button", { name: "展开设置分类栏" }));
-      expect(settingsPane).not.toHaveAttribute("hidden");
-      expect(screen.getByRole("button", { name: "关闭设置分类栏" })).toHaveFocus();
+      fireEvent.keyDown(window, { key: ",", metaKey: true });
+      expect(document.getElementById("settings-pane")).not.toHaveAttribute("hidden");
+      expect(screen.getByRole("button", { name: "关闭设置" })).toHaveFocus();
       fireEvent.click(screen.getByTestId("pane-scrim"));
-      expect(settingsPane).toHaveAttribute("hidden");
+      expect(document.getElementById("settings-pane")).toBeNull();
       expect(screen.queryByTestId("pane-scrim")).not.toBeInTheDocument();
     } finally {
       restoreMatchMedia();

@@ -46,14 +46,13 @@ describe("workbench preferences", () => {
       theme: "dark",
       navCollapsed: false,
       conversationCollapsed: true,
-      settingsCollapsed: false,
       activeView: "todos",
       selectedSettingsCategory: "general",
       previousWorkbenchView: "todos",
     });
   });
 
-  it("migrates old persisted views and categories without losing collapse flags", () => {
+  it("migrates old persisted views and categories while ignoring removed settings collapse state", () => {
     window.localStorage.setItem(
       PREFERENCES_STORAGE_KEY,
       JSON.stringify({
@@ -71,7 +70,6 @@ describe("workbench preferences", () => {
       theme: "system",
       navCollapsed: true,
       conversationCollapsed: true,
-      settingsCollapsed: true,
       activeView: "todos",
       selectedSettingsCategory: "general",
       previousWorkbenchView: "todos",
@@ -102,7 +100,6 @@ describe("workbench preferences", () => {
       theme: "light",
       navCollapsed: true,
       conversationCollapsed: true,
-      settingsCollapsed: true,
       activeView: "todos",
       selectedSettingsCategory: "general",
       previousWorkbenchView: "todos",

@@ -17,6 +17,7 @@ import (
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/model"
+	"github.com/HouByte/flanker/internal/model/provider"
 	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/reminder"
 	"github.com/HouByte/flanker/internal/secret"
@@ -49,28 +50,31 @@ const (
 
 // Options overrides core clocks, event timing, and authorization behavior.
 type Options struct {
-	Clock              platform.Clock
-	IDs                platform.Generator
-	Logger             *slog.Logger
-	Scopes             gateway.ScopeResolver
-	EventMergeWindow   time.Duration
-	OutboxPollInterval time.Duration
-	OutboxBatchSize    int
-	ReminderInterval   time.Duration
-	ReminderBatchSize  int
-	ExtraDefinitions   []capability.Definition
+	Clock                platform.Clock
+	IDs                  platform.Generator
+	Logger               *slog.Logger
+	Scopes               gateway.ScopeResolver
+	EventMergeWindow     time.Duration
+	OutboxPollInterval   time.Duration
+	OutboxBatchSize      int
+	ReminderInterval     time.Duration
+	ReminderBatchSize    int
+	ExtraDefinitions     []capability.Definition
+	Secrets              secret.Store
+	ModelProviderOptions []provider.Option
 }
 
 // Core owns the local database, capability gateway, event dispatcher, and reminder scheduler.
 type Core struct {
-	db        *sqlite.DB
-	principal identity.Principal
-	gateway   *gateway.Gateway
-	outbox    *sqlite.OutboxStore
-	merger    *eventstream.Merger
-	scanner   *reminder.Scanner
-	logger    *slog.Logger
-	clock     platform.Clock
+	db            *sqlite.DB
+	principal     identity.Principal
+	gateway       *gateway.Gateway
+	outbox        *sqlite.OutboxStore
+	merger        *eventstream.Merger
+	scanner       *reminder.Scanner
+	logger        *slog.Logger
+	clock         platform.Clock
+	modelProvider *provider.Service
 
 	pollInterval     time.Duration
 	outboxBatchSize  int
@@ -161,7 +165,12 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	tagService := todo.NewTagService(tagStore, options.IDs, options.Clock)
 	linkService := todo.NewLinkService(todoStore, todoStore, options.IDs, options.Clock)
 	statusLabelService := todo.NewStatusLabelService(todoStore, options.IDs, options.Clock)
-	modelService := model.NewService(modelStore, secret.NewMemoryStore(), options.IDs, options.Clock)
+	secrets := options.Secrets
+	if secrets == nil {
+		secrets = secret.NewKeyringStore()
+	}
+	modelProvider := provider.NewService(modelStore, secrets, options.IDs, options.Clock, options.ModelProviderOptions...)
+	modelService := model.NewService(modelStore, secrets, options.IDs, options.Clock, model.WithProviderOperations(modelProvider, modelProvider))
 	definitions := todo.CapabilityDefinitions(todoService, tagService, linkService, statusLabelService)
 	definitions = append(definitions, model.CapabilityDefinitions(modelService)...)
 	definitions = append(definitions, options.ExtraDefinitions...)
@@ -186,10 +195,19 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		scanner:          reminder.NewScanner(reminderStore, options.Clock, options.ReminderBatchSize),
 		logger:           options.Logger,
 		clock:            options.Clock,
+		modelProvider:    modelProvider,
 		pollInterval:     options.OutboxPollInterval,
 		outboxBatchSize:  options.OutboxBatchSize,
 		reminderInterval: options.ReminderInterval,
 	}, nil
+}
+
+// ModelRuntime exposes the internal model runtime bridge for Agent integration.
+func (c *Core) ModelRuntime() *provider.Service {
+	if c == nil {
+		return nil
+	}
+	return c.modelProvider
 }
 
 // Start rebuilds reminders and launches the outbox dispatcher and reminder loop.

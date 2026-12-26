@@ -54,6 +54,8 @@ const (
 	FormatAnthropic = "anthropic"
 	// FormatGemini is the Gemini native format.
 	FormatGemini = "gemini"
+	// FormatOllama is the Ollama native chat format.
+	FormatOllama = "ollama"
 	// FormatEmbedding is the embeddings format.
 	FormatEmbedding = "embedding"
 )
@@ -82,6 +84,12 @@ type Model struct {
 	Capabilities      []string
 	NativeFormats     []string
 	RecommendedFormat string
+	Available         bool
+	SupportsTools     bool
+	SupportsStream    bool
+	SupportsVision    bool
+	ContextWindow     int
+	MaxOutputTokens   int
 }
 
 // Provider is one built-in model provider.
@@ -117,11 +125,33 @@ func chatModel(id, name, family string, capabilities ...string) Model {
 	}
 }
 
+func chatAndAnthropicModel(id, name, family string, capabilities ...string) Model {
+	return Model{
+		ID:                id,
+		Name:              name,
+		Family:            family,
+		Capabilities:      capabilities,
+		NativeFormats:     []string{FormatChat, FormatAnthropic},
+		RecommendedFormat: FormatChat,
+	}
+}
+
+func ollamaModel(id, name, family string) Model {
+	return Model{
+		ID:                id,
+		Name:              name,
+		Family:            family,
+		Capabilities:      []string{CapabilityText},
+		NativeFormats:     []string{FormatOllama, FormatChat},
+		RecommendedFormat: FormatOllama,
+	}
+}
+
 func catalog() []Provider {
 	return []Provider{
 		{
 			Key: "deepseek", Name: "深度求索", Domain: "deepseek.com", Group: GroupRecommended, Mark: "深",
-			Description: "DeepSeek 官方 API，支持对话、视觉理解与向量模型。", KeyRequired: true,
+			Description: "DeepSeek 官方 API，支持对话与视觉理解。", KeyRequired: true,
 			Variants: []Variant{{
 				Key: "standard", Label: "按量付费",
 				Protocols: []Protocol{
@@ -130,10 +160,8 @@ func catalog() []Provider {
 				},
 			}},
 			Models: []Model{
-				chatModel("deepseek-v4.1-flash", "DeepSeek-V4.1-Flash", "deepseek", CapabilityText),
-				chatModel("deepseek-v4.1-pro", "DeepSeek-V4.1-Pro", "deepseek", CapabilityText),
-				chatModel("deepseek-embedding-v2", "DeepSeek-Embedding-V2", "embedding", CapabilityEmbedding),
-				chatModel("deepseek-vl-v3", "DeepSeek-VL-V3", "vision", CapabilityText, CapabilityImage),
+				chatAndAnthropicModel("deepseek-flash", "DeepSeek Flash", "deepseek", CapabilityText, CapabilityImage),
+				chatAndAnthropicModel("deepseek-v4-pro", "DeepSeek V4 Pro", "deepseek", CapabilityText),
 			},
 		},
 		{
@@ -144,9 +172,10 @@ func catalog() []Provider {
 				Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://maas.qianwenaiapi.com/compatible-mode/v1")},
 			}},
 			Models: []Model{
-				chatModel("qwen4-max", "Qwen4 Max", "qwen", CapabilityText),
-				chatModel("qwen3.8-omni-flash", "Qwen3.8 Omni Flash", "qwen", CapabilityText, CapabilityImage),
-				chatModel("qwen3.6-plus", "Qwen3.6 Plus", "qwen", CapabilityText),
+				chatModel("qwen4-max", "Qwen4 Max", "qwen", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("qwen3.7-plus", "Qwen3.7 Plus", "qwen", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("qwen3.8-flash", "Qwen3.8 Flash", "qwen", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("qwen3.8-omni-flash", "Qwen3.8 Omni Flash", "qwen", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
 			},
 		},
 		{
@@ -163,8 +192,9 @@ func catalog() []Provider {
 				},
 			},
 			Models: []Model{
-				chatModel("kimi-k3.2", "Kimi K3.2", "kimi", CapabilityText),
-				chatModel("kimi-k3.2-flash", "Kimi K3.2 Flash", "kimi", CapabilityText),
+				chatModel("kimi-k3.1-pro", "Kimi K3.1 Pro", "kimi", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed", "kimi", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("kimi-k3", "Kimi K3", "kimi", CapabilityText, CapabilityImage, CapabilityVideo),
 			},
 		},
 		{
@@ -181,9 +211,10 @@ func catalog() []Provider {
 				},
 			},
 			Models: []Model{
-				chatModel("glm-6", "GLM-6", "glm", CapabilityText),
-				chatModel("glm-6v", "GLM-6V", "glm", CapabilityText, CapabilityImage),
-				chatModel("embedding-4", "Embedding-4", "embedding", CapabilityEmbedding),
+				chatModel("glm-5.4", "GLM-5.4", "glm", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("glm-5.3", "GLM-5.3", "glm", CapabilityText),
+				chatModel("glm-5.3-flash", "GLM-5.3 Flash", "glm", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("embedding-3", "Embedding-3", "embedding", CapabilityEmbedding),
 			},
 		},
 		{
@@ -206,9 +237,10 @@ func catalog() []Provider {
 				},
 			},
 			Models: []Model{
-				chatModel("minimax-m4", "MiniMax M4", "minimax", CapabilityText),
-				chatModel("minimax-m3.1-flash", "MiniMax M3.1 Flash", "minimax", CapabilityText),
-				chatModel("minimax-embedding-2", "MiniMax Embedding 2", "embedding", CapabilityEmbedding),
+				chatAndAnthropicModel("MiniMax-M4", "MiniMax M4", "minimax", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatAndAnthropicModel("MiniMax-M4-Highspeed", "MiniMax M4 Highspeed", "minimax", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatAndAnthropicModel("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash", "minimax", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatAndAnthropicModel("MiniMax-M3", "MiniMax M3", "minimax", CapabilityText, CapabilityImage, CapabilityVideo),
 			},
 		},
 		{
@@ -229,9 +261,11 @@ func catalog() []Provider {
 				},
 			},
 			Models: []Model{
-				chatModel("doubao-pro-2.0", "Doubao Pro 2.0", "doubao", CapabilityText),
-				chatModel("doubao-vision-2.0", "Doubao Vision 2.0", "doubao", CapabilityText, CapabilityImage),
-				chatModel("doubao-embedding-2", "Doubao Embedding 2", "embedding", CapabilityEmbedding),
+				chatModel("doubao-seed-evolving", "Doubao Seed Evolving", "doubao", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
+				chatModel("doubao-seed-2-2-turbo-261215", "Doubao Seed 2.2 Turbo", "doubao", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
+				chatModel("doubao-seed-2-1-pro-260915", "Doubao Seed 2.1 Pro", "doubao", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("doubao-seed-2-1-lite-260915", "Doubao Seed 2.1 Lite", "doubao", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
+				chatModel("doubao-embedding-vision-251215", "Doubao Embedding Vision", "embedding", CapabilityEmbedding),
 			},
 		},
 		{
@@ -242,34 +276,35 @@ func catalog() []Provider {
 				Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://api.xiaomimimo.com/v1")},
 			}},
 			Models: []Model{
-				chatModel("mimo-v2-pro", "MiMo V2 Pro", "mimo", CapabilityText),
-				chatModel("mimo-vl", "MiMo VL", "mimo", CapabilityText, CapabilityImage),
+				chatModel("mimo-v2.6-pro", "MiMo V2.6 Pro", "mimo", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
+				chatModel("mimo-v2.6-flash", "MiMo V2.6 Flash", "mimo", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
+				chatModel("mimo-v2.6-pro-ultraspeed", "MiMo V2.6 Pro UltraSpeed", "mimo", CapabilityText, CapabilityImage, CapabilityAudio, CapabilityVideo),
 			},
 		},
 		{
 			Key: "opencode", Name: "OpenCode", Domain: "opencode.ai", Group: GroupRecommended, Mark: "OC",
-			Description: "OpenCode 编程订阅与按量付费使用不同基础地址；编程订阅聊天请求需要会话头。", KeyRequired: true,
+			Description: "OpenCode Console 按量付费与 Go 订阅使用不同基础地址；Go 订阅请求需要会话头。", KeyRequired: true,
 			Variants: []Variant{
 				{
-					Key: "coding", Label: "编程订阅",
-					Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://api.opencode.ai/v1")},
+					Key: "coding", Label: "Go 订阅",
+					Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://opencode.ai/inference/go/openai/v1")},
 				},
 				{
 					Key: "payg", Label: "按量付费",
-					Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://api.opencode.ai/api/v1")},
+					Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://opencode.ai/inference/openai/v1")},
 				},
 			},
 			Models: []Model{
 				{
 					ID: "gpt-6-luna", Name: "GPT-6 Luna", Family: "gpt-6",
-					Capabilities:  []string{CapabilityText},
-					NativeFormats: []string{FormatResponses}, RecommendedFormat: FormatResponses,
+					Capabilities:  []string{CapabilityText, CapabilityImage},
+					NativeFormats: []string{FormatChat, FormatResponses}, RecommendedFormat: FormatChat,
 				},
-				chatModel("deepseek-v4.1-flash", "DeepSeek-V4.1-Flash", "deepseek", CapabilityText),
+				chatAndAnthropicModel("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek", CapabilityText, CapabilityImage),
 				{
 					ID: "claude-haiku-5-5", Name: "Claude Haiku 5.5", Family: "claude-5",
-					Capabilities:  []string{CapabilityText},
-					NativeFormats: []string{FormatAnthropic}, RecommendedFormat: FormatAnthropic,
+					Capabilities:  []string{CapabilityText, CapabilityImage},
+					NativeFormats: []string{FormatChat, FormatAnthropic}, RecommendedFormat: FormatChat,
 				},
 			},
 		},
@@ -282,16 +317,25 @@ func catalog() []Provider {
 			}},
 			Models: []Model{
 				{
-					ID: "gpt-5.6-luna", Name: "GPT-5.6 Luna", Family: "gpt-5.6",
-					Capabilities:  []string{CapabilityText},
+					ID: "gpt-6.3-astra", Name: "GPT-6.3 Astra", Family: "gpt-6.3",
+					Capabilities:  []string{CapabilityText, CapabilityImage, CapabilityAudio},
 					NativeFormats: []string{FormatResponses, FormatChat}, RecommendedFormat: FormatResponses,
 				},
 				{
-					ID: "gpt-5.6-sol", Name: "GPT-5.6 Sol", Family: "gpt-5.6",
+					ID: "gpt-6.2-sol", Name: "GPT-6.2 Sol", Family: "gpt-6.2",
 					Capabilities:  []string{CapabilityText, CapabilityImage},
 					NativeFormats: []string{FormatResponses, FormatChat}, RecommendedFormat: FormatResponses,
 				},
-				chatModel("text-embedding-4-large", "Text Embedding 4 Large", "embedding", CapabilityEmbedding),
+				{
+					ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra", Family: "gpt-6.1",
+					Capabilities:  []string{CapabilityText, CapabilityImage},
+					NativeFormats: []string{FormatResponses, FormatChat}, RecommendedFormat: FormatResponses,
+				},
+				{
+					ID: "gpt-6-luna", Name: "GPT-6 Luna", Family: "gpt-6",
+					Capabilities:  []string{CapabilityText, CapabilityImage},
+					NativeFormats: []string{FormatResponses, FormatChat}, RecommendedFormat: FormatResponses,
+				},
 			},
 		},
 		{
@@ -306,13 +350,23 @@ func catalog() []Provider {
 			}},
 			Models: []Model{
 				{
-					ID: "claude-sonnet-4.6", Name: "Claude Sonnet 4.6", Family: "claude-4.6",
+					ID: "claude-fable-5-2", Name: "Claude Fable 5.2", Family: "claude-5",
 					Capabilities:  []string{CapabilityText, CapabilityImage},
 					NativeFormats: []string{FormatAnthropic}, RecommendedFormat: FormatAnthropic,
 				},
 				{
-					ID: "claude-haiku-4.6", Name: "Claude Haiku 4.6", Family: "claude-4.6",
-					Capabilities:  []string{CapabilityText},
+					ID: "claude-opus-5-6", Name: "Claude Opus 5.6", Family: "claude-5",
+					Capabilities:  []string{CapabilityText, CapabilityImage},
+					NativeFormats: []string{FormatAnthropic}, RecommendedFormat: FormatAnthropic,
+				},
+				{
+					ID: "claude-sonnet-5-6", Name: "Claude Sonnet 5.6", Family: "claude-5",
+					Capabilities:  []string{CapabilityText, CapabilityImage},
+					NativeFormats: []string{FormatAnthropic}, RecommendedFormat: FormatAnthropic,
+				},
+				{
+					ID: "claude-haiku-5-5", Name: "Claude Haiku 5.5", Family: "claude-5",
+					Capabilities:  []string{CapabilityText, CapabilityImage},
 					NativeFormats: []string{FormatAnthropic}, RecommendedFormat: FormatAnthropic,
 				},
 			},
@@ -325,8 +379,10 @@ func catalog() []Provider {
 				Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://openrouter.ai/api/v1")},
 			}},
 			Models: []Model{
-				chatModel("anthropic/claude-sonnet-4.6", "Claude Sonnet 4.6", "claude-4.6", CapabilityText, CapabilityImage),
-				chatModel("deepseek/deepseek-v4.1-flash", "DeepSeek-V4.1-Flash", "deepseek", CapabilityText),
+				chatModel("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", "claude-5", CapabilityText, CapabilityImage),
+				chatModel("openai/gpt-6.3-astra", "GPT-6.3 Astra", "gpt-6.3", CapabilityText, CapabilityImage, CapabilityAudio),
+				chatModel("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek", CapabilityText, CapabilityImage),
+				chatModel("qwen/qwen4-max", "Qwen4 Max", "qwen", CapabilityText, CapabilityImage, CapabilityVideo),
 			},
 		},
 		{
@@ -337,8 +393,9 @@ func catalog() []Provider {
 				Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://api.siliconflow.cn/v1")},
 			}},
 			Models: []Model{
-				chatModel("Qwen/Qwen3.5-72B", "Qwen3.5 72B", "qwen", CapabilityText),
-				chatModel("deepseek-ai/DeepSeek-VL", "DeepSeek VL", "deepseek", CapabilityText, CapabilityImage),
+				chatModel("deepseek-ai/DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash", "deepseek", CapabilityText, CapabilityImage),
+				chatModel("Qwen/Qwen3.8-27B", "Qwen3.8 27B", "qwen", CapabilityText, CapabilityImage),
+				chatModel("zai-org/GLM-5.3-Flash", "GLM-5.3 Flash", "glm", CapabilityText, CapabilityImage),
 				chatModel("BAAI/bge-m3", "BGE M3", "embedding", CapabilityEmbedding),
 			},
 		},
@@ -350,8 +407,10 @@ func catalog() []Provider {
 				Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://api-inference.modelscope.cn/v1")},
 			}},
 			Models: []Model{
-				chatModel("deepseek-ai/DeepSeek-V4-Flash", "DeepSeek-V4-Flash", "deepseek", CapabilityText),
-				chatModel("Qwen/Qwen4-Max", "Qwen4 Max", "qwen", CapabilityText),
+				chatModel("deepseek-ai/DeepSeek-V4.1-Flash-1214", "DeepSeek V4.1 Flash", "deepseek", CapabilityText, CapabilityImage),
+				chatModel("Qwen/Qwen4-35B-A3B", "Qwen4 35B", "qwen", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("Qwen/Qwen3.8-Flash-Next", "Qwen3.8 Flash Next", "qwen", CapabilityText, CapabilityImage, CapabilityVideo),
+				chatModel("moonshotai/Kimi-K3.1-Pro", "Kimi K3.1 Pro", "kimi", CapabilityText, CapabilityImage, CapabilityVideo),
 			},
 		},
 		{
@@ -365,8 +424,9 @@ func catalog() []Provider {
 				},
 			}},
 			Models: []Model{
-				chatModel("qwen3.5:14b", "Qwen3.5 14B", "qwen", CapabilityText),
-				chatModel("gemma3:12b", "Gemma 3 12B", "gemma", CapabilityText, CapabilityImage),
+				ollamaModel("qwen3.5:9b", "Qwen3.5 9B", "qwen"),
+				ollamaModel("gemma4:12b", "Gemma 4 12B", "gemma"),
+				ollamaModel("gemma3:12b", "Gemma 3 12B", "gemma"),
 			},
 		},
 		{
@@ -394,9 +454,25 @@ func catalog() []Provider {
 func Providers() []Provider {
 	providers := catalog()
 	for index := range providers {
-		for variantIndex := range providers[index].Variants {
-			variant := &providers[index].Variants[variantIndex]
+		provider := &providers[index]
+		for variantIndex := range provider.Variants {
+			variant := &provider.Variants[variantIndex]
 			variant.Endpoint = preferredEndpoint(variant.Protocols)
+		}
+		for modelIndex := range provider.Models {
+			model := &provider.Models[modelIndex]
+			model.Available = true
+			if metadata, ok := LookupModelMetadata(provider.Key, model.ID); ok {
+				model.Available = metadata.Available
+				model.Capabilities = append([]string(nil), metadata.Capabilities...)
+				model.SupportsTools = metadata.SupportsTools
+				model.SupportsStream = metadata.SupportsStream
+				model.SupportsVision = metadata.SupportsVision
+				model.ContextWindow = metadata.ContextWindow
+				model.MaxOutputTokens = metadata.MaxOutputTokens
+			} else {
+				model.SupportsVision = hasCapability(model.Capabilities, CapabilityImage)
+			}
 		}
 	}
 	return providers

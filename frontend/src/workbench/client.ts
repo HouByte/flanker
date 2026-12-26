@@ -360,8 +360,12 @@ export interface ModelConnection {
   name: string;
   endpoint_url: string;
   has_credential: boolean;
+  auth_type: string;
+  extra_headers: Record<string, string>;
   enabled: boolean;
   verify_status: string;
+  last_verified_at_ms: number | null;
+  last_error_code: string | null;
   model_count: number;
   revision: number;
   created_at_ms: number;
@@ -380,7 +384,13 @@ export interface ModelBinding {
   upstream_format: string | null;
   resolved_base_url: string | null;
   capabilities: string[];
+  supports_tools: boolean;
+  supports_stream: boolean;
+  supports_vision: boolean;
+  context_window: number;
+  max_output_tokens: number;
   verify_status: string;
+  last_verified_at_ms: number | null;
   revision: number;
   created_at_ms: number;
   updated_at_ms: number;
@@ -392,15 +402,62 @@ export interface ModelSlot {
   connection_id: string | null;
   model_binding_id: string | null;
   display_name: string | null;
+  supports_tools: boolean | null;
+  verify_status: string | null;
   follows_assistant: boolean;
   revision: number;
   updated_at_ms: number;
+}
+
+export interface ModelVerificationCheck {
+  stage: string;
+  status: string;
+  error_code: string | null;
+  latency_ms: number;
+}
+
+export interface ModelVerificationRun {
+  id: string;
+  workspace_id: string;
+  connection_id: string;
+  binding_id: string | null;
+  upstream_format: string;
+  status: string;
+  error_code: string | null;
+  latency_ms: number;
+  checks: ModelVerificationCheck[];
+  checked_at_ms: number;
+  revision: number;
+}
+
+export interface ModelRemoteCatalogModel {
+  id: string;
+  name: string;
+  owned_by?: string;
+  family?: string;
+  capabilities?: string[];
+  available?: boolean;
+  supports_tools?: boolean;
+  supports_stream?: boolean;
+  supports_vision?: boolean;
+  context_window?: number;
+  max_output_tokens?: number;
+}
+
+export interface ModelProviderCatalogCache {
+  workspace_id: string;
+  connection_id: string;
+  models: ModelRemoteCatalogModel[];
+  synced_at_ms: number;
+  revision: number;
 }
 
 export interface ModelSettingsSnapshot {
   connections: ModelConnection[];
   bindings: ModelBinding[];
   slots: ModelSlot[];
+  verification_runs: ModelVerificationRun[];
+  catalog_caches: ModelProviderCatalogCache[];
 }
 
 export interface ModelCatalogProtocol {
@@ -424,6 +481,12 @@ export interface ModelCatalogModel {
   capabilities: string[];
   native_formats: string[];
   recommended_format: string;
+  available?: boolean;
+  supports_tools?: boolean;
+  supports_stream?: boolean;
+  supports_vision?: boolean;
+  context_window?: number;
+  max_output_tokens?: number;
 }
 
 export interface ModelCatalogProvider {
@@ -450,6 +513,8 @@ export interface CreateModelConnectionInput {
   name?: string;
   endpoint_url?: string;
   api_key?: string;
+  auth_type?: string;
+  extra_headers?: Record<string, string>;
   enabled?: boolean;
 }
 
@@ -459,6 +524,8 @@ export interface UpdateModelConnectionInput {
   name?: string | null;
   endpoint_url?: string | null;
   api_key?: string | null;
+  auth_type?: string | null;
+  extra_headers?: Record<string, string> | null;
   enabled?: boolean;
 }
 
@@ -482,6 +549,22 @@ export interface UpdateModelConnectionModelsInput {
   connection_id: string;
   expected_revision: number;
   models: ModelBindingInput[];
+}
+
+export interface SyncModelCatalogInput {
+  connection_id: string;
+  upstream_format?: string;
+}
+
+export interface VerifyModelBindingInput {
+  connection_id: string;
+  model_binding_id: string;
+}
+
+export interface VerifyModelBindingResult {
+  connection: ModelConnection;
+  binding: ModelBinding;
+  run: ModelVerificationRun;
 }
 
 export interface SetModelSlotInput {
@@ -581,6 +664,14 @@ export interface WorkbenchClient {
 
   modelCatalog(options?: RequestOptions): Promise<ModelCatalog>;
   modelSettings(options?: RequestOptions): Promise<ModelSettingsSnapshot>;
+  syncModelCatalog(
+    input: SyncModelCatalogInput,
+    options?: RequestOptions,
+  ): Promise<ModelProviderCatalogCache>;
+  verifyModelBinding(
+    input: VerifyModelBindingInput,
+    options?: RequestOptions,
+  ): Promise<VerifyModelBindingResult>;
   createModelConnection(
     input: CreateModelConnectionInput,
     options?: RequestOptions,

@@ -1148,4 +1148,50 @@ describe("WailsWorkbenchClient", () => {
     expect(client.connectionState.status).toBe("ready");
     expect(listRequests).toBe(1);
   });
+  it("routes model catalog sync and verification capabilities", async () => {
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "model.connection.sync_catalog") {
+        return envelope(request.request_id, {
+          workspace_id: session.workspace.id,
+          connection_id: "connection_1",
+          models: [{ id: "MiniMax-M3", name: "MiniMax M3" }],
+          synced_at_ms: 1,
+          revision: 1,
+        });
+      }
+      if (request.capability === "model.binding.verify") {
+        return envelope(request.request_id, {
+          connection: { id: "connection_1" },
+          binding: { id: "binding_1" },
+          run: { id: "verify_1", status: "verified", checks: [] },
+        });
+      }
+      return envelope(request.request_id, {});
+    });
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    await client.session();
+
+    await client.syncModelCatalog({ connection_id: "connection_1" });
+    await client.verifyModelBinding({
+      connection_id: "connection_1",
+      model_binding_id: "binding_1",
+    });
+
+    const syncRequest = harness.requests.find(
+      (request) => request.capability === "model.connection.sync_catalog",
+    );
+    expect(syncRequest?.workspace_id).toBe(session.workspace.id);
+    expect(syncRequest?.input).toEqual({ connection_id: "connection_1" });
+    const verifyRequest = harness.requests.find(
+      (request) => request.capability === "model.binding.verify",
+    );
+    expect(verifyRequest?.workspace_id).toBe(session.workspace.id);
+    expect(verifyRequest?.input).toEqual({
+      connection_id: "connection_1",
+      model_binding_id: "binding_1",
+    });
+  });
 });

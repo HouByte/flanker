@@ -926,7 +926,6 @@ async function renderTodoApp(harness: ReturnType<typeof createHarness>, width = 
     JSON.stringify({
       navCollapsed: false,
       conversationCollapsed: false,
-      settingsCollapsed: false,
       activeView: "todos",
       selectedSettingsCategory: "general",
       previousWorkbenchView: "todos",

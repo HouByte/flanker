@@ -25,6 +25,8 @@ func TestCapabilityDescriptorsAreValidAndScopedToModelScopes(t *testing.T) {
 		CapabilityModelConnectionUpdate,
 		CapabilityModelConnectionRemove,
 		CapabilityModelConnectionUpdateModels,
+		CapabilityModelConnectionSyncCatalog,
+		CapabilityModelBindingVerify,
 		CapabilityModelSlotSet,
 	}
 	for _, name := range expected {
@@ -54,6 +56,8 @@ func TestCapabilityDescriptorsAreValidAndScopedToModelScopes(t *testing.T) {
 		CapabilityModelConnectionUpdate,
 		CapabilityModelConnectionRemove,
 		CapabilityModelConnectionUpdateModels,
+		CapabilityModelConnectionSyncCatalog,
+		CapabilityModelBindingVerify,
 		CapabilityModelSlotSet,
 	} {
 		descriptor := byName[name]

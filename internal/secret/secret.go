@@ -1,8 +1,8 @@
 // Package secret keeps credentials outside the relational database.
 //
-// The database only stores a reference returned by Store. The bundled
-// implementation keeps values in process memory, so a real system keychain
-// integration is required before credentials survive a restart.
+// The database only stores an opaque reference returned by Store. The bundled
+// keyring implementation asks the operating system to protect the value and
+// fails explicitly when no keyring is available instead of writing plaintext.
 package secret
 
 import (
@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/HouByte/flanker/internal/platform"
@@ -18,6 +19,7 @@ import (
 // Store persists credentials and returns opaque references for them.
 type Store interface {
 	Put(ctx context.Context, workspaceID platform.ID, value string) (string, error)
+	Get(ctx context.Context, ref string) (string, error)
 	Delete(ctx context.Context, ref string) error
 	Has(ctx context.Context, ref string) (bool, error)
 }
@@ -44,14 +46,13 @@ func (s *MemoryStore) Put(ctx context.Context, workspaceID platform.ID, value st
 	if !workspaceID.Valid() {
 		return "", platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
-	if value == "" {
+	if strings.TrimSpace(value) == "" {
 		return "", platform.NewValidation("credential", "required", "credential value is required")
 	}
-	buffer := make([]byte, 16)
-	if _, err := rand.Read(buffer); err != nil {
-		return "", platform.NewValidation("credential", "unavailable", "credential reference could not be generated")
+	ref, err := newReference(workspaceID)
+	if err != nil {
+		return "", err
 	}
-	ref := "secret:" + workspaceID.String() + ":" + hex.EncodeToString(buffer)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -60,6 +61,23 @@ func (s *MemoryStore) Put(ctx context.Context, workspaceID platform.ID, value st
 	}
 	s.items[ref] = value
 	return ref, nil
+}
+
+// Get returns the credential associated with ref.
+func (s *MemoryStore) Get(ctx context.Context, ref string) (string, error) {
+	if s == nil {
+		return "", errors.New("secret store is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value, ok := s.items[ref]
+	if !ok {
+		return "", platform.ErrNotFound
+	}
+	return value, nil
 }
 
 // Delete removes one stored credential.
@@ -78,14 +96,17 @@ func (s *MemoryStore) Delete(ctx context.Context, ref string) error {
 
 // Has reports whether one reference is still stored.
 func (s *MemoryStore) Has(ctx context.Context, ref string) (bool, error) {
-	if s == nil {
-		return false, errors.New("secret store is nil")
+	_, err := s.Get(ctx, ref)
+	if errors.Is(err, platform.ErrNotFound) {
+		return false, nil
 	}
-	if err := ctx.Err(); err != nil {
-		return false, err
+	return err == nil, err
+}
+
+func newReference(workspaceID platform.ID) (string, error) {
+	buffer := make([]byte, 16)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", platform.NewValidation("credential", "unavailable", "credential reference could not be generated")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.items[ref]
-	return ok, nil
+	return "secret:" + workspaceID.String() + ":" + hex.EncodeToString(buffer), nil
 }
