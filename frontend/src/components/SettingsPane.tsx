@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { ThemeMode } from "../app/preferences";
 import type {
+  AppInfo,
   SettingsFeature,
   SettingsFeatureStatus,
   SettingsSnapshot,
@@ -32,7 +33,7 @@ interface SettingsPaneProps {
   onClose?: () => void;
 }
 
-const SETTINGS_GROUPS = ["工作空间", "能力", "治理"] as const;
+const SETTINGS_GROUPS = ["工作空间", "能力", "治理", "应用"] as const;
 
 export function SettingsPane({
   id = "settings-pane",
@@ -653,6 +654,132 @@ function GeneralSettings({
   );
 }
 
+const ABOUT_LINKS = [
+  {
+    id: "repository",
+    title: "项目主页",
+    description: "查看 Flanker 源码、版本记录与使用说明。",
+    url: "https://github.com/HouByte/flanker",
+  },
+  {
+    id: "license",
+    title: "开源许可",
+    description: "Flanker 使用 Apache License 2.0 开源。",
+    url: "https://github.com/HouByte/flanker/blob/main/LICENSE",
+  },
+  {
+    id: "notices",
+    title: "第三方声明",
+    description: "内置运行时、技能与依赖的许可说明。",
+    url: "https://github.com/HouByte/flanker/blob/main/THIRD_PARTY_NOTICES.md",
+  },
+] as const;
+
+function AboutSettings({
+  client,
+  notify,
+}: {
+  client: WorkbenchClient;
+  notify: (message: string) => void;
+}) {
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [infoState, setInfoState] = useState<"loading" | "ready" | "error">("loading");
+
+  useEffect(() => {
+    let active = true;
+    client.info().then(
+      (next) => {
+        if (!active) {
+          return;
+        }
+        setInfo(next);
+        setInfoState("ready");
+      },
+      () => {
+        if (active) {
+          setInfoState("error");
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  const versionLabel = info
+    ? `版本 ${info.version}`
+    : infoState === "error"
+      ? "版本信息不可用"
+      : "正在读取版本…";
+
+  const openLink = useCallback(
+    async (url: string) => {
+      try {
+        await client.openExternalURL(url);
+      } catch {
+        notify("无法打开外部链接");
+      }
+    },
+    [client, notify],
+  );
+
+  return (
+    <div className="settings-stack">
+      <section className="settings-panel about-hero" aria-labelledby="about-product-name">
+        <div className="about-mark" aria-hidden="true">
+          F
+        </div>
+        <div className="about-identity">
+          <div className="about-name-row">
+            <h2 id="about-product-name">{info?.name ?? "Flanker"}</h2>
+            <span className="about-version" aria-live="polite">
+              {versionLabel}
+            </span>
+          </div>
+          <p>围绕任务、知识与执行构建的个人工作台。</p>
+        </div>
+      </section>
+
+      <section className="settings-panel" aria-label="应用信息">
+        <dl className="about-facts">
+          <div className="about-fact">
+            <dt>应用版本</dt>
+            <dd>{info?.version ?? "—"}</dd>
+          </div>
+          <div className="about-fact">
+            <dt>开源许可</dt>
+            <dd>Apache License 2.0</dd>
+          </div>
+          <div className="about-fact">
+            <dt>版权</dt>
+            <dd>Copyright © 2026 HouByte</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="settings-panel about-links" aria-label="项目与许可">
+        {ABOUT_LINKS.map((link) => (
+          <div className="about-link-row" key={link.id}>
+            <div className="about-link-copy">
+              <h2>{link.title}</h2>
+              <p>{link.description}</p>
+            </div>
+            <button
+              className="settings-button about-link-button"
+              type="button"
+              aria-label={`打开${link.title}`}
+              onClick={() => void openLink(link.url)}
+            >
+              <span>打开</span>
+              <Icon name="arrow-up-right" size={13} />
+            </button>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
 export function SettingsContent({
   category,
   client,
@@ -660,7 +787,7 @@ export function SettingsContent({
   theme,
   onThemeChange,
 }: SettingsContentProps) {
-  if (category !== "general") {
+  if (category !== "general" && category !== "about") {
     return null;
   }
   const meta = getSettingsCategory(category);
@@ -669,14 +796,18 @@ export function SettingsContent({
       <header className="view-header">
         <p className="view-eyebrow">设置</p>
         <h1 id="view-title">{meta.label}</h1>
-        <p className="view-description">外观与本地功能开关。</p>
+        <p className="view-description">{meta.description}。</p>
       </header>
-      <GeneralSettings
-        client={client}
-        notify={notify}
-        theme={theme}
-        onThemeChange={onThemeChange}
-      />
+      {category === "general" ? (
+        <GeneralSettings
+          client={client}
+          notify={notify}
+          theme={theme}
+          onThemeChange={onThemeChange}
+        />
+      ) : (
+        <AboutSettings client={client} notify={notify} />
+      )}
     </section>
   );
 }

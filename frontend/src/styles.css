@@ -1552,6 +1552,130 @@ button {
   opacity: 0.55;
 }
 
+.about-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 16px;
+}
+
+.about-mark {
+  display: grid;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border: 1px solid var(--action-line);
+  border-radius: 16px;
+  background: var(--action-soft);
+  color: var(--action);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.about-identity {
+  min-width: 0;
+}
+
+.about-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.about-name-row h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.about-version {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.about-identity p {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.about-facts {
+  margin: 0;
+  padding: 0 16px;
+}
+
+.about-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  border-top: 1px solid var(--separator);
+}
+
+.about-fact:first-child {
+  border-top: 0;
+}
+
+.about-fact dt {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.about-fact dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.about-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+}
+
+.about-link-row + .about-link-row {
+  border-top: 1px solid var(--separator);
+}
+
+.about-link-copy {
+  min-width: 0;
+}
+
+.about-link-copy h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.about-link-copy p {
+  margin: 3px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.about-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .panel-card {
   min-width: 0;
   padding: 16px;

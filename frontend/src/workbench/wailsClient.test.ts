@@ -6,7 +6,11 @@ import {
   type EventBatch,
   type EventsSyncResponse,
 } from "./events";
-import { WailsWorkbenchClient, type WailsBridge } from "./wailsClient";
+import {
+  DESKTOP_COMMAND_EVENT_NAME,
+  WailsWorkbenchClient,
+  type WailsBridge,
+} from "./wailsClient";
 
 interface SentRequest {
   request_id: string;
@@ -213,6 +217,35 @@ function createHarness(
 }
 
 describe("WailsWorkbenchClient", () => {
+  it("forwards validated native desktop menu commands", () => {
+    const harness = createHarness(() => envelope("req_unused", {}));
+    const client = new WailsWorkbenchClient({ bridge: harness.bridge });
+    const received: unknown[] = [];
+
+    const unsubscribe = client.subscribeDesktopCommand((command) => {
+      received.push(command);
+    });
+    harness.emit(DESKTOP_COMMAND_EVENT_NAME, {
+      command: "open-settings",
+      category: "about",
+    });
+    harness.emit(DESKTOP_COMMAND_EVENT_NAME, { command: "open-todos" });
+    harness.emit(DESKTOP_COMMAND_EVENT_NAME, {
+      command: "open-todo",
+      todo_id: "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+    });
+    harness.emit(DESKTOP_COMMAND_EVENT_NAME, { command: "unknown" });
+    harness.emit(DESKTOP_COMMAND_EVENT_NAME, { command: "open-todo", todo_id: "" });
+    unsubscribe();
+    harness.emit(DESKTOP_COMMAND_EVENT_NAME, { command: "open-settings" });
+
+    expect(received).toEqual([
+      { type: "open-settings", category: "about" },
+      { type: "open-todos" },
+      { type: "open-todo", todoId: "01ARZ3NDEKTSV4RRFFQ69G5FAX" },
+    ]);
+  });
+
   it("loads the session, invokes Todo methods, and sends server-derived workspace plus idempotency key", async () => {
     const harness = createHarness((request) => {
       if (request.capability === "session.get") {

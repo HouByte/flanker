@@ -283,6 +283,28 @@ export function App({ client = wailsClient }: AppProps) {
     }));
   }, []);
 
+  const selectTodoAction = todo.selectTodo;
+  const closeInspectorAction = todo.closeInspector;
+
+  useEffect(() => {
+    return client.subscribeDesktopCommand?.((command) => {
+      if (command.type === "open-settings") {
+        openSettings(
+          command.category && isAvailableSettingsCategory(command.category)
+            ? command.category
+            : undefined,
+        );
+        return;
+      }
+      if (command.type === "open-todos") {
+        navigateToView("todos");
+        return;
+      }
+      navigateToView("todos");
+      selectTodoAction(command.todoId);
+    });
+  }, [client, navigateToView, openSettings, selectTodoAction]);
+
   const openPalette = useCallback(() => {
     paletteReturnFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -295,8 +317,6 @@ export function App({ client = wailsClient }: AppProps) {
   }, []);
 
   const todoInspectorOpen = todo.inspectorOpen;
-  const selectTodoAction = todo.selectTodo;
-  const closeInspectorAction = todo.closeInspector;
 
   const handleSelectTodo = useCallback(
     (id: string, opener: HTMLElement) => {

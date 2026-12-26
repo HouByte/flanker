@@ -41,7 +41,9 @@ export type IconName =
   | "trash"
   | "merge"
   | "refresh"
-  | "flag";
+  | "flag"
+  | "info"
+  | "arrow-up-right";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   "chevrons-left": (
@@ -263,6 +265,19 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M20 12a8 8 0 1 1-2.4-5.7" />
       <path d="M20 4v5h-5" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5.5" />
+      <circle cx="12" cy="7.5" r="0.9" fill="currentColor" stroke="none" />
+    </>
+  ),
+  "arrow-up-right": (
+    <>
+      <path d="M7 17 17 7" />
+      <path d="M8 7h9v9" />
     </>
   ),
   flag: (

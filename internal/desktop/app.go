@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	stdruntime "runtime"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	wailsWindows "github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -42,6 +44,11 @@ type desktopCore interface {
 	Shutdown(ctx context.Context) error
 }
 
+type desktopTray interface {
+	Start(ctx context.Context)
+	Stop()
+}
+
 // AppInfo describes the running desktop application shell.
 type AppInfo struct {
 	Name    string `json:"name"`
@@ -54,6 +61,7 @@ type App struct {
 	core     desktopCore
 	settings *settings.Service
 	smoke    *webViewSmoke
+	tray     desktopTray
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -144,6 +152,9 @@ func (a *App) startup(ctx context.Context) {
 
 	if a.smoke != nil {
 		a.smoke.armWatchdog(ctx, runtime.Quit)
+	}
+	if a.tray != nil {
+		a.tray.Start(ctx)
 	}
 	if a.logger != nil {
 		a.logger.Info("desktop shell ready")
@@ -295,13 +306,14 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 	if app != nil && app.smoke != nil && app.smoke.profileDir != "" {
 		windowsOptions = &wailsWindows.Options{WebviewUserDataPath: app.smoke.profileDir}
 	}
-	return &options.App{
-		Title:            appName,
-		Width:            1120,
-		Height:           720,
-		MinWidth:         390,
-		MinHeight:        560,
-		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 1},
+	opts := &options.App{
+		Title:             appName,
+		Width:             1120,
+		Height:            720,
+		MinWidth:          390,
+		MinHeight:         560,
+		HideWindowOnClose: stdruntime.GOOS == "windows" || stdruntime.GOOS == "darwin",
+		BackgroundColour:  &options.RGBA{R: 255, G: 255, B: 255, A: 1},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -313,6 +325,16 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 			app,
 		},
 	}
+	if stdruntime.GOOS == "darwin" {
+		opts.Menu = desktopApplicationMenu(app)
+		opts.Mac = &mac.Options{
+			About: &mac.AboutInfo{
+				Title:   appName + " " + appVersion,
+				Message: "Local-first personal Agent workbench\nCopyright (c) 2026 HouByte\nApache License 2.0",
+			},
+		}
+	}
+	return opts
 }
 
 // Run starts the Wails desktop shell with the supplied frontend assets.
@@ -367,7 +389,11 @@ func Run(assets fs.FS) error {
 		app.settings = settingsService
 	}
 
+	app.tray = newDesktopTray(app, appName, app.logger)
 	runErr := wails.Run(desktopWindowOptions(app, assets))
+	if app.tray != nil {
+		app.tray.Stop()
+	}
 	if localCore != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if app.settings != nil {
