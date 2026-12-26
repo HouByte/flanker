@@ -18,6 +18,10 @@ import (
 	"github.com/HouByte/flanker/internal/eventstream"
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
+	wailsmenu "github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	wailsWindows "github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
 func TestInfo(t *testing.T) {
@@ -132,6 +136,81 @@ func TestWailsEventSinkRequiresRuntimeContext(t *testing.T) {
 	}
 }
 
+func TestApplyPlatformWindowOptionsMacOS(t *testing.T) {
+	existingMenu := &wailsmenu.Menu{}
+	existingAbout := &mac.AboutInfo{Title: "Existing About"}
+	opts := &options.App{
+		Frameless: true,
+		Menu:      existingMenu,
+		Mac:       &mac.Options{About: existingAbout},
+	}
+
+	applyPlatformWindowOptions(opts, "darwin")
+
+	if opts.Frameless {
+		t.Fatal("macOS window is frameless")
+	}
+	if !opts.HideWindowOnClose {
+		t.Fatal("macOS window does not hide on close")
+	}
+	if opts.Menu != existingMenu {
+		t.Fatal("macOS application menu was replaced")
+	}
+	if opts.Mac == nil || opts.Mac.About != existingAbout {
+		t.Fatalf("macOS About metadata = %+v", opts.Mac)
+	}
+	if opts.Mac.TitleBar == nil || *opts.Mac.TitleBar != *mac.TitleBarHiddenInset() {
+		t.Fatalf("macOS title bar = %+v, want hidden inset", opts.Mac.TitleBar)
+	}
+	if opts.Windows != nil {
+		t.Fatalf("macOS options unexpectedly initialized Windows options: %+v", opts.Windows)
+	}
+}
+
+func TestApplyPlatformWindowOptionsWindows(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "webview-profile")
+	opts := &options.App{
+		Windows: &wailsWindows.Options{
+			WebviewUserDataPath:               profile,
+			DisableFramelessWindowDecorations: true,
+		},
+	}
+
+	applyPlatformWindowOptions(opts, "windows")
+
+	if !opts.Frameless {
+		t.Fatal("Windows window is not frameless")
+	}
+	if !opts.HideWindowOnClose {
+		t.Fatal("Windows window does not hide on close")
+	}
+	if opts.Windows == nil {
+		t.Fatal("Windows options were not initialized")
+	}
+	if opts.Windows.DisableFramelessWindowDecorations {
+		t.Fatal("Windows frameless decorations were disabled")
+	}
+	if opts.Windows.WebviewUserDataPath != profile {
+		t.Fatalf("WebviewUserDataPath = %q, want %q", opts.Windows.WebviewUserDataPath, profile)
+	}
+	if opts.Mac != nil {
+		t.Fatalf("Windows options unexpectedly initialized macOS options: %+v", opts.Mac)
+	}
+}
+
+func TestApplyPlatformWindowOptionsWindowsInitializesOptions(t *testing.T) {
+	opts := &options.App{}
+
+	applyPlatformWindowOptions(opts, "windows")
+
+	if opts.Windows == nil {
+		t.Fatal("Windows options were not initialized")
+	}
+	if opts.Windows.DisableFramelessWindowDecorations {
+		t.Fatal("Windows frameless decorations were disabled")
+	}
+}
+
 func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 	opts := desktopWindowOptions(&App{}, nil)
 	if opts.MinWidth != 390 {
@@ -147,12 +226,26 @@ func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 	if opts.HideWindowOnClose != wantHide {
 		t.Fatalf("HideWindowOnClose = %v, want %v on %s", opts.HideWindowOnClose, wantHide, stdruntime.GOOS)
 	}
-	if stdruntime.GOOS == "darwin" {
+	switch stdruntime.GOOS {
+	case "darwin":
+		if opts.Frameless {
+			t.Fatal("macOS window is frameless")
+		}
 		if opts.Menu == nil {
 			t.Fatal("macOS application menu is not configured")
 		}
 		if opts.Mac == nil || opts.Mac.About == nil || !strings.Contains(opts.Mac.About.Title, appName) {
 			t.Fatalf("macOS About metadata = %+v", opts.Mac)
+		}
+		if opts.Mac.TitleBar == nil || *opts.Mac.TitleBar != *mac.TitleBarHiddenInset() {
+			t.Fatalf("macOS title bar = %+v, want hidden inset", opts.Mac.TitleBar)
+		}
+	case "windows":
+		if !opts.Frameless {
+			t.Fatal("Windows window is not frameless")
+		}
+		if opts.Windows == nil || opts.Windows.DisableFramelessWindowDecorations {
+			t.Fatalf("Windows options = %+v", opts.Windows)
 		}
 	}
 }
@@ -317,7 +410,7 @@ func TestDesktopWindowUsesSmokeProfileForWindowsWebView(t *testing.T) {
 	if opts.Windows == nil || opts.Windows.WebviewUserDataPath != profile {
 		t.Fatalf("Windows options = %+v, want WebviewUserDataPath %q", opts.Windows, profile)
 	}
-	if normal := desktopWindowOptions(&App{}, nil); normal.Windows != nil {
+	if normal := desktopWindowOptions(&App{}, nil); normal.Windows != nil && normal.Windows.WebviewUserDataPath != "" {
 		t.Fatalf("normal window unexpectedly set Windows profile: %+v", normal.Windows)
 	}
 }
