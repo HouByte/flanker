@@ -539,8 +539,8 @@ void (async () => {
       "MCP feature switch",
     );
     const incrementalVisibility =
-      visibleNav.length === 1 &&
-      visibleNav[0] === "待办" &&
+      visibleNav.length === 0 &&
+      !document.querySelector(".global-rail") &&
       visibleSettings.length === 2 &&
       visibleSettings[0] === "常规" &&
       visibleSettings[1] === "关于" &&
@@ -548,41 +548,23 @@ void (async () => {
       !document.querySelector('input[id="settings-endpoint-mcp_server"]') &&
       !document.querySelector('input[id="settings-api-key-mcp_server"]') &&
       !document.querySelector('button[aria-label*="接入提示词"]') &&
-      !document.querySelector(".settings-card-grid");
-    clickButton("收起设置分类栏");
+      !document.querySelector(".settings-card-grid") &&
+      !buttonByLabel("收起设置分类栏") &&
+      !buttonByLabel("展开设置分类栏");
+    const settingsFixed = readPreferences().settingsCollapsed === undefined;
+    clickButton("返回工作台");
     await waitFor(
       () =>
-        document.querySelector("#settings-pane")?.hidden &&
-        readPreferences().settingsCollapsed === true,
+        document.querySelector("#todo-view-title") &&
+        Boolean(document.querySelector(".global-rail")) &&
+        Boolean(navButton("待办")),
       3000,
-      "settings pane collapse",
+      "workbench after settings",
     );
-    navButton("待办").click();
-    await waitFor(() => document.querySelector("#todo-view-title"), 3000, "Todo view after settings collapse");
-    await openSettingsFromAccountMenu("account menu for reopened settings");
-    const collapsedPane = await waitFor(
-      () => document.querySelector("#settings-pane"),
-      3000,
-      "settings pane after reopen",
-    );
-    const settingsPanePersisted =
-      collapsedPane.hidden === true &&
-      readPreferences().settingsCollapsed === true &&
-      Boolean(buttonByLabel("展开设置分类栏"));
-    clickButton("展开设置分类栏");
-    await waitFor(
-      () =>
-        document.querySelector("#settings-pane")?.hidden === false &&
-        readPreferences().settingsCollapsed === false,
-      3000,
-      "settings pane expansion after reopen",
-    );
-    navButton("待办").click();
-    await waitFor(() => document.querySelector("#todo-view-title"), 3000, "Todo view for shortcuts");
     requireCheck(
-      "settings_pane_persistence",
-      incrementalVisibility && settingsPanePersisted,
-      "settings pane persistence or disabled credential visibility changed",
+      "settings_pane_fixed",
+      incrementalVisibility && settingsFixed,
+      "settings pane visibility, global rail, or disabled credential visibility changed",
     );
     progress("settings-pane-check-passed");
 
@@ -619,26 +601,28 @@ void (async () => {
     await waitFor(
       () =>
         document.querySelector(".settings-view") &&
-        (document.querySelector(".topbar-breadcrumb")?.textContent || "").includes("设置"),
+        document.querySelector("#settings-pane") &&
+        document.querySelector("#view-title")?.textContent === "常规",
       3000,
       "Meta+, settings",
     );
     checks.shortcut_meta_comma = true;
     progress("shortcut-meta-comma-open");
-    navButton("待办").click();
+    clickButton("返回工作台");
     await waitFor(() => document.querySelector("#todo-view-title"), 3000, "return from settings");
 
     window.dispatchEvent(keyEvent(",", { code: "Comma", ctrlKey: true }));
     await waitFor(
       () =>
         document.querySelector(".settings-view") &&
-        (document.querySelector(".topbar-breadcrumb")?.textContent || "").includes("设置"),
+        document.querySelector("#settings-pane") &&
+        document.querySelector("#view-title")?.textContent === "常规",
       3000,
       "Ctrl+, settings",
     );
     checks.shortcut_ctrl_comma = true;
     progress("shortcut-ctrl-comma-open");
-    navButton("待办").click();
+    clickButton("返回工作台");
     await waitFor(() => document.querySelector("#todo-view-title"), 3000, "return from Ctrl+, settings");
 
     progress("shortcuts-done");
@@ -716,8 +700,9 @@ void (async () => {
     window.dispatchEvent(keyEvent("Escape", { code: "Escape" }));
     await waitFor(
       () =>
-        document.querySelector("#settings-pane")?.hidden === true &&
-        !document.querySelector(".pane-scrim"),
+        !document.querySelector("#settings-pane") &&
+        !document.querySelector(".pane-scrim") &&
+        Boolean(document.querySelector("#todo-view-title")),
       3000,
       "settings pane escape",
     );
