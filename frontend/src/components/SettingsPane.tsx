@@ -77,15 +77,12 @@ export function SettingsPane({
       onKeyDown={handleKeyDown}
     >
       <header className="side-pane-header">
-        <div>
-          <div className="side-pane-kicker">管理</div>
-          <h2 className="side-pane-title">设置</h2>
-        </div>
+        <h2 className="side-pane-title">设置</h2>
         {onClose && (
           <button
             className="icon-button pane-close"
             type="button"
-            aria-label="关闭设置分类栏"
+            aria-label="关闭设置"
             onClick={onClose}
           >
             <Icon name="close" size={15} />
@@ -133,8 +130,6 @@ interface SettingsContentProps {
   notify: (message: string) => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
-  developerMode?: boolean;
-  onDeveloperModeChange?: (enabled: boolean) => void;
 }
 
 function settingsErrorMessage(error: unknown): string {
@@ -454,15 +449,11 @@ function GeneralSettings({
   notify,
   theme,
   onThemeChange,
-  developerMode,
-  onDeveloperModeChange,
 }: {
   client: WorkbenchClient;
   notify: (message: string) => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
-  developerMode?: boolean;
-  onDeveloperModeChange?: (enabled: boolean) => void;
 }) {
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
@@ -621,20 +612,7 @@ function GeneralSettings({
           </div>
           <ThemeSlider value={theme} onChange={onThemeChange} />
         </div>
-        {onDeveloperModeChange ? (
-          <div className="settings-row">
-            <div className="settings-row-copy">
-              <h2>开发者模式</h2>
-              <p>显示尚未发布的设置页面，例如模型配置。</p>
-            </div>
-            <FeatureSwitch
-              checked={Boolean(developerMode)}
-              disabled={false}
-              label="开发者模式开关"
-              onChange={(checked) => onDeveloperModeChange(checked)}
-            />
-          </div>
-        ) : null}
+
       </section>
 
       <section className="settings-panel" aria-label="本地功能">
@@ -807,11 +785,12 @@ export function SettingsContent({
   notify,
   theme,
   onThemeChange,
-  developerMode,
-  onDeveloperModeChange,
 }: SettingsContentProps) {
   if (category !== "general" && category !== "about" && category !== "models") {
     return null;
+  }
+  if (category === "models") {
+    return <ModelsSettingsView client={client} notify={notify} />;
   }
   const meta = getSettingsCategory(category);
   return (
@@ -827,11 +806,7 @@ export function SettingsContent({
           notify={notify}
           theme={theme}
           onThemeChange={onThemeChange}
-          developerMode={developerMode}
-          onDeveloperModeChange={onDeveloperModeChange}
         />
-      ) : category === "models" ? (
-        <ModelsSettingsView client={client} notify={notify} />
       ) : (
         <AboutSettings client={client} notify={notify} />
       )}

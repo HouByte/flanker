@@ -69,10 +69,11 @@ describe("workbench visual tokens", () => {
     expect(css).toContain(':root:not([data-theme="light"])');
   });
 
-  it("keeps settings in a single column with 51x31 iOS-style switches", () => {
+  it("keeps settings in a single column with compact global controls", () => {
     expect(css).toMatch(/\.settings-stack\s*\{[^}]*flex-direction:\s*column;/s);
-    expect(css).toMatch(/\.settings-switch\s*\{[^}]*width:\s*51px;[^}]*height:\s*31px;/s);
-    expect(css).toMatch(/\.settings-switch-thumb\s*\{[^}]*width:\s*27px;[^}]*height:\s*27px;/s);
+    expect(css).toMatch(/\.settings-switch\s*\{[^}]*width:\s*36px;[^}]*height:\s*20px;/s);
+    expect(css).toMatch(/\.settings-switch-thumb\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;/s);
+    expect(css).toMatch(/\.btn,[\s\S]*?\.settings-button,[\s\S]*?\.todo-button,[\s\S]*?\.todo-secondary-button\s*\{[^}]*height:\s*var\(--control-height\);/s);
     expect(css).not.toContain(".settings-card-grid");
   });
 
@@ -172,7 +173,7 @@ describe("workbench visual tokens", () => {
     const todoCss = css.slice(todoStart, reducedMotion);
     const todoCoarse = css.slice(css.lastIndexOf("@media (pointer: coarse)"), reducedMotion);
     expect(todoCss).not.toMatch(/animation|transition|@keyframes/i);
-    expect(todoCss).toMatch(/\.todo-button,[\s\S]*?height: 32px;/);
+    expect(todoCss).toMatch(/\.todo-text-button,[\s\S]*?height: var\(--control-height\);/);
     expect(todoCss).toMatch(/\.todo-inspector\.is-overlay\s*\{[^}]*position: fixed;/s);
     expect(css).toMatch(/\.workbench\.has-aside\s*\{[^}]*var\(--aside-width\)/s);
     expect(todoCoarse).not.toContain("::after");

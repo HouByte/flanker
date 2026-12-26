@@ -23,6 +23,8 @@ export type IconName =
   | "eye-off"
   | "folder"
   | "chevron-down"
+  | "chevron-right"
+  | "chevron-left"
   | "chevron-up"
   | "grip"
   | "arrow-left"
@@ -168,6 +170,8 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2h7.5A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5Z" />
   ),
   "chevron-down": <path d="m7 9 5 5 5-5" />,
+  "chevron-right": <path d="m9 6 6 6-6 6" />,
+  "chevron-left": <path d="m15 6-6 6 6 6" />,
   "chevron-up": <path d="m7 15 5-5 5 5" />,
   grip: (
     <>

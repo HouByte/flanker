@@ -1,8 +1,7 @@
-// Package model owns the local model connection, binding, and slot state.
+// Package model owns the local model connection, binding, verification, and slot state.
 //
-// This package never contacts a provider. Connections, bindings, and usage
-// slots are local records only; reachability and credential checks belong to
-// the later integration phase.
+// This package stores configuration and delegates upstream access to injected
+// provider services. It never embeds Eino types in transport or storage models.
 package model
 
 import (
@@ -64,30 +63,78 @@ type VerifyStatus string
 const (
 	// VerifyStatusUnverified means the record was never validated against a provider.
 	VerifyStatusUnverified VerifyStatus = "unverified"
+	// VerifyStatusVerifying means an upstream verification is currently running.
+	VerifyStatusVerifying VerifyStatus = "verifying"
+	// VerifyStatusVerified means connectivity, streaming, and tool calling passed.
+	VerifyStatusVerified VerifyStatus = "verified"
+	// VerifyStatusFailed means the provider rejected or failed a verification request.
+	VerifyStatusFailed VerifyStatus = "failed"
+	// VerifyStatusUnreachable means the endpoint could not be reached.
+	VerifyStatusUnreachable VerifyStatus = "unreachable"
+	// VerifyStatusUnauthorized means the credential was missing, rejected, or forbidden.
+	VerifyStatusUnauthorized VerifyStatus = "unauthorized"
+	// VerifyStatusUnsupported means the selected protocol or capability is unsupported.
+	VerifyStatusUnsupported VerifyStatus = "unsupported"
 )
 
 // Valid reports whether s is a supported verification status.
 func (s VerifyStatus) Valid() bool {
-	return s == VerifyStatusUnverified
+	switch s {
+	case VerifyStatusUnverified, VerifyStatusVerifying, VerifyStatusVerified, VerifyStatusFailed,
+		VerifyStatusUnreachable, VerifyStatusUnauthorized, VerifyStatusUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// AuthType selects the credential transport used for a provider connection.
+type AuthType string
+
+const (
+	// AuthTypeAuto derives authentication from the binding's upstream format.
+	AuthTypeAuto AuthType = "auto"
+	// AuthTypeBearer sends the credential as an Authorization Bearer token.
+	AuthTypeBearer AuthType = "bearer"
+	// AuthTypeXAPIKey sends the credential in x-api-key.
+	AuthTypeXAPIKey AuthType = "x-api-key"
+	// AuthTypeAPIKey sends the credential in the provider's native API-key mechanism.
+	AuthTypeAPIKey AuthType = "api-key"
+	// AuthTypeNone sends no credential.
+	AuthTypeNone AuthType = "none"
+)
+
+// Valid reports whether a is a supported authentication type.
+func (a AuthType) Valid() bool {
+	switch a {
+	case AuthTypeAuto, AuthTypeBearer, AuthTypeXAPIKey, AuthTypeAPIKey, AuthTypeNone:
+		return true
+	default:
+		return false
+	}
 }
 
 // Connection is one configured provider connection.
 type Connection struct {
-	ID            platform.ID
-	WorkspaceID   platform.ID
-	ProviderKey   string
-	VariantKey    string
-	Name          string
-	NameKey       string
-	NameLocked    bool
-	EndpointURL   string
-	CredentialRef *string
-	Enabled       bool
-	VerifyStatus  VerifyStatus
-	Revision      platform.Revision
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	DeletedAt     *time.Time
+	ID             platform.ID
+	WorkspaceID    platform.ID
+	ProviderKey    string
+	VariantKey     string
+	Name           string
+	NameKey        string
+	NameLocked     bool
+	EndpointURL    string
+	CredentialRef  *string
+	AuthType       AuthType
+	ExtraHeaders   map[string]string
+	Enabled        bool
+	VerifyStatus   VerifyStatus
+	LastVerifiedAt *time.Time
+	LastErrorCode  *string
+	Revision       platform.Revision
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	DeletedAt      *time.Time
 }
 
 // Binding is one model selected under a connection.
@@ -103,11 +150,95 @@ type Binding struct {
 	UpstreamFormat    *string
 	ResolvedBaseURL   *string
 	Capabilities      []string
+	SupportsTools     bool
+	SupportsStream    bool
+	SupportsVision    bool
+	ContextWindow     int
+	MaxOutputTokens   int
 	VerifyStatus      VerifyStatus
+	LastVerifiedAt    *time.Time
 	Revision          platform.Revision
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	DeletedAt         *time.Time
+}
+
+// VerificationCheck records one stage of a binding verification run.
+type VerificationCheck struct {
+	Stage     string       `json:"stage"`
+	Status    VerifyStatus `json:"status"`
+	ErrorCode *string      `json:"error_code,omitempty"`
+	LatencyMs int64        `json:"latency_ms"`
+}
+
+// VerificationResult is the credential-free outcome of runtime adapter checks.
+type VerificationResult struct {
+	Status          VerifyStatus
+	ErrorCode       *string
+	LatencyMs       int64
+	Checks          []VerificationCheck
+	SupportsTools   bool
+	SupportsStream  bool
+	ResolvedBaseURL string
+}
+
+// VerificationRun records one explicit upstream verification attempt.
+type VerificationRun struct {
+	ID             platform.ID
+	WorkspaceID    platform.ID
+	ConnectionID   platform.ID
+	BindingID      *platform.ID
+	UpstreamFormat string
+	Status         VerifyStatus
+	ErrorCode      *string
+	LatencyMs      int64
+	Checks         []VerificationCheck
+	CheckedAt      time.Time
+	Revision       platform.Revision
+}
+
+// RemoteModel is one model returned by an upstream catalog endpoint.
+type RemoteModel struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	OwnedBy         string   `json:"owned_by,omitempty"`
+	Family          string   `json:"family,omitempty"`
+	Capabilities    []string `json:"capabilities"`
+	Available       bool     `json:"available"`
+	SupportsTools   bool     `json:"supports_tools"`
+	SupportsStream  bool     `json:"supports_stream"`
+	SupportsVision  bool     `json:"supports_vision"`
+	ContextWindow   int      `json:"context_window"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+}
+
+// ProviderCatalogCache stores the last remote catalog snapshot for one connection.
+type ProviderCatalogCache struct {
+	WorkspaceID  platform.ID
+	ConnectionID platform.ID
+	Models       []RemoteModel
+	SyncedAt     time.Time
+	Revision     platform.Revision
+}
+
+// ModelUsage is one token-usage observation captured from Eino ResponseMeta.
+type ModelUsage struct {
+	ID               platform.ID
+	WorkspaceID      platform.ID
+	ConnectionID     platform.ID
+	BindingID        platform.ID
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	RecordedAt       time.Time
+	Revision         platform.Revision
+}
+
+// Reference describes a domain object that depends on a binding.
+type Reference struct {
+	Kind string
+	ID   string
+	Name string
 }
 
 // SlotAssignment records the model bound to one usage slot.
@@ -122,14 +253,14 @@ type SlotAssignment struct {
 
 // Settings is the complete local model configuration of one workspace.
 type Settings struct {
-	Connections []Connection
-	Bindings    []Binding
-	Slots       []SlotAssignment
+	Connections      []Connection
+	Bindings         []Binding
+	Slots            []SlotAssignment
+	VerificationRuns []VerificationRun
+	CatalogCaches    []ProviderCatalogCache
 }
 
-// ResolvedSlot reports the effective binding of one usage slot.
-//
-// A quick or complex slot without its own assignment follows the assistant slot.
+// ResolvedSlot reports direct assignment of one usage slot without fallback.
 func (s Settings) ResolvedSlot(key SlotKey) (SlotAssignment, bool) {
 	for _, slot := range s.Slots {
 		if slot.SlotKey == key {
@@ -140,6 +271,8 @@ func (s Settings) ResolvedSlot(key SlotKey) (SlotAssignment, bool) {
 }
 
 // EffectiveSlot returns the binding that a usage slot actually resolves to.
+//
+// A quick or complex slot without its own assignment follows the assistant slot.
 func (s Settings) EffectiveSlot(key SlotKey) (SlotAssignment, bool) {
 	slot, ok := s.ResolvedSlot(key)
 	if ok && slot.ModelBindingID != nil {
@@ -173,6 +306,16 @@ func (s Settings) FindBinding(id platform.ID) (Binding, bool) {
 		}
 	}
 	return Binding{}, false
+}
+
+// FindConnection returns one active model connection of the workspace.
+func (s Settings) FindConnection(id platform.ID) (Connection, bool) {
+	for _, connection := range s.Connections {
+		if connection.ID == id {
+			return connection, true
+		}
+	}
+	return Connection{}, false
 }
 
 // BindingsForConnection returns the model bindings of one connection.

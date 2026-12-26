@@ -1,22 +1,14 @@
-import type { MouseEvent as ReactMouseEvent, ReactNode, Ref } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { ConnectionState } from "../workbench/client";
 import { connectionLabel, connectionTone } from "../app/format";
 import { shortcutLabel } from "../app/platform";
 import { Icon } from "./Icons";
 
-export interface PanelToggle {
-  controlsId: string;
-  expanded: boolean;
-  label: string;
-  onToggle: () => void;
-}
-
 interface TopbarProps {
   breadcrumb: string;
   title: string;
   connection: ConnectionState;
-  panelToggle?: PanelToggle;
-  panelToggleRef?: Ref<HTMLButtonElement>;
+  hideHeading?: boolean;
   windowControls?: ReactNode;
   onToggleMaximise?: () => void;
   returnAction?: {
@@ -30,8 +22,7 @@ export function Topbar({
   breadcrumb,
   title,
   connection,
-  panelToggle,
-  panelToggleRef,
+  hideHeading = false,
   windowControls,
   onToggleMaximise,
   returnAction,
@@ -59,25 +50,14 @@ export function Topbar({
       className={`topbar${windowControls ? " has-window-controls" : ""}`}
       onDoubleClick={handleDoubleClick}
     >
-      <div className="topbar-leading">
-        {panelToggle && (
-          <button
-            ref={panelToggleRef}
-            className="icon-button panel-toggle"
-            type="button"
-            aria-controls={panelToggle.controlsId}
-            aria-expanded={panelToggle.expanded}
-            aria-label={panelToggle.label}
-            onClick={panelToggle.onToggle}
-          >
-            <Icon name="panel-left" size={16} />
-          </button>
-        )}
-        <div className="topbar-heading">
-          <span className="topbar-breadcrumb">{breadcrumb}</span>
-          <span className="topbar-title">{title}</span>
+      {!hideHeading && (
+        <div className="topbar-leading">
+          <div className="topbar-heading">
+            <span className="topbar-breadcrumb">{breadcrumb}</span>
+            <span className="topbar-title">{title}</span>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="topbar-actions">
         <div

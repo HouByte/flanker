@@ -1,93 +1,119 @@
-import { useState } from "react";
-import type { ModelBinding, ModelSlot } from "../workbench/client";
+import type { ModelCatalogModel } from "../workbench/client";
+import {
+  capabilityLabel,
+  formatLabel,
+  isModelSelectable,
+  formatTokenLimit,
+  isRuntimeFormat,
+  preferredRuntimeFormat,
+} from "./modelLabels";
 import { ModelFormatExpander } from "./ModelFormatExpander";
-import { capabilityLabel } from "./modelLabels";
 
 interface ModelSelectionListProps {
-  bindings: ModelBinding[];
-  protectedSlots?: ModelSlot[];
-  onRemove?: (binding: ModelBinding) => void;
-  emptyLabel?: string;
+  models: ModelCatalogModel[];
+  selected: Record<string, boolean>;
+  formats: Record<string, string | null>;
+  expandedId: string | null;
+  onToggle: (model: ModelCatalogModel) => void;
+  onExpand: (model: ModelCatalogModel) => void;
+  onFormatChange: (model: ModelCatalogModel, format: string | null) => void;
 }
 
 export function ModelSelectionList({
-  bindings,
-  protectedSlots = [],
-  onRemove,
-  emptyLabel = "还没有选择模型",
+  models,
+  selected,
+  formats,
+  expandedId,
+  onToggle,
+  onExpand,
+  onFormatChange,
 }: ModelSelectionListProps) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-
-  if (bindings.length === 0) {
-    return <p className="model-empty-inline">{emptyLabel}</p>;
-  }
-
   return (
-    <div className="model-model-list">
-      <div className="model-model-row is-head" role="presentation">
+    <div className="model-pick-list">
+      <div className="model-pick-head">
         <span>模型</span>
         <span>上游格式</span>
         <span>能力</span>
-        <span>操作</span>
+        <span />
       </div>
-      {bindings.map((binding) => {
-        const usedBy = protectedSlots.filter(
-          (slot) => slot.model_binding_id === binding.id,
-        );
-        const used = usedBy.length > 0;
+      {models.map((model) => {
+        const selectable = isModelSelectable(model);
+        const preferred = preferredRuntimeFormat(model);
+        const chosen = formats[model.id] ?? preferred;
+        const expanded = expandedId === model.id;
         return (
-          <div className="model-model-row" key={binding.id}>
-            <div className="model-model-name">
-              <strong>{binding.display_name}</strong>
-              <span>{binding.remote_model_id}</span>
-              {binding.alias ? (
-                <span className="model-model-alias">别名：{binding.alias}</span>
-              ) : null}
-            </div>
-            <div className="model-model-format">
-              <ModelFormatExpander
-                binding={binding}
-                expanded={expandedId === binding.id}
-                onToggle={() =>
-                  setExpandedId((current) =>
-                    current === binding.id ? null : binding.id,
-                  )
-                }
-              />
-            </div>
-            <div className="model-model-capabilities">
-              {binding.capabilities.length ? (
-                binding.capabilities.map((capability) => (
-                  <span className="model-badge" key={capability}>
+          <div
+            className={"model-pick-item" + (selectable ? "" : " is-disabled")}
+            key={model.id}
+          >
+            <div className="model-pick-row model-pick-row-main">
+              <label className="model-pick-main">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selected[model.id])}
+                  disabled={!selectable}
+                  onChange={() => onToggle(model)}
+                />
+                <span className="model-pick-copy">
+                  <strong>{model.name}</strong>
+                  <code>{model.id}</code>
+                </span>
+              </label>
+              <span className="model-format-cell">
+                <ModelFormatExpander
+                  format={chosen}
+                  recommended={choiceFallback(model.recommended_format, preferred)}
+                />
+              </span>
+              <span className="model-cap-cell">
+                {model.capabilities.map((capability) => (
+                  <span className="model-cap" key={capability}>
                     {capabilityLabel(capability)}
                   </span>
-                ))
-              ) : (
-                <span className="model-badge is-muted">未声明</span>
-              )}
+                ))}
+                {model.context_window && model.context_window > 0 ? (
+                  <span className="model-cap">
+                    上下文 {formatTokenLimit(model.context_window)}
+                  </span>
+                ) : null}
+              </span>
+              <button
+                className="model-more-btn"
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => onExpand(model)}
+              >
+                上游格式 ›
+              </button>
             </div>
-            <div className="model-model-actions">
-              {onRemove ? (
-                <button
-                  className="settings-button"
-                  type="button"
-                  disabled={used}
-                  title={
-                    used
-                      ? "模型正在被「" +
-                        usedBy[0]?.label +
-                        "」使用，无法移除"
-                      : undefined
-                  }
-                  onClick={() => onRemove(binding)}
+            {expanded ? (
+              <div className="model-pick-advanced">
+                <label htmlFor={"format-" + model.id}>上游格式</label>
+                <select
+                  id={"format-" + model.id}
+                  value={chosen ?? model.recommended_format}
+                  disabled={!selectable}
+                  onChange={(event) => onFormatChange(model, event.target.value)}
                 >
-                  移除
-                </button>
-              ) : null}
-            </div>
+                  {model.native_formats.map((format) => (
+                    <option
+                      key={format}
+                      value={format}
+                      disabled={!isRuntimeFormat(format)}
+                    >
+                      {formatLabel(format)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
           </div>
         );
       })}
     </div>
   );
+}
+
+function choiceFallback(recommended: string, preferred: string | null): string | null {
+  return preferred ?? recommended;
 }

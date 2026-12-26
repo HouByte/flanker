@@ -13,7 +13,6 @@ export interface WorkbenchPreferences {
   theme: ThemeMode;
   navCollapsed: boolean;
   conversationCollapsed: boolean;
-  settingsCollapsed: boolean;
   activeView: WorkbenchView;
   selectedSettingsCategory: SettingsCategory;
   previousWorkbenchView: WorkbenchView;
@@ -25,7 +24,6 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   theme: "system",
   navCollapsed: false,
   conversationCollapsed: false,
-  settingsCollapsed: false,
   activeView: DEFAULT_WORKBENCH_VIEW_ID,
   selectedSettingsCategory: DEFAULT_SETTINGS_CATEGORY_ID,
   previousWorkbenchView: DEFAULT_WORKBENCH_VIEW_ID,
@@ -78,10 +76,6 @@ export function loadPreferences(storage?: Storage): WorkbenchPreferences {
       conversationCollapsed: pickBoolean(
         parsed.conversationCollapsed,
         DEFAULT_PREFERENCES.conversationCollapsed,
-      ),
-      settingsCollapsed: pickBoolean(
-        parsed.settingsCollapsed,
-        DEFAULT_PREFERENCES.settingsCollapsed,
       ),
       activeView: isAvailableWorkbenchView(parsed.activeView)
         ? parsed.activeView

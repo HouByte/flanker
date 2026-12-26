@@ -7,6 +7,10 @@ import (
 
 	"github.com/HouByte/flanker/internal/core"
 	"github.com/HouByte/flanker/internal/gateway"
+	"github.com/HouByte/flanker/internal/model"
+	"github.com/HouByte/flanker/internal/model/einoruntime"
+	"github.com/HouByte/flanker/internal/model/provider"
+	"github.com/HouByte/flanker/internal/secret"
 )
 
 type modelConnectionPayload struct {
@@ -32,7 +36,12 @@ type modelSettingsPayload struct {
 
 func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	ctx := context.Background()
-	local, err := core.Open(ctx, coreTestConfig(t), core.Options{})
+	local, err := core.Open(ctx, coreTestConfig(t), core.Options{
+		Secrets: secret.NewMemoryStore(),
+		ModelProviderOptions: []provider.Option{
+			provider.WithVerifier(fixedModelVerifier{}),
+		},
+	})
 	if err != nil {
 		t.Fatalf("core.Open() error = %v", err)
 	}
@@ -113,6 +122,27 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 		t.Fatalf("bindings = %+v, want the selected model", bindings.Items)
 	}
 
+	verifyResponse := invokeRaw(t, local, gateway.Request{
+		RequestID:   "req_model_verify",
+		WorkspaceID: workspaceID.String(),
+		Capability:  "model.binding.verify",
+		Input:       json.RawMessage(`{"connection_id":"` + created.ID + `","model_binding_id":"` + bindings.Items[0].ID + `"}`),
+	})
+	var verified struct {
+		Connection struct {
+			Revision int64 `json:"revision"`
+		} `json:"connection"`
+		Run struct {
+			Status string `json:"status"`
+		} `json:"run"`
+	}
+	if err := json.Unmarshal(verifyResponse.Data, &verified); err != nil {
+		t.Fatalf("decode verification: %v", err)
+	}
+	if verified.Run.Status != string(model.VerifyStatusVerified) {
+		t.Fatalf("verification status = %q, want verified", verified.Run.Status)
+	}
+
 	slotResponse := invokeRaw(t, local, gateway.Request{
 		RequestID:   "req_model_slot",
 		WorkspaceID: workspaceID.String(),
@@ -129,12 +159,26 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	if slot.SlotKey != "assistant" || slot.DisplayName == nil {
 		t.Fatalf("slot = %+v, want the assistant model", slot)
 	}
+	runtimeModel, err := local.ModelRuntime().ChatModelForSlot(ctx, workspaceID, model.SlotAssistant)
+	if err != nil {
+		t.Fatalf("ChatModelForSlot() error = %v", err)
+	}
+	if runtimeModel == nil {
+		t.Fatal("ChatModelForSlot() returned nil")
+	}
 
+	removeInput, err := json.Marshal(map[string]any{
+		"connection_id":     created.ID,
+		"expected_revision": verified.Connection.Revision,
+	})
+	if err != nil {
+		t.Fatalf("marshal remove input: %v", err)
+	}
 	removeResponse := local.InvokeJSON(ctx, mustEncode(t, gateway.Request{
 		RequestID:   "req_model_remove",
 		WorkspaceID: workspaceID.String(),
 		Capability:  "model.connection.remove",
-		Input:       json.RawMessage(`{"connection_id":"` + created.ID + `","expected_revision":1}`),
+		Input:       removeInput,
 	}), "req_model_remove")
 	if removeResponse.Error == nil {
 		t.Fatal("remove(referenced connection) error = nil, want a slot protection error")
@@ -151,4 +195,21 @@ func mustEncode(t *testing.T, request gateway.Request) []byte {
 		t.Fatalf("marshal request: %v", err)
 	}
 	return encoded
+}
+
+type fixedModelVerifier struct{}
+
+func (fixedModelVerifier) Verify(_ context.Context, target einoruntime.Target) (model.VerificationResult, error) {
+	return model.VerificationResult{
+		Status:          model.VerifyStatusVerified,
+		LatencyMs:       1,
+		SupportsTools:   true,
+		SupportsStream:  true,
+		ResolvedBaseURL: target.BaseURL,
+		Checks: []model.VerificationCheck{
+			{Stage: "connectivity", Status: model.VerifyStatusVerified, LatencyMs: 1},
+			{Stage: "stream", Status: model.VerifyStatusVerified, LatencyMs: 1},
+			{Stage: "tool_call", Status: model.VerifyStatusVerified, LatencyMs: 1},
+		},
+	}, nil
 }

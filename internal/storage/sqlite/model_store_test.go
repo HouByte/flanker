@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -125,8 +126,8 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Models: []model.BindingInput{
-			{RemoteModelID: "gpt-5.6-luna"},
-			{RemoteModelID: "gpt-5.6-sol"},
+			{RemoteModelID: "gpt-6.3-astra"},
+			{RemoteModelID: "gpt-6.2-sol"},
 		},
 	})
 	if err != nil {
@@ -135,9 +136,10 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 	if len(bindings) != 2 {
 		t.Fatalf("binding count = %d, want 2", len(bindings))
 	}
-	if bindings[0].DisplayName != "GPT-5.6 Luna" {
+	if bindings[0].DisplayName != "GPT-6.3 Astra" {
 		t.Fatalf("binding display name = %q, want the catalog name", bindings[0].DisplayName)
 	}
+	markModelBindingVerified(t, env, connection.ID, bindings[0].ID)
 
 	if _, err := service.SetSlot(ctx, workspaceID, model.SetSlotInput{
 		SlotKey:        model.SlotAssistant,
@@ -151,7 +153,7 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Models: []model.BindingInput{
-			{RemoteModelID: "gpt-5.6-sol"},
+			{RemoteModelID: "gpt-6.2-sol"},
 		},
 	}); err == nil {
 		t.Fatal("UpdateModels(remove referenced model) error = nil, want a slot protection error")
@@ -235,5 +237,37 @@ func TestModelConnectionUpdateRejectsStaleRevision(t *testing.T) {
 	})
 	if !errors.Is(err, platform.ErrRevisionConflict) {
 		t.Fatalf("UpdateConnection(stale revision) error = %v, want a revision conflict", err)
+	}
+}
+
+func markModelBindingVerified(t *testing.T, env *testEnv, connectionID, bindingID platform.ID) {
+	t.Helper()
+	now := platform.UnixMillis(env.clock.Now())
+	err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`UPDATE model_connections
+			 SET verify_status = 'verified', last_verified_at_ms = ?, last_error_code = NULL, updated_at_ms = ?
+			 WHERE workspace_id = ? AND id = ?`,
+			now,
+			now,
+			env.principal.WorkspaceID().String(),
+			connectionID.String(),
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`UPDATE model_bindings
+			 SET verify_status = 'verified', last_verified_at_ms = ?, supports_tools = 1,
+			     supports_stream = 1, updated_at_ms = ?
+			 WHERE workspace_id = ? AND id = ?`,
+			now,
+			now,
+			env.principal.WorkspaceID().String(),
+			bindingID.String(),
+		)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("mark model binding verified: %v", err)
 	}
 }

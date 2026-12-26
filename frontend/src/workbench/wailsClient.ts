@@ -26,11 +26,13 @@ import type {
   ModelBinding,
   ModelCatalog,
   ModelConnection,
+  ModelProviderCatalogCache,
   ModelSettingsSnapshot,
   ModelSlot,
   RemoveModelConnectionInput,
   RemoveModelConnectionResult,
   SetModelSlotInput,
+  SyncModelCatalogInput,
   UpdateModelConnectionInput,
   UpdateModelConnectionModelsInput,
   RenameStatusLabelInput,
@@ -58,6 +60,8 @@ import type {
   UnlinkResult,
   UnlinkTodoInput,
   UpdateTodoInput,
+  VerifyModelBindingInput,
+  VerifyModelBindingResult,
   WorkbenchClient,
 } from "./client";
 import {
@@ -451,6 +455,20 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     options?: RequestOptions,
   ): Promise<{ items: ModelBinding[] }> {
     return this.mutation("model.connection.update_models", input, options);
+  }
+
+  syncModelCatalog(
+    input: SyncModelCatalogInput,
+    options?: RequestOptions,
+  ): Promise<ModelProviderCatalogCache> {
+    return this.mutation("model.connection.sync_catalog", input, options);
+  }
+
+  verifyModelBinding(
+    input: VerifyModelBindingInput,
+    options?: RequestOptions,
+  ): Promise<VerifyModelBindingResult> {
+    return this.mutation("model.binding.verify", input, options);
   }
 
   setModelSlot(input: SetModelSlotInput, options?: RequestOptions): Promise<ModelSlot> {
