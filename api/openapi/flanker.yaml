@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Flanker API
-  version: 0.0.1
+  version: 0.0.2
   description: |
     Workspace-scoped HTTP contract for the Flanker Go core. All mutations enter the
     capability gateway with server-derived API key scopes, optimistic revision
