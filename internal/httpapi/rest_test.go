@@ -63,7 +63,7 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 		Scopes []string `json:"scopes"`
 	}
 	decodeDataEnvelope(t, body, &sessionData)
-	if sessionData.Workspace.ID != h.workspaceID.String() || len(sessionData.Scopes) != 6 {
+	if sessionData.Workspace.ID != h.workspaceID.String() || len(sessionData.Scopes) != 8 {
 		t.Fatalf("session data = %+v", sessionData)
 	}
 

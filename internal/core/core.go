@@ -16,8 +16,10 @@ import (
 	"github.com/HouByte/flanker/internal/fault"
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
+	"github.com/HouByte/flanker/internal/model"
 	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/reminder"
+	"github.com/HouByte/flanker/internal/secret"
 	"github.com/HouByte/flanker/internal/storage/sqlite"
 	"github.com/HouByte/flanker/internal/todo"
 )
@@ -153,12 +155,15 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	outboxStore := sqlite.NewOutboxStore(db)
 	reminderStore := sqlite.NewReminderStore(db, options.IDs)
 	gatewayStore := sqlite.NewGatewayStore(db)
+	modelStore := sqlite.NewModelStore(db, options.IDs)
 
 	todoService := todo.NewService(todoStore, options.IDs, options.Clock)
 	tagService := todo.NewTagService(tagStore, options.IDs, options.Clock)
 	linkService := todo.NewLinkService(todoStore, todoStore, options.IDs, options.Clock)
 	statusLabelService := todo.NewStatusLabelService(todoStore, options.IDs, options.Clock)
+	modelService := model.NewService(modelStore, secret.NewMemoryStore(), options.IDs, options.Clock)
 	definitions := todo.CapabilityDefinitions(todoService, tagService, linkService, statusLabelService)
+	definitions = append(definitions, model.CapabilityDefinitions(modelService)...)
 	definitions = append(definitions, options.ExtraDefinitions...)
 	capsGateway, err := gateway.New(definitions, gatewayStore, gateway.Options{
 		Clock:  options.Clock,
