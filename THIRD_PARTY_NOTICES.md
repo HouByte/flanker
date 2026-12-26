@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Flanker itself is licensed under the Apache License, Version 2.0. See `LICENSE`.
+Flanker itself is licensed under the MIT License. See `LICENSE`.
 
 ## Bundled Wails runtime bindings
 

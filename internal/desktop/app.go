@@ -330,7 +330,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		opts.Mac = &mac.Options{
 			About: &mac.AboutInfo{
 				Title:   appName + " " + appVersion,
-				Message: "Local-first personal Agent workbench\nCopyright (c) 2026 HouByte\nApache License 2.0",
+				Message: "Local-first personal Agent workbench\nCopyright (c) 2026 HouByte\nMIT License",
 			},
 		}
 	}
