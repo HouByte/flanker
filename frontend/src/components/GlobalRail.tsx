@@ -13,6 +13,7 @@ interface GlobalRailProps {
   settingsOpen: boolean;
   navCollapsed: boolean;
   forceCompact: boolean;
+  hideBrand?: boolean;
   todoIncompleteCount: number | null;
   accountMenuOpen: boolean;
   onAccountMenuOpenChange: (open: boolean) => void;
@@ -35,6 +36,7 @@ export function GlobalRail({
   settingsOpen,
   navCollapsed,
   forceCompact,
+  hideBrand = false,
   todoIncompleteCount,
   accountMenuOpen,
   onAccountMenuOpenChange,
@@ -68,7 +70,7 @@ export function GlobalRail({
   return (
     <aside className="global-rail" aria-label="全局导航">
       <div className="rail-header">
-        <div className="rail-brand" aria-hidden="true">
+        <div className="rail-brand" aria-hidden="true" hidden={hideBrand}>
           <span className="rail-mark">F</span>
           <span className="rail-wordmark">Flanker</span>
         </div>
@@ -93,10 +95,7 @@ export function GlobalRail({
             onToggleNav();
           }}
         >
-          <Icon
-            name={forceCompact || navCollapsed ? "chevrons-right" : "chevrons-left"}
-            size={15}
-          />
+          <Icon name="panel-left" size={15} />
         </button>
       </div>
 

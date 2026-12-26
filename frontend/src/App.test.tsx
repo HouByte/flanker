@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { PREFERENCES_STORAGE_KEY } from "./app/preferences";
 import type {
+  WindowChrome,
+  WindowChromeState,
+  WindowPlatform,
+} from "./app/windowChrome";
+import type {
   ConnectionState,
   DesktopCommand,
   Session,
@@ -131,10 +136,125 @@ function createClient(options: ClientOptions = {}) {
   };
 }
 
+function createWindowChromeHarness(
+  platform: WindowPlatform,
+  initialMaximised = false,
+) {
+  let maximised = initialMaximised;
+  const listeners = new Set<(state: WindowChromeState) => void>();
+  const platformMock = vi.fn(async () => platform);
+  const minimise = vi.fn();
+  const toggleMaximise = vi.fn();
+  const isMaximised = vi.fn(async () => maximised);
+  const hideToTray = vi.fn();
+  const setBackgroundColour = vi.fn();
+  const subscribeState = vi.fn((listener: (state: WindowChromeState) => void) => {
+    listeners.add(listener);
+    listener({ maximised });
+    return () => {
+      listeners.delete(listener);
+    };
+  });
+  const chrome: WindowChrome = {
+    platform: platformMock,
+    minimise,
+    toggleMaximise,
+    isMaximised,
+    hideToTray,
+    setBackgroundColour,
+    subscribeState,
+  };
+  return {
+    chrome,
+    platform: platformMock,
+    minimise,
+    toggleMaximise,
+    isMaximised,
+    hideToTray,
+    setBackgroundColour,
+    subscribeState,
+    emitMaximised(next: boolean) {
+      maximised = next;
+      act(() => {
+        listeners.forEach((listener) => listener({ maximised: next }));
+      });
+    },
+  };
+}
+
 function readStoredPreferences() {
   return JSON.parse(
     window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? "{}",
   ) as Record<string, unknown>;
+}
+
+type AppMatchMediaController = (() => void) & {
+  setDark: (dark: boolean) => void;
+};
+
+function installAppMatchMedia(
+  width: number,
+  initialDark = false,
+): AppMatchMediaController {
+  const original = window.matchMedia;
+  let dark = initialDark;
+  const themeListeners = new Set<(event: MediaQueryListEvent) => void>();
+  const match = (query: string) => {
+    if (query.includes("prefers-color-scheme: dark")) {
+      return dark;
+    }
+    if (query.includes("prefers-color-scheme: light")) {
+      return !dark;
+    }
+    const max = /max-width:\s*(\d+)px/.exec(query);
+    if (max) {
+      return width <= Number(max[1]);
+    }
+    const min = /min-width:\s*(\d+)px/.exec(query);
+    if (min) {
+      return width >= Number(min[1]);
+    }
+    return false;
+  };
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query: string) => ({
+      get matches() {
+        return match(query);
+      },
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn((event: string, listener: (value: MediaQueryListEvent) => void) => {
+        if (event === "change" && query.includes("prefers-color-scheme: dark")) {
+          themeListeners.add(listener);
+        }
+      }),
+      removeEventListener: vi.fn((event: string, listener: (value: MediaQueryListEvent) => void) => {
+        if (event === "change" && query.includes("prefers-color-scheme: dark")) {
+          themeListeners.delete(listener);
+        }
+      }),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+  const restore = (() => {
+    themeListeners.clear();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: original,
+    });
+  }) as AppMatchMediaController;
+  restore.setDark = (nextDark: boolean) => {
+    dark = nextDark;
+    themeListeners.forEach((listener) => {
+      listener({ matches: nextDark, media: "(prefers-color-scheme: dark)" } as MediaQueryListEvent);
+    });
+  };
+  return restore;
 }
 
 function installMatchMedia(width: number) {
@@ -218,6 +338,115 @@ describe("App workbench shell", () => {
     expect(
       screen.getByRole("status", { name: "连接状态：正在重连" }),
     ).toBeInTheDocument();
+  });
+
+  it("renders Windows window controls, syncs maximise state, and closes to the tray", async () => {
+    const harness = createWindowChromeHarness("windows");
+    render(<App client={createClient().client} windowChrome={harness.chrome} />);
+    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+    await waitFor(() =>
+      expect(document.querySelector(".workbench")).toHaveAttribute("data-platform", "windows"),
+    );
+
+    const brand = document.querySelector(".rail-brand");
+    expect(brand).not.toBeNull();
+    expect(brand).not.toHaveAttribute("hidden");
+    const controls = screen.getByRole("group", { name: "窗口控制" });
+    expect(within(controls).getAllByRole("button")).toHaveLength(3);
+
+    const title = document.querySelector(".topbar-title");
+    expect(title).not.toBeNull();
+    fireEvent.doubleClick(title as Element);
+    expect(harness.toggleMaximise).toHaveBeenCalledTimes(1);
+    fireEvent.doubleClick(screen.getByRole("button", { name: "打开命令面板" }));
+    expect(harness.toggleMaximise).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "最大化窗口" }));
+    expect(harness.toggleMaximise).toHaveBeenCalledTimes(2);
+    harness.emitMaximised(true);
+    expect(screen.getByRole("button", { name: "还原窗口" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "最小化窗口" }));
+    expect(harness.minimise).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "关闭窗口" }));
+    expect(harness.hideToTray).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses macOS traffic-light chrome without Windows controls and shares the panel icon", async () => {
+    const harness = createWindowChromeHarness("macos");
+    render(<App client={createClient().client} windowChrome={harness.chrome} />);
+    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+    await waitFor(() =>
+      expect(document.querySelector(".workbench")).toHaveAttribute("data-platform", "macos"),
+    );
+
+    expect(document.querySelector(".rail-brand")).toHaveAttribute("hidden");
+    expect(screen.queryByRole("group", { name: "窗口控制" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "最小化窗口" })).not.toBeInTheDocument();
+
+    const railToggle = screen.getByRole("button", { name: "收起全局导航" });
+    const railIcon = railToggle.querySelector("svg");
+    expect(railIcon?.querySelector("rect")).not.toBeNull();
+    expect(railIcon?.querySelectorAll("path")).toHaveLength(1);
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const command = await screen.findByRole("option", { name: /切换全局导航/ });
+    expect(command.querySelector("svg")?.innerHTML).toBe(railIcon?.innerHTML);
+  });
+
+  it("keeps Windows controls and topbar actions available in the 390px shell", async () => {
+    const restoreMatchMedia = installMatchMedia(390);
+    try {
+      const harness = createWindowChromeHarness("windows");
+      render(<App client={createClient().client} windowChrome={harness.chrome} />);
+      await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+      await waitFor(() =>
+        expect(document.querySelector(".workbench")).toHaveAttribute("data-platform", "windows"),
+      );
+
+      const workbench = document.querySelector(".workbench");
+      expect(workbench).toHaveClass("is-narrow");
+      expect(screen.getByRole("group", { name: "窗口控制" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "打开命令面板" })).toBeInTheDocument();
+      expect(document.querySelector(".topbar")).toHaveClass("has-window-controls");
+      expect(document.querySelector(".topbar-title")).toHaveTextContent("待办");
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("syncs the native window background with explicit and system themes", async () => {
+    const restoreMatchMedia = installAppMatchMedia(1200, false);
+    const harness = createWindowChromeHarness("windows");
+    try {
+      window.localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ theme: "dark" }));
+      render(<App client={createClient().client} windowChrome={harness.chrome} />);
+      await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+      await waitFor(() =>
+        expect(harness.setBackgroundColour).toHaveBeenLastCalledWith(0, 0, 0, 1),
+      );
+
+      await openSettingsFromAccountMenu();
+      fireEvent.click(await screen.findByRole("radio", { name: "浅色" }));
+      await waitFor(() =>
+        expect(harness.setBackgroundColour).toHaveBeenLastCalledWith(255, 255, 255, 1),
+      );
+
+      fireEvent.click(screen.getByRole("radio", { name: "跟随系统" }));
+      await waitFor(() =>
+        expect(harness.setBackgroundColour).toHaveBeenLastCalledWith(255, 255, 255, 1),
+      );
+      act(() => restoreMatchMedia.setDark(true));
+      await waitFor(() =>
+        expect(harness.setBackgroundColour).toHaveBeenLastCalledWith(0, 0, 0, 1),
+      );
+      act(() => restoreMatchMedia.setDark(false));
+      await waitFor(() =>
+        expect(harness.setBackgroundColour).toHaveBeenLastCalledWith(255, 255, 255, 1),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
   });
 
   it("reports an unavailable local core honestly", async () => {

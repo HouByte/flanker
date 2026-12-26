@@ -26,6 +26,11 @@ import {
 } from "./app/preferences";
 import { useMediaQuery } from "./app/useMediaQuery";
 import {
+  windowChrome as defaultWindowChrome,
+  type WindowChrome,
+  type WindowPlatform,
+} from "./app/windowChrome";
+import {
   CommandPalette,
   type CommandPaletteCommand,
 } from "./components/CommandPalette";
@@ -33,6 +38,7 @@ import { GlobalRail } from "./components/GlobalRail";
 import { SettingsContent, SettingsPane } from "./components/SettingsPane";
 import { ToastRegion, type ToastItem } from "./components/Toast";
 import { Topbar, type PanelToggle } from "./components/Topbar";
+import { WindowControls } from "./components/WindowControls";
 import { TodoInspector } from "./todo/TodoInspector";
 import { TodoWorkbench } from "./todo/TodoWorkbench";
 import { useTodoController } from "./todo/useTodoController";
@@ -46,6 +52,8 @@ import { wailsClient } from "./workbench/wailsClient";
 
 interface AppProps {
   client?: WorkbenchClient;
+  windowChrome?: WindowChrome;
+  initialPlatform?: WindowPlatform;
 }
 
 function fallbackConnectionError(error: unknown): WorkbenchError {
@@ -65,7 +73,11 @@ function updatePreferences(
   setter((current) => ({ ...current, ...patch }));
 }
 
-export function App({ client = wailsClient }: AppProps) {
+export function App({
+  client = wailsClient,
+  windowChrome: chrome = defaultWindowChrome,
+  initialPlatform,
+}: AppProps) {
   const initialConnection =
     client.connectionState ?? ({ status: "connecting" } satisfies ConnectionState);
 
@@ -80,6 +92,10 @@ export function App({ client = wailsClient }: AppProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [windowPlatform, setWindowPlatform] = useState<WindowPlatform | null>(
+    initialPlatform ?? null,
+  );
+  const [windowMaximised, setWindowMaximised] = useState(false);
 
   const isNarrow = useMediaQuery("(max-width: 720px)");
   const isWide = useMediaQuery("(min-width: 1341px)");
@@ -147,6 +163,63 @@ export function App({ client = wailsClient }: AppProps) {
       root.dataset.theme = preferences.theme;
     }
   }, [preferences.theme]);
+
+  useEffect(() => {
+    if (initialPlatform) {
+      return;
+    }
+    let active = true;
+    chrome.platform().then(
+      (platform) => {
+        if (active) {
+          setWindowPlatform(platform);
+        }
+      },
+      () => {
+        if (active) {
+          setWindowPlatform("other");
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [chrome, initialPlatform]);
+
+  useEffect(
+    () =>
+      chrome.subscribeState((state) => {
+        setWindowMaximised(state.maximised);
+      }),
+    [chrome],
+  );
+
+  useEffect(() => {
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const applyBackground = () => {
+      const dark =
+        preferences.theme === "dark" ||
+        (preferences.theme === "system" && (media?.matches ?? false));
+      if (dark) {
+        chrome.setBackgroundColour(0, 0, 0, 1);
+      } else {
+        chrome.setBackgroundColour(255, 255, 255, 1);
+      }
+    };
+    applyBackground();
+    if (
+      preferences.theme !== "system" ||
+      !media ||
+      typeof media.addEventListener !== "function"
+    ) {
+      return;
+    }
+    media.addEventListener("change", applyBackground);
+    return () => media.removeEventListener("change", applyBackground);
+  }, [chrome, preferences.theme]);
 
   useEffect(() => {
     if (paletteOpen) {
@@ -255,6 +328,18 @@ export function App({ client = wailsClient }: AppProps) {
       navCollapsed: !current.navCollapsed,
     }));
   }, []);
+
+  const minimiseWindow = useCallback(() => {
+    chrome.minimise();
+  }, [chrome]);
+
+  const toggleMaximiseWindow = useCallback(() => {
+    chrome.toggleMaximise();
+  }, [chrome]);
+
+  const hideWindowToTray = useCallback(() => {
+    chrome.hideToTray();
+  }, [chrome]);
 
   const toggleSettingsPane = useCallback(() => {
     setPreferences((current) => ({
@@ -495,7 +580,7 @@ export function App({ client = wailsClient }: AppProps) {
             id: "toggle-nav",
             label: "切换全局导航",
             group: "布局",
-            icon: "panel-collapse" as const,
+            icon: "panel-left" as const,
             keywords: "收起 展开 侧栏 nav",
             run: toggleNav,
           },
@@ -514,8 +599,21 @@ export function App({ client = wailsClient }: AppProps) {
       : []),
   ];
 
+  const windowControls =
+    windowPlatform === "windows" ? (
+      <WindowControls
+        maximised={windowMaximised}
+        onMinimise={minimiseWindow}
+        onToggleMaximise={toggleMaximiseWindow}
+        onClose={hideWindowToTray}
+      />
+    ) : undefined;
+
   return (
-    <div className={shellClasses.join(" ")}>
+    <div
+      className={shellClasses.join(" ")}
+      data-platform={windowPlatform ?? undefined}
+    >
       <GlobalRail
         session={session}
         connection={connection}
@@ -523,6 +621,7 @@ export function App({ client = wailsClient }: AppProps) {
         settingsOpen={settingsOpen}
         navCollapsed={preferences.navCollapsed}
         forceCompact={isNarrow}
+        hideBrand={windowPlatform === "macos"}
         todoIncompleteCount={todo.incompleteCount}
         accountMenuOpen={accountMenuOpen}
         onAccountMenuOpenChange={setAccountMenuOpen}
@@ -553,6 +652,10 @@ export function App({ client = wailsClient }: AppProps) {
           connection={connection}
           panelToggle={panelToggle}
           panelToggleRef={panelToggleRef}
+          windowControls={windowControls}
+          onToggleMaximise={
+            windowPlatform === "windows" ? toggleMaximiseWindow : undefined
+          }
           returnAction={
             settingsOpen && preferences.settingsCollapsed
               ? { label: "返回工作台", onClick: returnToWorkbench }

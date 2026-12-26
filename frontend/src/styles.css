@@ -150,6 +150,19 @@ textarea {
   color: inherit;
 }
 
+button,
+input,
+textarea,
+select,
+a,
+[role="button"],
+[role="menuitem"],
+[role="option"],
+[role="combobox"],
+[contenteditable="true"] {
+  --wails-draggable: no-drag;
+}
+
 button {
   white-space: nowrap;
 }
@@ -228,6 +241,7 @@ button {
 }
 
 .rail-header {
+  --wails-draggable: drag;
   display: flex;
   flex: none;
   align-items: center;
@@ -244,15 +258,39 @@ button {
   margin-left: auto;
   height: 32px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: var(--radius-control);
-  background: var(--fill-2);
+  background: transparent;
   color: var(--text-2);
   cursor: pointer;
 }
 
+.rail-collapse:hover {
+  color: var(--text);
+}
+
 .rail-collapse:active {
   transform: scale(0.97);
+}
+
+.workbench[data-platform="macos"] .rail-header {
+  padding-right: 12px;
+  padding-left: 76px;
+}
+
+.workbench[data-platform="macos"] .rail-brand {
+  display: none;
+}
+
+.workbench[data-platform="macos"] .rail-collapse {
+  margin-left: 0;
+}
+
+.workbench[data-platform="macos"].nav-collapsed .rail-header,
+.workbench[data-platform="macos"].is-narrow .rail-header {
+  width: 120px;
+  padding-right: 12px;
+  padding-left: 76px;
 }
 
 .rail-brand {
@@ -275,6 +313,10 @@ button {
   color: var(--action);
   font-size: 12px;
   font-weight: 700;
+}
+
+.rail-brand[hidden] {
+  display: none;
 }
 
 .rail-wordmark {
@@ -472,9 +514,6 @@ button {
 
 .workbench.nav-collapsed .rail-collapse {
   margin-left: 0;
-  border-color: var(--action-line);
-  background: var(--action-soft);
-  color: var(--action);
 }
 
 .workbench.nav-collapsed .rail-nav {
@@ -983,6 +1022,7 @@ button {
 }
 
 .topbar {
+  --wails-draggable: drag;
   position: relative;
   z-index: 10;
   display: flex;
@@ -996,11 +1036,21 @@ button {
   backdrop-filter: blur(20px) saturate(180%);
 }
 
+.topbar.has-window-controls {
+  padding-right: 0;
+}
+
 .topbar-leading {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.workbench[data-platform="macos"].nav-collapsed .topbar,
+.workbench[data-platform="macos"].is-narrow .topbar {
+  padding-left: 60px;
 }
 
 .icon-button {
@@ -1025,6 +1075,7 @@ button {
 
 .topbar-heading {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
@@ -1049,6 +1100,7 @@ button {
 
 .topbar-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -1122,6 +1174,47 @@ button {
   color: var(--text-3);
   font-family: var(--mono);
   font-size: 9.5px;
+}
+
+.window-controls {
+  --wails-draggable: no-drag;
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  margin-left: 4px;
+}
+
+.window-control {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 46px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: default;
+}
+
+.window-control:hover {
+  background: var(--fill-3);
+  color: var(--text);
+}
+
+.window-control:active {
+  background: var(--fill);
+}
+
+.window-control:focus-visible {
+  outline-offset: -2px;
+}
+
+.window-control-close:hover,
+.window-control-close:active {
+  background: #c42b1c;
+  color: #ffffff;
 }
 
 /* Workspace content */
@@ -2247,9 +2340,6 @@ button {
 
   .workbench.is-narrow .rail-collapse {
     margin-left: 0;
-    border-color: var(--action-line);
-    background: var(--action-soft);
-    color: var(--action);
     cursor: default;
   }
 
@@ -2307,7 +2397,15 @@ button {
   }
 
   .connection-pill {
-    padding: 0 8px;
+    display: none;
+  }
+
+  .topbar-return {
+    padding: 0 6px;
+  }
+
+  .window-controls {
+    margin-left: 0;
   }
 
   .workspace-scroll {
@@ -2345,6 +2443,40 @@ button {
   .toast-region {
     right: 12px;
     bottom: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 10px;
+  }
+
+  .topbar.has-window-controls {
+    padding-right: 0;
+  }
+
+  .topbar-breadcrumb {
+    display: none;
+  }
+
+  .topbar-actions {
+    gap: 4px;
+  }
+
+  .topbar-return {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .topbar-return span {
+    display: none;
+  }
+
+  .workbench[data-platform="macos"].nav-collapsed .topbar,
+  .workbench[data-platform="macos"].is-narrow .topbar {
+    padding-left: 60px;
   }
 }
 

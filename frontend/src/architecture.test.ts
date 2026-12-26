@@ -12,6 +12,7 @@ describe("workspace architecture boundaries", () => {
       expect(source, path).not.toMatch(/window\.(?:go|runtime)\b/);
       expect(source, path).not.toContain("wailsjs/go/");
       expect(source, path).not.toContain("wailsjs/runtime/");
+      expect(source, path).not.toMatch(/\bQuit\s*\(/);
     }
   });
 });

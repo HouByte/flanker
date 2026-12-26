@@ -10,10 +10,14 @@ export type IconName =
   | "routine"
   | "settings"
   | "help"
+  | "panel-left"
   | "panel-collapse"
   | "panel-expand"
   | "search"
   | "close"
+  | "window-minimise"
+  | "window-maximise"
+  | "window-restore"
   | "copy"
   | "eye"
   | "eye-off"
@@ -100,6 +104,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M12 17h.01" />
     </>
   ),
+  "panel-left": (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
+    </>
+  ),
   "panel-collapse": (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2.5" />
@@ -124,6 +134,14 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="m6 6 12 12" />
       <path d="m18 6-12 12" />
+    </>
+  ),
+  "window-minimise": <path d="M5 12h14" />,
+  "window-maximise": <rect x="5" y="5" width="14" height="14" rx="1" />,
+  "window-restore": (
+    <>
+      <rect x="5" y="8" width="11" height="11" rx="1" />
+      <path d="M9 8V6a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-2" />
     </>
   ),
   copy: (
