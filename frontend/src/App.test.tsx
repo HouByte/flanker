@@ -4,6 +4,7 @@ import { App } from "./App";
 import { PREFERENCES_STORAGE_KEY } from "./app/preferences";
 import type {
   ConnectionState,
+  DesktopCommand,
   Session,
   WorkbenchClient,
 } from "./workbench/client";
@@ -33,6 +34,7 @@ interface ClientOptions {
 
 function createClient(options: ClientOptions = {}) {
   const listeners = new Set<(state: ConnectionState) => void>();
+  const desktopCommandListeners = new Set<(command: DesktopCommand) => void>();
   const sessionMock = options.sessionError
     ? vi.fn().mockRejectedValue(options.sessionError)
     : vi.fn().mockResolvedValue(session);
@@ -74,24 +76,37 @@ function createClient(options: ClientOptions = {}) {
     return { ok: true, feature_id: input.feature_id };
   });
   const copyText = vi.fn(async (_text: string) => undefined);
+  const info = vi.fn(async () => ({ name: "Flanker", version: "0.0.1" }));
+  const openExternalURL = vi.fn(async (_url: string) => undefined);
+  const getTodo = vi.fn(async () => {
+    throw new WorkbenchError("not_found", "Todo not found");
+  });
+  const subscribeDesktopCommand = vi.fn(
+    (listener: (command: DesktopCommand) => void) => {
+      desktopCommandListeners.add(listener);
+      return () => {
+        desktopCommandListeners.delete(listener);
+      };
+    },
+  );
   const client = {
     connectionState: { status: "connecting" },
     session: sessionMock,
     subscribeConnection,
+    subscribeDesktopCommand,
     subscribe: vi.fn(() => () => undefined),
     settings,
     setFeatureEnabled,
     rotateFeatureKey,
     copyText,
-    openExternalURL: vi.fn(async () => undefined),
+    info,
+    openExternalURL,
     listTodos: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
     listTags: vi.fn(async () => ({ items: [], revision: 1 })),
     searchTags: vi.fn(async () => []),
     reorderTags: vi.fn(async () => ({ items: [], revision: 2 })),
     listTodoActivities: vi.fn(async () => []),
-    getTodo: vi.fn(async () => {
-      throw new WorkbenchError("not_found", "Todo not found");
-    }),
+    getTodo,
   } as unknown as WorkbenchClient;
 
   return {
@@ -100,6 +115,14 @@ function createClient(options: ClientOptions = {}) {
     setFeatureEnabled,
     rotateFeatureKey,
     copyText,
+    info,
+    openExternalURL,
+    getTodo,
+    emitDesktopCommand(command: DesktopCommand) {
+      act(() => {
+        desktopCommandListeners.forEach((listener) => listener(command));
+      });
+    },
     emitConnection(state: ConnectionState) {
       act(() => {
         listeners.forEach((listener) => listener(state));
@@ -292,7 +315,7 @@ describe("App workbench shell", () => {
     );
   });
 
-  it("opens settings with only General visible and no Agent management", async () => {
+  it("opens settings with only General and About visible", async () => {
     render(<App client={createClient().client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
 
@@ -301,7 +324,7 @@ describe("App workbench shell", () => {
     const visibleCategories = Array.from(
       settingsPane.querySelectorAll(".settings-nav-item"),
     ).map((item) => (item.textContent ?? "").trim());
-    expect(visibleCategories).toEqual(["常规"]);
+    expect(visibleCategories).toEqual(["常规", "关于"]);
 
     [
       "模型与路由",
@@ -330,6 +353,56 @@ describe("App workbench shell", () => {
     expect(document.getElementById("settings-pane")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "待办" })).toBeInTheDocument();
     expect(readStoredPreferences().activeView).toBe("todos");
+  });
+
+  it("shows application metadata and project links on the About page", async () => {
+    const { client, info, openExternalURL } = createClient();
+    render(<App client={client} />);
+    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+
+    const settingsPane = await openSettingsFromAccountMenu();
+    fireEvent.click(within(settingsPane).getByRole("button", { name: "关于" }));
+
+    expect(screen.getByRole("heading", { level: 1, name: "关于" })).toBeInTheDocument();
+    expect(await screen.findByText("版本 0.0.1")).toBeInTheDocument();
+    expect(screen.getByText("围绕任务、知识与执行构建的个人工作台。")).toBeInTheDocument();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Apache License 2.0")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "打开项目主页" }));
+    await waitFor(() =>
+      expect(openExternalURL).toHaveBeenCalledWith("https://github.com/HouByte/flanker"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "打开开源许可" }));
+    await waitFor(() =>
+      expect(openExternalURL).toHaveBeenCalledWith(
+        "https://github.com/HouByte/flanker/blob/main/LICENSE",
+      ),
+    );
+  });
+
+  it("opens settings and About from native desktop menu commands", async () => {
+    const { client, emitDesktopCommand, getTodo } = createClient();
+    render(<App client={client} />);
+    await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
+
+    emitDesktopCommand({ type: "open-settings" });
+    expect(screen.getByRole("heading", { level: 1, name: "常规" })).toBeInTheDocument();
+
+    emitDesktopCommand({ type: "open-settings", category: "about" });
+    expect(screen.getByRole("heading", { level: 1, name: "关于" })).toBeInTheDocument();
+
+    emitDesktopCommand({ type: "open-todos" });
+    expect(screen.getByRole("heading", { level: 1, name: "待办" })).toBeInTheDocument();
+
+    emitDesktopCommand({ type: "open-todo", todoId: "todo_from_panel" });
+    expect(screen.getByRole("heading", { level: 1, name: "待办" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(getTodo).toHaveBeenCalledWith(
+        { todo_id: "todo_from_panel", include_links: true },
+        { signal: expect.anything() },
+      ),
+    );
   });
 
   it("keeps only settings in the account menu and closes it with outside focus or Escape", async () => {
@@ -495,11 +568,12 @@ describe("App workbench shell", () => {
     const dialog = await screen.findByRole("dialog", { name: "命令面板" });
     const input = within(dialog).getByRole("combobox");
     expect(input).toHaveFocus();
-    expect(within(dialog).getAllByRole("option")).toHaveLength(4);
+    expect(within(dialog).getAllByRole("option")).toHaveLength(5);
     expect(within(dialog).getByRole("option", { name: /待办/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    expect(within(dialog).getByRole("option", { name: /设置：关于/ })).toBeInTheDocument();
     [
       "主控台",
       "对话",
@@ -569,7 +643,7 @@ describe("App workbench shell", () => {
       const closeSettings = screen.getByRole("button", { name: "关闭设置分类栏" });
       expect(closeSettings).toHaveFocus();
 
-      const lastSetting = within(settingsPane).getByRole("button", { name: "常规" });
+      const lastSetting = within(settingsPane).getByRole("button", { name: "关于" });
       lastSetting.focus();
       fireEvent.keyDown(lastSetting, { key: "Tab" });
       expect(closeSettings).toHaveFocus();

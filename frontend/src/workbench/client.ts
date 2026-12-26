@@ -6,6 +6,11 @@ export interface AppInfo {
   version: string;
 }
 
+export type DesktopCommand =
+  | { type: "open-settings"; category?: string }
+  | { type: "open-todos" }
+  | { type: "open-todo"; todoId: string };
+
 export type TodoStatus = "open" | "doing" | "waiting" | "blocked" | "done" | "canceled";
 export type TodoPriority = "P0" | "P1" | "P2" | "P3";
 export type DueKind = "none" | "date" | "datetime";
@@ -385,6 +390,7 @@ export interface WorkbenchClient {
   readonly connectionState: ConnectionState;
 
   info(): Promise<AppInfo>;
+  subscribeDesktopCommand?(listener: (command: DesktopCommand) => void): () => void;
   session(): Promise<Session>;
   capabilities(): Promise<CapabilityDescriptor[]>;
   reconnect(): Promise<Session>;

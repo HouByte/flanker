@@ -3,6 +3,7 @@ module github.com/HouByte/flanker
 go 1.27.0
 
 require (
+	github.com/energye/systray v1.0.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/wailsapp/wails/v2 v2.17.4

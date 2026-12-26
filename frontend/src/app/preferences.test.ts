@@ -24,6 +24,7 @@ describe("workbench preferences", () => {
     expect(AVAILABLE_WORKBENCH_VIEWS.map((view) => view.id)).toEqual(["todos"]);
     expect(AVAILABLE_SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "general",
+      "about",
     ]);
   });
 

@@ -108,10 +108,18 @@ export const SETTINGS_CATEGORIES = [
     description: "本地存储、备份与恢复设置将在后续版本接入。",
     available: false,
   },
+  {
+    id: "about",
+    label: "关于",
+    group: "应用",
+    icon: "info",
+    description: "版本、项目与许可信息",
+    available: true,
+  },
 ] as const satisfies ReadonlyArray<{
   id: string;
   label: string;
-  group: "工作空间" | "能力" | "治理";
+  group: "工作空间" | "能力" | "治理" | "应用";
   icon: IconName;
   description: string;
   available: boolean;

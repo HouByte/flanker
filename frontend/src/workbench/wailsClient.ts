@@ -10,6 +10,7 @@ import type {
   CreateStatusLabelInput,
   CreateTagInput,
   CreateTodoInput,
+  DesktopCommand,
   DeleteTagInput,
   DeleteTagResult,
   DeleteTodoResult,
@@ -62,6 +63,8 @@ import {
   type EventsSyncResponse,
 } from "./events";
 import { createRequestId } from "./ids";
+
+export const DESKTOP_COMMAND_EVENT_NAME = "flanker:desktop-command";
 
 export interface WailsBridge {
   info(): Promise<AppInfo> | AppInfo;
@@ -139,6 +142,27 @@ class BridgeTransportError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function parseDesktopCommand(payload: unknown): DesktopCommand | null {
+  if (!isRecord(payload)) {
+    return null;
+  }
+  if (payload.command === "open-settings") {
+    return {
+      type: "open-settings",
+      ...(typeof payload.category === "string" && payload.category
+        ? { category: payload.category }
+        : {}),
+    };
+  }
+  if (payload.command === "open-todos") {
+    return { type: "open-todos" };
+  }
+  if (payload.command === "open-todo" && typeof payload.todo_id === "string" && payload.todo_id) {
+    return { type: "open-todo", todoId: payload.todo_id };
+  }
+  return null;
 }
 
 function parseFieldErrors(value: unknown): WorkbenchFieldError[] {
@@ -451,6 +475,15 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     return () => {
       this.connectionListeners.delete(listener);
     };
+  }
+
+  subscribeDesktopCommand(listener: (command: DesktopCommand) => void): () => void {
+    return this.bridge.subscribe(DESKTOP_COMMAND_EVENT_NAME, (payload) => {
+      const command = parseDesktopCommand(payload);
+      if (command) {
+        listener(command);
+      }
+    });
   }
 
   listTodos(input: ListTodosInput = {}, options?: RequestOptions): Promise<TodoPage> {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	stdruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -141,6 +142,43 @@ func TestDesktopWindowAllowsNarrowLayouts(t *testing.T) {
 	}
 	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 255 || opts.BackgroundColour.G != 255 || opts.BackgroundColour.B != 255 {
 		t.Fatalf("BackgroundColour = %+v, want white canvas 255/255/255", opts.BackgroundColour)
+	}
+	wantHide := stdruntime.GOOS == "darwin" || stdruntime.GOOS == "windows"
+	if opts.HideWindowOnClose != wantHide {
+		t.Fatalf("HideWindowOnClose = %v, want %v on %s", opts.HideWindowOnClose, wantHide, stdruntime.GOOS)
+	}
+	if stdruntime.GOOS == "darwin" {
+		if opts.Menu == nil {
+			t.Fatal("macOS application menu is not configured")
+		}
+		if opts.Mac == nil || opts.Mac.About == nil || !strings.Contains(opts.Mac.About.Title, appName) {
+			t.Fatalf("macOS About metadata = %+v", opts.Mac)
+		}
+	}
+}
+
+func TestMacApplicationMenuExposesAboutAndSettings(t *testing.T) {
+	appMenu := desktopApplicationMenu(&App{})
+	if len(appMenu.Items) == 0 || appMenu.Items[0].SubMenu == nil {
+		t.Fatal("application menu has no app submenu")
+	}
+	var labels []string
+	for _, item := range appMenu.Items[0].SubMenu.Items {
+		if item.Label != "" {
+			labels = append(labels, item.Label)
+		}
+	}
+	want := []string{"关于 " + appName, "设置…", "隐藏 " + appName, "退出 " + appName}
+	if strings.Join(labels, "|") != strings.Join(want, "|") {
+		t.Fatalf("app menu labels = %v, want %v", labels, want)
+	}
+}
+
+func TestDesktopTrayIsConfiguredOnSupportedPlatforms(t *testing.T) {
+	tray := newDesktopTray(nil, appName, nil)
+	want := stdruntime.GOOS == "darwin" || stdruntime.GOOS == "windows"
+	if (tray != nil) != want {
+		t.Fatalf("desktop tray configured = %v, want %v on %s", tray != nil, want, stdruntime.GOOS)
 	}
 }
 

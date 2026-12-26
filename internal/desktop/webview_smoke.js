@@ -432,6 +432,12 @@ void (async () => {
     const visibleSettings = Array.from(
       settingsPane.querySelectorAll(".settings-nav-item"),
     ).map((item) => (item.textContent || "").trim());
+    const generalSettings = Array.from(
+      settingsPane.querySelectorAll(".settings-nav-item"),
+    ).find((item) => (item.textContent || "").trim() === "常规");
+    if (generalSettings) {
+      generalSettings.click();
+    }
     const mcpSwitch = await waitFor(
       () => document.querySelector('.settings-switch[aria-label="MCP 服务开关"]'),
       5000,
@@ -440,8 +446,9 @@ void (async () => {
     const incrementalVisibility =
       visibleNav.length === 1 &&
       visibleNav[0] === "待办" &&
-      visibleSettings.length === 1 &&
+      visibleSettings.length === 2 &&
       visibleSettings[0] === "常规" &&
+      visibleSettings[1] === "关于" &&
       mcpSwitch.getAttribute("aria-checked") === "false" &&
       !document.querySelector('input[id="settings-endpoint-mcp_server"]') &&
       !document.querySelector('input[id="settings-api-key-mcp_server"]') &&
