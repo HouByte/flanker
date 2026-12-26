@@ -301,19 +301,40 @@ func openDesktopCore(cfg config.Config, logger *slog.Logger, extra ...capability
 	return core.Open(context.Background(), cfg, core.Options{Logger: logger, ExtraDefinitions: extra})
 }
 
+func applyPlatformWindowOptions(opts *options.App, goos string) {
+	if opts == nil {
+		return
+	}
+	switch goos {
+	case "darwin":
+		opts.Frameless = false
+		opts.HideWindowOnClose = true
+		if opts.Mac == nil {
+			opts.Mac = &mac.Options{}
+		}
+		opts.Mac.TitleBar = mac.TitleBarHiddenInset()
+	case "windows":
+		opts.Frameless = true
+		opts.HideWindowOnClose = true
+		if opts.Windows == nil {
+			opts.Windows = &wailsWindows.Options{}
+		}
+		opts.Windows.DisableFramelessWindowDecorations = false
+	}
+}
+
 func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 	var windowsOptions *wailsWindows.Options
 	if app != nil && app.smoke != nil && app.smoke.profileDir != "" {
 		windowsOptions = &wailsWindows.Options{WebviewUserDataPath: app.smoke.profileDir}
 	}
 	opts := &options.App{
-		Title:             appName,
-		Width:             1120,
-		Height:            720,
-		MinWidth:          390,
-		MinHeight:         560,
-		HideWindowOnClose: stdruntime.GOOS == "windows" || stdruntime.GOOS == "darwin",
-		BackgroundColour:  &options.RGBA{R: 255, G: 255, B: 255, A: 1},
+		Title:            appName,
+		Width:            1120,
+		Height:           720,
+		MinWidth:         390,
+		MinHeight:        560,
+		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 1},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -334,6 +355,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 			},
 		}
 	}
+	applyPlatformWindowOptions(opts, stdruntime.GOOS)
 	return opts
 }
 
