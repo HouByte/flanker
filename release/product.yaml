@@ -1,0 +1,153 @@
+schema_version: 1
+
+product:
+  id: flanker
+  name: Flanker
+  publisher: HouByte
+  bundle_id: io.github.houbyte.flanker
+  homepage: https://github.com/HouByte/flanker
+
+version:
+  env: INSTALLER_VERSION
+  file: wails.json
+  path: info.productVersion
+
+channels:
+  - id: stable
+    default: true
+  - id: beta
+    prerelease: true
+
+release_source:
+  type: github
+  repository: HouByte/flanker
+  tag_prefix: v
+
+targets:
+  - id: macos-universal
+    os: darwin
+    arch: universal
+    component: desktop
+    channels: [stable, beta]
+    build:
+      runner: macos-15-intel
+      toolchains: [go@1.27.x, node@24]
+      steps:
+        - name: Build macOS DMG
+          command:
+            - sh
+            - ./scripts/package-macos-dmg.sh
+    package:
+      format: dmg
+      entry: flanker.app
+      artifact: flanker-${version}-macos-universal.dmg
+      source: dist/flanker-${version}-macos-universal.dmg
+    install:
+      root: ~/Applications/Flanker
+      entry: flanker.app
+      data_dir: ~/Library/Application Support/flanker
+    signing:
+      required: false
+      requires_env:
+        - APPLE_CERTIFICATE
+        - APPLE_CERTIFICATE_PASSWORD
+        - APPLE_SIGNING_IDENTITY
+        - APPLE_ID
+        - APPLE_PASSWORD
+        - APPLE_TEAM_ID
+      verify: notarized
+      commands:
+        - name: Sign macOS DMG
+          command:
+            - sh
+            - ./sign-macos-dmg.sh
+          working_directory: signing
+      post_commands:
+        - name: Notarize and staple macOS DMG
+          command:
+            - sh
+            - ./notarize-macos-dmg.sh
+          working_directory: signing
+
+  - id: windows-amd64
+    os: windows
+    arch: amd64
+    component: desktop
+    channels: [stable, beta]
+    build:
+      runner: windows-2022
+      toolchains: [go@1.27.x, node@24]
+      steps:
+        - name: Build Windows MSI
+          command:
+            - powershell
+            - -NoProfile
+            - -NonInteractive
+            - -ExecutionPolicy
+            - Bypass
+            - -File
+            - ./scripts/package-windows-msi.ps1
+    package:
+      format: msi
+      entry: flanker.exe
+      artifact: flanker-${version}-windows-amd64.msi
+      source: dist/flanker-${version}-windows-amd64.msi
+    install:
+      root: ${LOCALAPPDATA}/Programs/Flanker
+      entry: flanker.exe
+      data_dir: ${APPDATA}/flanker
+      msi_dir_property: INSTALLDIR
+    signing:
+      required: false
+      requires_env:
+        - WINDOWS_CERTIFICATE
+        - WINDOWS_CERTIFICATE_PASSWORD
+        - WINDOWS_CERTIFICATE_PATH
+      verify: authenticode
+      post_commands:
+        - name: Sign Windows MSI
+          command:
+            - powershell
+            - -NoProfile
+            - -NonInteractive
+            - -ExecutionPolicy
+            - Bypass
+            - -File
+            - .\sign-windows.ps1
+          working_directory: signing
+
+  - id: linux-amd64
+    os: linux
+    arch: amd64
+    component: server
+    channels: [stable, beta]
+    build:
+      runner: ubuntu-24.04
+      toolchains: [go@1.27.x]
+      steps:
+        - name: Build standalone server
+          command:
+            - go
+            - build
+            - -trimpath
+            - -buildvcs=true
+            - -ldflags
+            - -s -w -buildid=
+            - -o
+            - build/bin/flanker-server
+            - ./cmd/flanker-server
+          env:
+            CGO_ENABLED: "0"
+            GOOS: linux
+            GOARCH: amd64
+      outputs:
+        - from: build/bin/flanker-server
+          to: payload/flanker-server
+    package:
+      format: tar.gz
+      entry: flanker-server
+      artifact: flanker-server-${version}-linux-amd64.tar.gz
+    install:
+      root: ~/.local/share/flanker-server
+      entry: flanker-server
+      data_dir: ${XDG_CONFIG_HOME:-~/.config}/flanker

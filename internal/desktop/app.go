@@ -32,10 +32,10 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const (
-	appName    = "Flanker"
-	appVersion = "0.0.1"
-)
+const appName = "Flanker"
+
+// release builds override appVersion with -ldflags.
+var appVersion = "0.0.1"
 
 type desktopCore interface {
 	Principal() identity.Principal

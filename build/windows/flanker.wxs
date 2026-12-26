@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="Flanker"
+    Language="1033"
+    Version="$(var.Version)"
+    Manufacturer="HouByte"
+    UpgradeCode="A4D51E59-7A71-4D77-BB20-6A5C5644CC19">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Flanker is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPPRODUCTICON" Value="FlankerIcon" />
+    <Property Id="ARPCOMMENTS" Value="Flanker personal Agent workbench" />
+    <Icon Id="FlankerIcon" SourceFile="$(var.IconPath)" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="Flanker">
+            <Component Id="FlankerExecutable" Guid="0463A1D5-8A18-493B-9D52-3F3A7F93D01C" Win64="yes">
+              <File Id="FlankerExe" Name="flanker.exe" Source="$(var.AppPath)" />
+              <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+              <Shortcut Id="StartMenuShortcut" Directory="FlankerMenuFolder" Name="Flanker" Description="Flanker personal Agent workbench" Target="[#FlankerExe]" WorkingDirectory="INSTALLDIR" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="FlankerMenuFolder" Name="Flanker">
+          <Component Id="FlankerStartMenu" Guid="EFF09E0F-2A73-4B45-9A8C-3A6F1E3E6D7B" Win64="yes">
+            <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+            <RemoveFolder Id="RemoveFlankerMenuFolder" Directory="FlankerMenuFolder" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="FlankerFeature" Title="Flanker" Level="1">
+      <ComponentRef Id="FlankerExecutable" />
+      <ComponentRef Id="FlankerStartMenu" />
+    </Feature>
+  </Product>
+</Wix>
