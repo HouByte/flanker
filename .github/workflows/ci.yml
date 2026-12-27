@@ -11,34 +11,51 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changed areas
+    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.6
+    with:
+      config: ci/areas.yaml
+      installer-ref: v0.0.6
+
   go:
     name: Go (Linux)
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         with:
           go-version: '1.27.x'
           cache: true
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         with:
           node-version: 24
       - name: Install Wails Linux dependencies
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.0-dev
       - name: Check formatting
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: make fmt-check
       - name: Vet
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: make vet
       - name: Test
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: make test
       - name: Race tests
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: make race
       - name: Secret scan
         run: ./scripts/check-secrets.sh
       - name: Verify release scripts
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: |
           bash -n scripts/check-secrets.sh
           bash -n scripts/check-release.sh
@@ -51,10 +68,13 @@ jobs:
           node --check scripts/test-release-artifacts.mjs
           make release-scripts-test
       - name: Server smoke
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: ./scripts/smoke-server.sh
 
   windows:
     name: Go (Windows)
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -62,10 +82,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         with:
           go-version: '1.27.x'
           cache: true
       - name: Test pure-Go packages
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         run: |
           go test ./internal/...
           go test ./cmd/flanker-server
@@ -73,28 +95,38 @@ jobs:
 
   frontend:
     name: Frontend
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         run: npm --prefix frontend ci
       - name: Lint
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         run: npm --prefix frontend run lint
       - name: Typecheck
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         run: npm --prefix frontend run typecheck
       - name: Test
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         run: npm --prefix frontend run test
       - name: Build
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         run: npm --prefix frontend run build
 
   desktop-macos:
     name: Desktop macOS
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: macos-15-intel
     env:
       FLANKER_TARGET_ARCH: universal
@@ -102,31 +134,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           go-version: '1.27.x'
           cache: true
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install Wails CLI
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: |
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Check skill sync scripts
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: |
           bash -n scripts/sync-skills.sh
           bash -n scripts/test-sync-skills.sh
           ./scripts/test-sync-skills.sh
           ./scripts/sync-skills.sh
       - name: Package macOS desktop app
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: ./scripts/package-release.sh macos
       - name: Check generated Wails bindings
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: git diff --exit-code -- frontend/wailsjs
       - name: Verify packaged release artifacts
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: node scripts/verify-release-artifacts.mjs dist
       - name: Run WKWebView smoke from packaged app
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         env:
           FLANKER_WEBVIEW_SMOKE_SKIP_BUILD: "1"
           FLANKER_WEBVIEW_SMOKE_TIMEOUT: "120"
@@ -139,6 +179,7 @@ jobs:
           export FLANKER_WEBVIEW_APP_BIN="$PWD/dist/flanker-$VERSION-macos-$TARGET_ARCH/flanker.app/Contents/MacOS/flanker"
           ./scripts/webview-smoke.sh
       - name: Upload desktop artifact
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         uses: actions/upload-artifact@v4
         with:
           name: flanker-macos
@@ -148,6 +189,8 @@ jobs:
 
   desktop-windows:
     name: Desktop Windows
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -156,29 +199,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           go-version: '1.27.x'
           cache: true
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install Wails CLI
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: |
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Print Windows desktop environment
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: |
           uname -a
           powershell -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version"
       - name: Package Windows desktop app
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: ./scripts/package-release.sh windows
       - name: Check generated Wails bindings
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: git diff --exit-code -- frontend/wailsjs
       - name: Verify packaged release artifacts
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         run: node scripts/verify-release-artifacts.mjs dist
       - name: Run WebView2 smoke from packaged app
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         env:
           FLANKER_WEBVIEW_SMOKE_SKIP_BUILD: "1"
           FLANKER_WEBVIEW_SMOKE_TIMEOUT: "120"
@@ -189,6 +240,7 @@ jobs:
           export FLANKER_WEBVIEW_APP_BIN="$PWD/dist/flanker-$VERSION-windows-$TARGET_ARCH/flanker.exe"
           ./scripts/webview-smoke.sh
       - name: Upload desktop artifact
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         uses: actions/upload-artifact@v4
         with:
           name: flanker-windows
@@ -196,18 +248,23 @@ jobs:
 
   openapi:
     name: OpenAPI
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').openapi == true
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install dependencies
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').openapi == true
         run: npm ci
       - name: Validate contract and generated client
+        if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').openapi == true
         run: |
           npm run openapi:lint
           npm run openapi:check
