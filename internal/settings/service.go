@@ -126,9 +126,15 @@ func NewService(dataDir string, logger *slog.Logger) (*Service, error) {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	path := filepath.Join(dataDir, settingsFile)
-	state, err := loadState(path)
+	state, upgraded, err := loadState(path)
 	if err != nil {
 		return nil, err
+	}
+	if upgraded {
+		// Persist the upgraded state so legacy keys never survive a restart.
+		if err := saveState(path, state); err != nil {
+			logger.Warn("persist upgraded settings failed", "error", err)
+		}
 	}
 	return &Service{
 		path:     path,
@@ -459,17 +465,18 @@ func defaultState() persistedState {
 	}
 }
 
-func loadState(path string) (persistedState, error) {
+// loadState reads persisted settings and reports whether the on-disk state needs an upgrade.
+func loadState(path string) (persistedState, bool, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return defaultState(), nil
+		return defaultState(), false, nil
 	}
 	if err != nil {
-		return persistedState{}, fmt.Errorf("read settings: %w", err)
+		return persistedState{}, false, fmt.Errorf("read settings: %w", err)
 	}
 	if goruntime.GOOS != "windows" {
 		if err := os.Chmod(path, 0o600); err != nil {
-			return persistedState{}, fmt.Errorf("secure settings file: %w", err)
+			return persistedState{}, false, fmt.Errorf("secure settings file: %w", err)
 		}
 	}
 	var decoded struct {
@@ -479,22 +486,24 @@ func loadState(path string) (persistedState, error) {
 		APIKeys  map[string]string `json:"api_keys"`
 	}
 	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return persistedState{}, fmt.Errorf("decode settings: %w", err)
+		return persistedState{}, false, fmt.Errorf("decode settings: %w", err)
 	}
 	if decoded.Version != 1 && decoded.Version != stateVersion {
-		return persistedState{}, fmt.Errorf("unsupported settings version %d", decoded.Version)
+		return persistedState{}, false, fmt.Errorf("unsupported settings version %d", decoded.Version)
 	}
 	if decoded.Features == nil {
 		decoded.Features = make(map[string]bool)
 	}
+	upgraded := decoded.Version != stateVersion
 	if enabled, ok := decoded.Features[legacyFeatureMCPServer]; ok {
 		if _, exists := decoded.Features[FeatureLocalService]; !exists {
 			decoded.Features[FeatureLocalService] = enabled
 		}
 		delete(decoded.Features, legacyFeatureMCPServer)
+		upgraded = true
 	}
 	if decoded.APIKey != "" && !validStoredKey(decoded.APIKey) {
-		return persistedState{}, errors.New("settings contain an invalid API key")
+		return persistedState{}, false, errors.New("settings contain an invalid API key")
 	}
 	if decoded.APIKey == "" && len(decoded.APIKeys) > 0 {
 		for _, key := range decoded.APIKeys {
@@ -504,7 +513,7 @@ func loadState(path string) (persistedState, error) {
 			}
 		}
 	}
-	return persistedState{Version: stateVersion, Features: decoded.Features, APIKey: decoded.APIKey}, nil
+	return persistedState{Version: stateVersion, Features: decoded.Features, APIKey: decoded.APIKey}, upgraded, nil
 }
 
 func saveState(path string, state persistedState) error {

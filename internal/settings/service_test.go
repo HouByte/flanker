@@ -186,6 +186,16 @@ func TestServiceMigratesLegacyMCPFeatureToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService(): %v", err)
 	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read migrated settings: %v", err)
+	}
+	if strings.Contains(string(raw), legacyFeatureMCPServer) {
+		t.Fatalf("legacy feature id remained persisted: %s", raw)
+	}
+	if !strings.Contains(string(raw), FeatureLocalService) {
+		t.Fatalf("migrated feature id missing: %s", raw)
+	}
 	principal := testPrincipal(t)
 	runtime := &fakeRuntime{}
 	if err := service.AttachRuntime(FeatureLocalService, runtime); err != nil {
@@ -201,12 +211,32 @@ func TestServiceMigratesLegacyMCPFeatureToggle(t *testing.T) {
 	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureLocalService || !snapshot.Features[0].Enabled {
 		t.Fatalf("migrated snapshot = %+v", snapshot)
 	}
+}
+
+func TestServiceUpgradesLegacyVersionedSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, settingsFile)
+	legacy := `{"version":1,"features":{"mcp_server":true},"api_keys":{"workspace-1":"flk_legacy_key"}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("seed legacy settings: %v", err)
+	}
+	service, err := NewService(dir, nil)
+	if err != nil {
+		t.Fatalf("NewService(): %v", err)
+	}
+	snapshot := service.Snapshot()
+	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureLocalService || !snapshot.Features[0].Enabled {
+		t.Fatalf("upgraded snapshot = %+v", snapshot)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read migrated settings: %v", err)
+		t.Fatalf("read upgraded settings: %v", err)
 	}
-	if strings.Contains(string(raw), legacyFeatureMCPServer) {
-		t.Fatalf("legacy feature id remained persisted: %s", raw)
+	if strings.Contains(string(raw), `"version": 1`) {
+		t.Fatalf("legacy version remained persisted: %s", raw)
+	}
+	if strings.Contains(string(raw), legacyFeatureMCPServer) || strings.Contains(string(raw), "api_keys") {
+		t.Fatalf("legacy settings remained persisted: %s", raw)
 	}
 }
 
