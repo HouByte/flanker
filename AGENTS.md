@@ -6,7 +6,7 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 
 当前确定的核心方向：
 
-- Go 负责业务状态、Agent、知识库、Todo、连接器、权限与 MCP。
+- Go 负责业务状态、Agent、资料库、Todo、连接器、权限与 MCP。
 - Agent Runtime 使用 CloudWeGo Eino。
 - 桌面管理端使用 Wails + React + TypeScript。
 - 普通用户通过浏览器 Agent Portal 使用已发布的 Agent。
@@ -26,7 +26,7 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 4. 稳定后的专项设计再进入 `docs/` 的非草稿目录，并采用清晰的文件名。正式文档不得依赖未提交的草稿文件才能理解。
 5. 不得把交互原型中的静态演示数据当成后端领域模型。
 
-当前阶段 README 进一步收敛为两部分：Todo 功能说明和整体架构。主控台、知识库、Agent、连接器、Agent Portal、MCP 和管理能力等介绍先在 `docs/drafts/feature-overview.md` 保存，尚未稳定前不要重新加入 README。
+当前阶段 README 进一步收敛为两部分：Todo 功能说明和整体架构。主控台、资料库、Agent、连接器、Agent Portal、MCP 和管理能力等介绍先在 `docs/drafts/feature-overview.md` 保存，尚未稳定前不要重新加入 README。
 
 当前草稿位置：
 
@@ -44,31 +44,30 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 - Go 核心是业务事实和权限的唯一所有者。Wails、浏览器和 MCP 只调用能力，不直接访问模块存储。
 - 所有调用经过能力网关，统一处理身份、Scope、审批、审计、幂等和版本冲突。
 - Agent 与 Todo 分开建模。Todo 表示用户意图，一次 Todo 可以关联多次 Agent Run；Agent 的结果默认进入待验收。
-- 知识库拥有导入后的文档版本、索引、检索和引用；连接器只负责外部来源的访问和协议转换。
+- 资料库拥有导入后的文档版本、索引、检索和引用；连接器只负责外部来源的访问和协议转换。
 - 连接器不把平台私有消息类型泄漏进领域模型。飞书、钉钉、私有化通讯软件和 Webhook 通过 Adapter 转换。
 - 需要部署在客户内网的连接器作为独立进程运行，由本地主动连接核心；不采用 Go `.so` 动态插件。
 - Eino 类型、流对象和 Graph 内部状态不进入领域 API、前端协议或 MCP 参数定义。
-- 多用户访问同时受 Workspace、Agent 发布范围和用户权限约束，不能因为 Agent 有权限就绕过用户权限。
+- Agent 权限不能绕过用户权限；本地单实例部署只有一个本地用户，不存在角色层级。
 
 ## 数据设计约定
 
 - Go 核心独占数据存储；当前默认 SQLite，后续服务化部署适配 MySQL/PostgreSQL，客户端不直接连接数据库。
-- 每个领域模块拥有自己的表和 Repository。业务模块之间只保存引用，不直接查询或建立外键；`workspace_id -> workspaces.id` 和同 Workspace 成员归属属于平台租户边界，是唯一明确例外。
-- 关联表必须同时带 `workspace_id` 与复合外键，防止不同 Workspace 的对象被错误关联；查询也必须显式携带 Workspace 隔离条件。
-- `workspaces` 是部署时预置的系统表，不是普通用户创建、删除或切换的业务对象。当前只预置默认 Workspace；多 Workspace 的外部机器访问按“一个 API Key 绑定一个 Workspace”设计，不同 Workspace 使用不同 Key，不提前增加切换交互。
-- 没有 Workspace 交互不代表没有数据关联：所有领域数据都必须保留 `workspace_id`，同一 Workspace 的 Todo、标签、会话、Agent Run、知识文档、连接器、产物和活动都应有稳定的 ID 关系设计；跨对象引用可以现在就定义，只是不暴露管理界面。
+- 每个领域模块拥有自己的表和 Repository。业务模块之间只保存引用，不直接查询或建立外键。
+- 部署实例就是唯一租户边界，不存在 Workspace 概念；所有领域数据都属于同一个本地实例。
+- 领域数据之间的引用关系照常定义：Todo、标签、会话、Agent Run、知识文档、连接器、产物和活动都应有稳定的 ID 关系设计。
 - ID 在应用层生成，优先使用 ULID/UUIDv7；所有时刻统一使用 UTC Unix 毫秒时间戳并以 `BIGINT` 存储，字段名使用 `_at_ms` 后缀；全天日期使用 epoch day 整数，不伪装为时刻。业务状态使用短字符串，不使用数据库 `ENUM` 或自增 ID。
-- 可修改业务记录保留 `workspace_id`、`revision`、`created_at_ms`、`updated_at_ms` 和必要的删除墓碑；更新使用乐观锁。
+- 可修改业务记录保留 `revision`、`created_at_ms`、`updated_at_ms` 和必要的删除墓碑；更新使用乐观锁。
 - 可筛选字段使用普通列，JSON 只放不参与核心查询的扩展内容；敏感数据不直接写普通表。
 - 全文和向量检索、对象存储、Secret Store 从事务主库中抽象；本地和云端可以使用不同实现。
-- 数据库迁移按 SQLite、MySQL、PostgreSQL 方言分别维护，不使用 ORM 自动迁移；跨数据库迁移通过领域导出、导入和校验完成。
+- 数据库迁移按 SQLite、MySQL、PostgreSQL 方言分别维护，不使用 ORM 自动迁移；跨数据库迁移通过领域导出、导入和校验完成。SQLite 目前只有一个基线迁移 `0001_initial.sql`；项目尚未发布，没有需要升级的历史数据，后续结构变更以新编号迁移追加。
 - 新增模块表结构前先参考 `docs/drafts/todo-schema.md` 的字段、索引、活动和关系约定；稳定前继续记录在草稿中。
 
 ## API 设计约定
 
 - 所有 Flanker 产品 HTTP 接口使用业务命名空间 `/flanker/`，普通 REST API 固定在 `/flanker/api/v1/...`，外部平台回调使用 `/flanker/integrations/v1/...`，不得占用站点根路径。
 - 资源路径使用小写复数名词和 kebab-case，不使用动词、RPC 风格路径、数据库表名或供应商名称。
-- REST Workspace 资源必须在路径中显式携带 `workspaces/{workspace_id}`，并同时校验令牌或登录会话的 Workspace Scope；跨 Workspace 资源返回 `404`。MCP 使用 `X-API-Key` 请求头和绑定单一 Workspace 的静态 API Key，不使用 Basic/Bearer；工具参数和资源 URI 不再重复携带 `workspace_id`。
+- REST 资源路径不携带租户前缀，单实例部署下不存在跨租户访问。MCP 使用 `X-API-Key` 请求头和静态 API Key，不使用 Basic/Bearer；工具参数和资源 URI 不携带租户标识。
 - REST DTO 与数据库行、领域实体和 MCP 参数分开；JSON 使用 `snake_case`，所有时刻使用 UTC Unix 毫秒整数 `*_at_ms`，全天日期使用 epoch day。
 - 列表使用不透明游标分页；错误使用 RFC 9457 Problem Details；资源修改使用 `revision` 对应的 ETag 与 `If-Match`；非幂等 `POST` 支持 `Idempotency-Key`。
 - 公共 REST 契约使用 OpenAPI 3.1；Handler 只做协议适配，必须经过能力网关，不能直接调用 Repository 或数据库。
@@ -79,7 +78,7 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 详细交互以 `docs/drafts/product-design.md` 和原型为准，当前稳定原则如下：
 
 - 工作台界面默认使用中文，产品视觉当前为深色。
-- 主导航只放用户日常直接操作的对象，例如主控台、待办、对话、知识库和例程。
+- 主导航只放用户日常直接操作的对象，例如主控台、待办、对话、资料库和例程。
 - 模型、Agent 发布、技能、MCP 与连接器、用量预算、访问安全和备份属于设置管理。
 - 运行态信息保留在对话工具卡、Agent Run 和 Todo 中；配置、授权和汇总进入设置。
 - 设置入口使用左下角账户菜单，不重新在主导航增加独立的“设置”项。

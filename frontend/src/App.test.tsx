@@ -325,7 +325,7 @@ describe("App workbench shell", () => {
     expect(navButtons[0]).toHaveAttribute("aria-label", "待办");
     expect(screen.queryByRole("button", { name: "主控台" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "对话" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "知识库" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "资料库" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "例程" })).not.toBeInTheDocument();
     expect(document.getElementById("conversation-pane")).toBeNull();
     expect(screen.queryByRole("complementary", { name: "当前上下文" })).not.toBeInTheDocument();
@@ -810,7 +810,7 @@ describe("App workbench shell", () => {
     [
       "主控台",
       "对话",
-      "知识库",
+      "资料库",
       "例程",
       "模型与路由",
       "技能与工具",
@@ -825,7 +825,7 @@ describe("App workbench shell", () => {
       ).not.toBeInTheDocument();
     });
 
-    fireEvent.change(input, { target: { value: "知识库" } });
+    fireEvent.change(input, { target: { value: "资料库" } });
     expect(within(dialog).queryAllByRole("option")).toHaveLength(0);
     expect(within(dialog).getByText("没有匹配的命令")).toBeInTheDocument();
 

@@ -25,7 +25,7 @@ export const WORKBENCH_VIEWS = [
   },
   {
     id: "knowledge",
-    label: "知识库",
+    label: "资料库",
     description: "导入文档、检索与引用",
     icon: "knowledge",
     available: false,

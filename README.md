@@ -21,11 +21,11 @@ flowchart TB
         Ingress["Connector Ingress<br/>验签 · 握手 · 回执 · 去重 · 归一化"]
         MCPServer["MCP Server Adapter"]
         Gateway["能力网关<br/>身份 · Scope · 审批 · 审计 · 幂等 · 版本冲突"]
-        Identity["身份与访问<br/>Workspace · User · Role · 渠道身份映射"]
+        Identity["身份与访问<br/>User · 渠道身份映射"]
 
         subgraph Domains["核心领域模块"]
             Todo["Todo<br/>多标签 · 搜索 · 提醒 · 活动"]
-            Knowledge["知识库<br/>文档版本 · 索引 · 检索 · 引用"]
+            Library["资料库<br/>文档版本 · 索引 · 检索 · 引用"]
             Agent["Agent Runtime<br/>Eino · 已发布 Agent · Session / Run"]
             Other["其他工作台模块<br/>领域边界待讨论"]
         end
@@ -70,7 +70,7 @@ flowchart TB
 - Go 核心是业务状态和权限的唯一所有者，可以独立部署。Wails 是管理员客户端，Agent Portal 是普通用户入口。
 - 所有调用经过能力网关。内置 Agent、工作台和外部 MCP Client 使用相同的权限、审批、审计和幂等规则，不能绕过能力网关直接访问模块存储。
 - Agent Runtime 使用 CloudWeGo Eino 完成模型调用、Graph/ADK 编排、工具循环和中断恢复；Flanker 自己拥有 Agent 定义、Run、持久化和对外事件。
-- 知识库拥有文档、索引和引用；连接器只负责外部协议和访问。平台的原始消息格式不进入 Todo、知识库或 Agent 的领域模型。
+- 资料库拥有文档、索引和引用；连接器只负责外部协议和访问。平台的原始消息格式不进入 Todo、资料库或 Agent 的领域模型。
 - Connector Ingress 是外部渠道入口，MCP Server Adapter 是机器调用入口，Connector Runtime 承担对外连接；三者共享授权和审计，但不是同一个概念。
 - 其他工作台模块暂不预设领域职责。发布顺序不写进架构，Todo 可以作为优先实现的功能切片。
 
