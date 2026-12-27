@@ -72,10 +72,10 @@ func TestCustomStatusLabelsDriveTodoDisplayAndLifecycle(t *testing.T) {
 	if err := env.statusLabelService.Archive(ctx, env.principal, unused.ID, unused.Revision); err != nil {
 		t.Fatalf("Archive(unused) error = %v", err)
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoStatusLabelCreated)) != 3 {
+	if len(env.events(outbox.TopicTodoStatusLabelCreated)) != 3 {
 		t.Fatal("custom status creation did not emit three events")
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoStatusLabelArchived)) != 1 {
+	if len(env.events(outbox.TopicTodoStatusLabelArchived)) != 1 {
 		t.Fatal("custom status archive did not emit an event")
 	}
 }

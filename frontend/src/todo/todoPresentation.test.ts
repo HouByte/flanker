@@ -24,7 +24,6 @@ import {
 function makeTodo(overrides: Partial<Todo>): Todo {
   return {
     id: "todo_1",
-    workspace_id: "ws_1",
     owner_user_id: null,
     title: "Todo",
     note: null,
@@ -99,7 +98,6 @@ describe("Todo presentation helpers", () => {
     expect(normalizeWebsiteURL("https://user:secret@example.com")).toBeNull();
     const link = {
       id: "link_1",
-      workspace_id: "ws_1",
       todo_id: "todo_1",
       relation: "related",
       target_type: "url",
@@ -115,7 +113,7 @@ describe("Todo presentation helpers", () => {
     expect(websiteLinkLabel({ ...link, label_snapshot: "接口文档" })).toBe("接口文档");
   });
 
-  it("groups Todos deterministically in the workspace timezone", () => {
+  it("groups Todos deterministically in the configured timezone", () => {
     const nowMs = Date.UTC(2026, 11, 22, 0, 0, 0);
     const today = epochDayFromParts(2026, 12, 22);
     const items = [
@@ -164,7 +162,6 @@ describe("Todo presentation helpers", () => {
       tags: [
         {
           id: "tag_1",
-          workspace_id: "ws_1",
           name: "Design",
           normalized_key: "design",
           category: null,

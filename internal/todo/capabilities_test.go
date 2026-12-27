@@ -89,7 +89,6 @@ func TestTodoLifecycleConditionalAndMCPDescriptors(t *testing.T) {
 func TestTagDTOFallsBackToLegacyScopedName(t *testing.T) {
 	dto := toTagDTO(Tag{
 		ID:            "tag_m48",
-		WorkspaceID:   "ws_test",
 		Name:          "里程碑::v48",
 		NormalizedKey: "里程碑::v48",
 		Color:         "#112233",

@@ -14,7 +14,6 @@ import (
 
 // Target is the credential-bearing runtime input for one model binding.
 type Target struct {
-	WorkspaceID        platform.ID
 	BindingID          platform.ID
 	ConnectionID       platform.ID
 	ProviderKey        string
@@ -31,7 +30,6 @@ type Target struct {
 
 // ConnectionTarget is the catalog-access view of one provider connection.
 type ConnectionTarget struct {
-	WorkspaceID  platform.ID
 	ConnectionID platform.ID
 	ProviderKey  string
 	Format       string
@@ -53,25 +51,25 @@ func NewResolver(repo model.Repository, secrets secret.Store) *Resolver {
 }
 
 // ResolveBinding returns a verified runtime target for one binding.
-func (r *Resolver) ResolveBinding(ctx context.Context, workspaceID, bindingID platform.ID) (Target, error) {
-	return r.resolveBinding(ctx, workspaceID, bindingID, true)
+func (r *Resolver) ResolveBinding(ctx context.Context, bindingID platform.ID) (Target, error) {
+	return r.resolveBinding(ctx, bindingID, true)
 }
 
 // ResolveCandidateBinding returns a target for explicit verification even when unverified.
-func (r *Resolver) ResolveCandidateBinding(ctx context.Context, workspaceID, bindingID platform.ID) (Target, error) {
-	return r.resolveBinding(ctx, workspaceID, bindingID, false)
+func (r *Resolver) ResolveCandidateBinding(ctx context.Context, bindingID platform.ID) (Target, error) {
+	return r.resolveBinding(ctx, bindingID, false)
 }
 
 // ResolveSlot resolves a usage slot, including quick/complex fallback to assistant.
-func (r *Resolver) ResolveSlot(ctx context.Context, workspaceID platform.ID, slotKey model.SlotKey) (Target, error) {
+func (r *Resolver) ResolveSlot(ctx context.Context, slotKey model.SlotKey) (Target, error) {
 	if r == nil || r.repo == nil {
 		return Target{}, runtimeError("model_runtime_unconfigured", "model repository is required", false)
 	}
-	slots, err := r.repo.ListSlots(ctx, workspaceID)
+	slots, err := r.repo.ListSlots(ctx)
 	if err != nil {
 		return Target{}, err
 	}
-	bindings, err := r.repo.ListBindings(ctx, workspaceID)
+	bindings, err := r.repo.ListBindings(ctx)
 	if err != nil {
 		return Target{}, err
 	}
@@ -80,15 +78,15 @@ func (r *Resolver) ResolveSlot(ctx context.Context, workspaceID platform.ID, slo
 	if !ok || assignment.ModelBindingID == nil {
 		return Target{}, runtimeError(ErrorCodeSlotUnconfigured, fmt.Sprintf("slot %s is not configured", slotKey), false)
 	}
-	return r.ResolveBinding(ctx, workspaceID, *assignment.ModelBindingID)
+	return r.ResolveBinding(ctx, *assignment.ModelBindingID)
 }
 
 // ResolveConnection returns a catalog-access target for one connection.
-func (r *Resolver) ResolveConnection(ctx context.Context, workspaceID, connectionID platform.ID, requestedFormat string) (ConnectionTarget, error) {
+func (r *Resolver) ResolveConnection(ctx context.Context, connectionID platform.ID, requestedFormat string) (ConnectionTarget, error) {
 	if r == nil || r.repo == nil {
 		return ConnectionTarget{}, runtimeError("model_runtime_unconfigured", "model repository is required", false)
 	}
-	connection, err := r.repo.GetConnection(ctx, workspaceID, connectionID)
+	connection, err := r.repo.GetConnection(ctx, connectionID)
 	if err != nil {
 		return ConnectionTarget{}, err
 	}
@@ -108,7 +106,6 @@ func (r *Resolver) ResolveConnection(ctx context.Context, workspaceID, connectio
 		return ConnectionTarget{}, err
 	}
 	return ConnectionTarget{
-		WorkspaceID:  workspaceID,
 		ConnectionID: connection.ID,
 		ProviderKey:  connection.ProviderKey,
 		Format:       format,
@@ -119,15 +116,15 @@ func (r *Resolver) ResolveConnection(ctx context.Context, workspaceID, connectio
 	}, nil
 }
 
-func (r *Resolver) resolveBinding(ctx context.Context, workspaceID, bindingID platform.ID, requireVerified bool) (Target, error) {
+func (r *Resolver) resolveBinding(ctx context.Context, bindingID platform.ID, requireVerified bool) (Target, error) {
 	if r == nil || r.repo == nil {
 		return Target{}, runtimeError("model_runtime_unconfigured", "model repository is required", false)
 	}
-	binding, err := r.repo.GetBinding(ctx, workspaceID, bindingID)
+	binding, err := r.repo.GetBinding(ctx, bindingID)
 	if err != nil {
 		return Target{}, err
 	}
-	connection, err := r.repo.GetConnection(ctx, workspaceID, binding.ConnectionID)
+	connection, err := r.repo.GetConnection(ctx, binding.ConnectionID)
 	if err != nil {
 		return Target{}, err
 	}
@@ -156,7 +153,6 @@ func (r *Resolver) resolveBinding(ctx context.Context, workspaceID, bindingID pl
 		return Target{}, err
 	}
 	return Target{
-		WorkspaceID:        workspaceID,
 		BindingID:          binding.ID,
 		ConnectionID:       connection.ID,
 		ProviderKey:        connection.ProviderKey,

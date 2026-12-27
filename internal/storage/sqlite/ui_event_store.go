@@ -12,18 +12,14 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-// ListEventsAfter returns workspace events with a Workspace sequence strictly greater than afterSequence.
+// ListEventsAfter returns events with a sequence strictly greater than afterSequence.
 func (s *OutboxStore) ListEventsAfter(
 	ctx context.Context,
-	workspaceID platform.ID,
 	afterSequence int64,
 	limit int,
 ) ([]outbox.Event, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if afterSequence < 0 {
 		return nil, platform.NewValidation("cursor", "invalid", "cursor sequence cannot be negative")
@@ -38,10 +34,9 @@ func (s *OutboxStore) ListEventsAfter(
 			ctx,
 			`SELECT `+outboxColumns+`
 			 FROM outbox_events
-			 WHERE workspace_id = ? AND sequence > ?
+			 WHERE sequence > ?
 			 ORDER BY sequence
 			 LIMIT ?`,
-			workspaceID.String(),
 			afterSequence,
 			limit,
 		)
@@ -70,17 +65,13 @@ func (s *OutboxStore) ListEventsAfter(
 	return events, nil
 }
 
-// ConsumerCursor returns one server-derived consumer's persisted sequence cursor.
+// ConsumerCursor returns one consumer's persisted sequence cursor.
 func (s *OutboxStore) ConsumerCursor(
 	ctx context.Context,
-	workspaceID platform.ID,
 	consumerID string,
 ) (eventstream.Cursor, bool, error) {
 	if s == nil || s.db == nil {
 		return eventstream.Cursor{}, false, platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return eventstream.Cursor{}, false, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if consumerID == "" {
 		return eventstream.Cursor{}, false, platform.NewValidation("consumer_id", "required", "consumer ID is required")
@@ -90,10 +81,7 @@ func (s *OutboxStore) ConsumerCursor(
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(
 			ctx,
-			`SELECT last_sequence
-			 FROM ui_event_consumers
-			 WHERE workspace_id = ? AND consumer_id = ?`,
-			workspaceID.String(),
+			`SELECT last_sequence FROM ui_event_consumers WHERE consumer_id = ?`,
 			consumerID,
 		).Scan(&sequence)
 	})
@@ -106,13 +94,12 @@ func (s *OutboxStore) ConsumerCursor(
 	if sequence <= 0 {
 		return eventstream.Cursor{}, false, platform.NewValidation("cursor", "invalid", "stored consumer cursor sequence is invalid")
 	}
-	return eventstream.Cursor{WorkspaceID: workspaceID, Sequence: sequence}, true, nil
+	return eventstream.Cursor{Sequence: sequence}, true, nil
 }
 
-// AdvanceConsumerCursor validates a real workspace event sequence and monotonically advances the consumer cursor.
+// AdvanceConsumerCursor validates a real event sequence and monotonically advances the consumer cursor.
 func (s *OutboxStore) AdvanceConsumerCursor(
 	ctx context.Context,
-	workspaceID platform.ID,
 	consumerID string,
 	cursor eventstream.Cursor,
 	now time.Time,
@@ -120,8 +107,8 @@ func (s *OutboxStore) AdvanceConsumerCursor(
 	if s == nil || s.db == nil {
 		return eventstream.Cursor{}, false, platform.NewValidation("outbox_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !cursor.Valid() || cursor.WorkspaceID != workspaceID {
-		return eventstream.Cursor{}, false, platform.NewValidation("cursor", "invalid", "cursor must belong to the workspace")
+	if !cursor.Valid() {
+		return eventstream.Cursor{}, false, platform.NewValidation("cursor", "invalid", "cursor sequence must be positive")
 	}
 	if consumerID == "" {
 		return eventstream.Cursor{}, false, platform.NewValidation("consumer_id", "required", "consumer ID is required")
@@ -137,24 +124,20 @@ func (s *OutboxStore) AdvanceConsumerCursor(
 		var exists int
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND sequence = ?`,
-			workspaceID.String(),
+			`SELECT count(*) FROM outbox_events WHERE sequence = ?`,
 			cursor.Sequence,
 		).Scan(&exists); err != nil {
 			return fault.Wrap(err, "verify UI event cursor sequence")
 		}
 		if exists != 1 {
-			return platform.NewInvalidCursor("cursor sequence does not reference an outbox event in this workspace")
+			return platform.NewInvalidCursor("cursor sequence does not reference an outbox event")
 		}
 
 		var existingSequence int64
 		found := false
 		err := tx.QueryRowContext(
 			ctx,
-			`SELECT last_sequence
-			 FROM ui_event_consumers
-			 WHERE workspace_id = ? AND consumer_id = ?`,
-			workspaceID.String(),
+			`SELECT last_sequence FROM ui_event_consumers WHERE consumer_id = ?`,
 			consumerID,
 		).Scan(&existingSequence)
 		switch {
@@ -170,7 +153,7 @@ func (s *OutboxStore) AdvanceConsumerCursor(
 			case cursor.Sequence < existingSequence:
 				return platform.NewConflict("cursor_regression", "cursor cannot move backward")
 			case cursor.Sequence == existingSequence:
-				effective = eventstream.Cursor{WorkspaceID: workspaceID, Sequence: existingSequence}
+				effective = eventstream.Cursor{Sequence: existingSequence}
 				return nil
 			}
 		}
@@ -181,10 +164,9 @@ func (s *OutboxStore) AdvanceConsumerCursor(
 				ctx,
 				`UPDATE ui_event_consumers
 				 SET last_sequence = ?, updated_at_ms = ?
-				 WHERE workspace_id = ? AND consumer_id = ?`,
+				 WHERE consumer_id = ?`,
 				cursor.Sequence,
 				nowMs,
-				workspaceID.String(),
 				consumerID,
 			); err != nil {
 				return fault.Wrap(err, "advance UI event consumer cursor")
@@ -193,9 +175,8 @@ func (s *OutboxStore) AdvanceConsumerCursor(
 			if _, err := tx.ExecContext(
 				ctx,
 				`INSERT INTO ui_event_consumers
-				 (workspace_id, consumer_id, last_sequence, updated_at_ms)
-				 VALUES (?, ?, ?, ?)`,
-				workspaceID.String(),
+				 (consumer_id, last_sequence, updated_at_ms)
+				 VALUES (?, ?, ?)`,
 				consumerID,
 				cursor.Sequence,
 				nowMs,

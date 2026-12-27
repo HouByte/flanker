@@ -23,7 +23,6 @@ type UsageRecorder interface {
 type recordingModel struct {
 	next       einomodel.ToolCallingChatModel
 	recorder   UsageRecorder
-	workspace  platform.ID
 	connection platform.ID
 	binding    platform.ID
 }
@@ -31,7 +30,7 @@ type recordingModel struct {
 func newRecordingModel(
 	next einomodel.ToolCallingChatModel,
 	recorder UsageRecorder,
-	workspaceID, connectionID, bindingID platform.ID,
+	connectionID, bindingID platform.ID,
 ) einomodel.ToolCallingChatModel {
 	if recorder == nil {
 		return next
@@ -39,7 +38,6 @@ func newRecordingModel(
 	return &recordingModel{
 		next:       next,
 		recorder:   recorder,
-		workspace:  workspaceID,
 		connection: connectionID,
 		binding:    bindingID,
 	}
@@ -92,7 +90,6 @@ func (m *recordingModel) record(ctx context.Context, message *schema.Message) bo
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	_, _ = m.recorder.RecordUsage(recordCtx, model.ModelUsage{
-		WorkspaceID:      m.workspace,
 		ConnectionID:     m.connection,
 		BindingID:        m.binding,
 		PromptTokens:     usage.PromptTokens,

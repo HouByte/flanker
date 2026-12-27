@@ -34,10 +34,10 @@ func (s *LinkService) GetDetail(ctx context.Context, principal identity.Principa
 	if err != nil {
 		return Todo{}, nil, err
 	}
-	return s.links.GetTodoWithLinks(ctx, principal.WorkspaceID(), id)
+	return s.links.GetTodoWithLinks(ctx, id)
 }
 
-// List returns links attached to one active Todo in the principal's workspace.
+// List returns links attached to one active Todo.
 func (s *LinkService) List(ctx context.Context, principal identity.Principal, todoID platform.ID) ([]Link, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return nil, err
@@ -46,7 +46,7 @@ func (s *LinkService) List(ctx context.Context, principal identity.Principal, to
 	if err != nil {
 		return nil, err
 	}
-	return s.links.ListLinks(ctx, principal.WorkspaceID(), id)
+	return s.links.ListLinks(ctx, id)
 }
 
 // Add attaches a generic link and atomically bumps the Todo revision with activity and outbox output.
@@ -65,7 +65,7 @@ func (s *LinkService) Add(ctx context.Context, principal identity.Principal, tod
 	if err != nil {
 		return Todo{}, Link{}, err
 	}
-	current, err := s.todos.Get(ctx, principal.WorkspaceID(), id)
+	current, err := s.todos.Get(ctx, id)
 	if err != nil {
 		return Todo{}, Link{}, err
 	}
@@ -96,7 +96,6 @@ func (s *LinkService) Add(ctx context.Context, principal identity.Principal, tod
 
 	link := Link{
 		ID:             linkID,
-		WorkspaceID:    principal.WorkspaceID(),
 		TodoID:         id,
 		Relation:       normalized.Relation,
 		TargetType:     normalized.TargetType,
@@ -110,13 +109,12 @@ func (s *LinkService) Add(ctx context.Context, principal identity.Principal, tod
 		return Todo{}, Link{}, err
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      id,
-		Kind:        ActivityLinkAdded,
-		Actor:       principal.Actor,
-		Data:        linkActivityData(link),
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    id,
+		Kind:      ActivityLinkAdded,
+		Actor:     principal.Actor,
+		Data:      linkActivityData(link),
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, Link{}, err
@@ -127,7 +125,6 @@ func (s *LinkService) Add(ctx context.Context, principal identity.Principal, tod
 	}
 
 	return s.links.AddLink(ctx, AddLinkParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		TodoID:           id,
 		ExpectedRevision: expected,
 		Todo:             updated,
@@ -154,7 +151,7 @@ func (s *LinkService) Remove(ctx context.Context, principal identity.Principal, 
 	if err != nil {
 		return Todo{}, err
 	}
-	current, err := s.todos.Get(ctx, principal.WorkspaceID(), todoCanonical)
+	current, err := s.todos.Get(ctx, todoCanonical)
 	if err != nil {
 		return Todo{}, err
 	}
@@ -179,13 +176,12 @@ func (s *LinkService) Remove(ctx context.Context, principal identity.Principal, 
 		return Todo{}, err
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      todoCanonical,
-		Kind:        ActivityLinkRemoved,
-		Actor:       principal.Actor,
-		Data:        linkRemovalActivityData(linkCanonical),
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    todoCanonical,
+		Kind:      ActivityLinkRemoved,
+		Actor:     principal.Actor,
+		Data:      linkRemovalActivityData(linkCanonical),
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, err
@@ -196,7 +192,6 @@ func (s *LinkService) Remove(ctx context.Context, principal identity.Principal, 
 	}
 
 	return s.links.RemoveLink(ctx, RemoveLinkParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		TodoID:           todoCanonical,
 		LinkID:           linkCanonical,
 		ExpectedRevision: expected,

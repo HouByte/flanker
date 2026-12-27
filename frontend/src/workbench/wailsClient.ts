@@ -122,7 +122,6 @@ export const defaultWailsBridge: WailsBridge = {
 };
 
 interface CapabilityOptions extends RequestOptions {
-  workspaceScoped: boolean;
   retryable: boolean;
   requiredIdempotencyKey?: boolean;
   generation?: number;
@@ -130,7 +129,6 @@ interface CapabilityOptions extends RequestOptions {
 
 interface CapabilityRequest {
   request_id: string;
-  workspace_id?: string;
   capability: string;
   input: unknown;
   idempotency_key?: string;
@@ -306,7 +304,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
 
   private state: ConnectionState = { status: "connecting" };
   private currentSession: Session | null = null;
-  private workspaceID: string | null = null;
   private connectionGeneration = 0;
   private connectPromise: { generation: number; promise: Promise<Session> } | null = null;
   private connectionAbort: AbortController | null = null;
@@ -372,7 +369,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     this.needsSyncAfterConnect = false;
     this.disposeEventSubscription();
     this.currentSession = null;
-    this.workspaceID = null;
     this.preSessionEnvelopes = [];
     this.eventBuffer = [];
     this.seenEventIDs.clear();
@@ -384,7 +380,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     const result = await this.invokeCapability<{ capabilities?: unknown }>(
       "system.capabilities",
       {},
-      { workspaceScoped: false, retryable: true },
+      { retryable: true },
     );
     if (!Array.isArray(result.capabilities)) {
       throw invalidResponseError("capability list was malformed");
@@ -394,21 +390,18 @@ export class WailsWorkbenchClient implements WorkbenchClient {
 
   settings(): Promise<SettingsSnapshot> {
     return this.invokeCapability<SettingsSnapshot>("settings.get", {}, {
-      workspaceScoped: true,
       retryable: true,
     });
   }
 
   setFeatureEnabled(input: SetFeatureEnabledInput): Promise<SettingsCommandResult> {
     return this.invokeCapability<SettingsCommandResult>("settings.set_feature_enabled", input, {
-      workspaceScoped: true,
       retryable: false,
     });
   }
 
   rotateFeatureKey(input: RotateFeatureKeyInput): Promise<SettingsCommandResult> {
     return this.invokeCapability<SettingsCommandResult>("settings.rotate_feature_key", input, {
-      workspaceScoped: true,
       retryable: false,
     });
   }
@@ -416,7 +409,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   modelCatalog(options?: RequestOptions): Promise<ModelCatalog> {
     return this.invokeCapability<ModelCatalog>("model.catalog.get", {}, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
   }
@@ -424,7 +416,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   modelSettings(options?: RequestOptions): Promise<ModelSettingsSnapshot> {
     return this.invokeCapability<ModelSettingsSnapshot>("model.settings.get", {}, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
   }
@@ -566,7 +557,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   listTodos(input: ListTodosInput = {}, options?: RequestOptions): Promise<TodoPage> {
     return this.invokeCapability<TodoPage>("todo.list", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
   }
@@ -574,7 +564,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   getTodo(input: GetTodoInput, options?: RequestOptions): Promise<TodoDetail> {
     return this.invokeCapability<TodoDetail>("todo.get", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
   }
@@ -582,7 +571,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   createTodo(input: CreateTodoInput, options: IdempotentRequestOptions): Promise<Todo> {
     return this.invokeCapability<Todo>("todo.create", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
       requiredIdempotencyKey: true,
     });
@@ -607,7 +595,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   linkTodo(input: LinkTodoInput, options: IdempotentRequestOptions): Promise<LinkResult> {
     return this.invokeCapability<LinkResult>("todo.link", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
       requiredIdempotencyKey: true,
     });
@@ -620,7 +607,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   async listTodoLinks(input: TodoIDInput, options?: RequestOptions): Promise<TodoLink[]> {
     const result = await this.invokeCapability<{ items?: unknown }>("todo.list_links", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
     if (!Array.isArray(result.items)) {
@@ -635,7 +621,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   ): Promise<TodoActivity[]> {
     const result = await this.invokeCapability<{ items?: unknown }>("todo.list_activities", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
     if (!Array.isArray(result.items)) {
@@ -647,7 +632,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   addTodoActivity(input: AddActivityInput, options: IdempotentRequestOptions): Promise<Todo> {
     return this.invokeCapability<Todo>("todo.add_activity", input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
       requiredIdempotencyKey: true,
     });
@@ -659,7 +643,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       input,
       {
         ...(options ?? {}),
-        workspaceScoped: true,
         retryable: true,
       },
     );
@@ -709,7 +692,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   async listStatusLabels(options?: RequestOptions): Promise<StatusLabel[]> {
     const result = await this.invokeCapability<{ items?: unknown }>("todo.list_status_labels", {}, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: true,
     });
     if (!Array.isArray(result.items)) {
@@ -740,7 +722,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   ): Promise<T> {
     return this.invokeCapability<T>(capability, input, {
       ...(options ?? {}),
-      workspaceScoped: true,
       retryable: Boolean(options?.idempotencyKey),
     });
   }
@@ -753,17 +734,15 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     }
     try {
       const session = await this.invokeCapability<Session>("session.get", {}, {
-        workspaceScoped: false,
         retryable: true,
         signal: controller.signal,
         generation,
       });
       this.assertGeneration(generation, controller.signal);
-      if (!isRecord(session) || !isRecord(session.workspace) || typeof session.workspace.id !== "string") {
+      if (!isRecord(session) || !isRecord(session.user) || typeof session.user.id !== "string") {
         throw invalidResponseError("session response was malformed");
       }
       this.currentSession = session;
-      this.workspaceID = session.workspace.id;
       if (this.eventListeners.size > 0) {
         this.flushPreSessionEnvelopes();
         this.deliverBufferedEvents();
@@ -787,9 +766,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   private async syncEventsUntilCaughtUp(generation: number, signal: AbortSignal): Promise<void> {
-    if (!this.workspaceID) {
-      throw invalidResponseError("event sync requires an active workspace");
-    }
     let cursor: string | undefined;
     for (let page = 0; page < 1000; page += 1) {
       this.assertGeneration(generation, signal);
@@ -801,7 +777,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
         input.cursor = cursor;
       }
       const response = await this.invokeCapability<EventsSyncResponse>("system.events.sync", input, {
-        workspaceScoped: true,
         retryable: true,
         signal,
         generation,
@@ -827,22 +802,12 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     response: EventsSyncResponse,
   ): Promise<void> {
     this.assertGeneration(generation, signal);
-    if (!this.workspaceID) {
-      throw cancelledError();
-    }
     if (this.eventListeners.size === 0) {
       return;
     }
-    const workspaceID = this.workspaceID;
-    const pageMatch =
-      response.batches.every((batch) => batch.workspace_id === workspaceID) &&
-      response.events.every((event) => event.workspace_id === workspaceID);
     const pageEventIDs = new Set<string>();
     let batchesValid = response.events.length === 0 || response.batches.length > 0;
     for (const batch of response.batches) {
-      if (batch.workspace_id !== workspaceID) {
-        continue;
-      }
       const ids = batch.event_ids ?? [];
       if (ids.length === 0) {
         batchesValid = false;
@@ -852,9 +817,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       }
     }
     for (const event of response.events) {
-      if (event.workspace_id === workspaceID) {
-        pageEventIDs.add(event.id);
-      }
+      pageEventIDs.add(event.id);
     }
 
     this.bufferBatches(response.batches);
@@ -863,7 +826,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     }
     this.deliverBufferedEvents();
     this.assertGeneration(generation, signal);
-    if (!pageMatch || !batchesValid || !response.next_cursor || pageEventIDs.size === 0) {
+    if (!batchesValid || !response.next_cursor || pageEventIDs.size === 0) {
       return;
     }
     if (!this.areEventIDsDelivered(Array.from(pageEventIDs))) {
@@ -887,7 +850,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     }
     try {
       await this.invokeCapability<EventsAckResponse>("system.events.ack", { cursor }, {
-        workspaceScoped: true,
         retryable: true,
         signal,
         generation,
@@ -962,7 +924,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     }
     controller.abort();
     this.currentSession = null;
-    this.workspaceID = null;
     this.syncTask = null;
     this.syncQueued = false;
     this.setState({ status: "offline", error });
@@ -990,19 +951,13 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       });
     }
 
-    const lazyConnection = options.generation === undefined && options.workspaceScoped && !this.workspaceID;
     let generation = options.generation ?? this.connectionGeneration;
     if (options.signal?.aborted) {
       this.restoreAfterBridgeResponse(generation);
       throw cancelledError();
     }
-    if (!lazyConnection && !this.isCurrentGeneration(generation)) {
+    if (!this.isCurrentGeneration(generation)) {
       throw cancelledError();
-    }
-
-    const workspaceID = options.workspaceScoped ? await this.requireWorkspace() : this.workspaceID;
-    if (lazyConnection) {
-      generation = this.connectionGeneration;
     }
     if (options.signal?.aborted) {
       this.restoreAfterBridgeResponse(generation);
@@ -1018,9 +973,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       capability,
       input,
     };
-    if (workspaceID) {
-      request.workspace_id = workspaceID;
-    }
     if (options.idempotencyKey) {
       request.idempotency_key = options.idempotencyKey;
     }
@@ -1097,14 +1049,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     const failure = bridgeFailureError("bridge_unavailable");
     this.setState({ status: "offline", error: failure });
     throw failure;
-  }
-
-  private async requireWorkspace(): Promise<string> {
-    if (this.workspaceID) {
-      return this.workspaceID;
-    }
-    const session = await this.session();
-    return session.workspace.id;
   }
 
   private isCurrentGeneration(generation: number): boolean {
@@ -1242,7 +1186,7 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     if (this.eventListeners.size === 0) {
       return;
     }
-    if (!this.workspaceID) {
+    if (!this.currentSession) {
       if (batches.length > 0) {
         this.preSessionEnvelopes.push(batches);
       }
@@ -1269,14 +1213,11 @@ export class WailsWorkbenchClient implements WorkbenchClient {
   }
 
   private bufferBatches(batches: EventBatch[]): boolean {
-    if (!this.workspaceID || this.eventListeners.size === 0) {
+    if (this.eventListeners.size === 0) {
       return false;
     }
     let matched = false;
     for (const batch of batches) {
-      if (batch.workspace_id !== this.workspaceID) {
-        continue;
-      }
       matched = true;
       const ids = batch.event_ids ?? [];
       if (ids.length > 0 && ids.every((id) => this.seenEventIDs.has(id))) {
@@ -1299,14 +1240,6 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     const buffered = this.eventBuffer;
     this.eventBuffer = [];
     for (const batch of buffered) {
-      if (batch.workspace_id !== this.workspaceID) {
-        for (const id of batch.event_ids ?? []) {
-          if (this.seenEventIDs.get(id) === "buffered") {
-            this.seenEventIDs.delete(id);
-          }
-        }
-        continue;
-      }
       for (const listener of this.eventListeners) {
         try {
           listener(batch);

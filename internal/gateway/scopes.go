@@ -7,19 +7,16 @@ import (
 	"github.com/HouByte/flanker/internal/identity"
 )
 
-// OwnerScopeResolver grants all first-release workspace scopes to active workspace owners.
-type OwnerScopeResolver struct{}
+// LocalScopeResolver grants all scopes to the validated local user.
+type LocalScopeResolver struct{}
 
-// Scopes returns all scopes for an active owner and no scopes for other members.
-func (OwnerScopeResolver) Scopes(ctx context.Context, principal identity.Principal) ([]capability.Scope, error) {
+// Scopes returns all scopes for the active local user.
+func (LocalScopeResolver) Scopes(ctx context.Context, principal identity.Principal) ([]capability.Scope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := principal.Validate(); err != nil {
 		return nil, err
-	}
-	if principal.Membership.Role != identity.RoleOwner {
-		return []capability.Scope{}, nil
 	}
 	return capability.AllScopes(), nil
 }

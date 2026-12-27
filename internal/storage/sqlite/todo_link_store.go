@@ -12,30 +12,30 @@ import (
 )
 
 const linkColumns = `
-	id, workspace_id, todo_id, relation, target_type, target_id, target_revision,
+	id, todo_id, relation, target_type, target_id, target_revision,
 	label_snapshot, created_by_type, created_by_id, created_at_ms`
 
 // GetTodoWithLinks loads one active Todo, its tags, and links in one read snapshot.
-func (s *TodoStore) GetTodoWithLinks(ctx context.Context, workspaceID, todoID platform.ID) (todo.Todo, []todo.Link, error) {
+func (s *TodoStore) GetTodoWithLinks(ctx context.Context, todoID platform.ID) (todo.Todo, []todo.Link, error) {
 	if s == nil || s.db == nil {
 		return todo.Todo{}, nil, platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !todoID.Valid() {
-		return todo.Todo{}, nil, platform.NewValidation("todo_id", "invalid", "workspace and Todo IDs must be canonical ULIDs")
+	if !todoID.Valid() {
+		return todo.Todo{}, nil, platform.NewValidation("todo_id", "invalid", "Todo ID must be a canonical ULID")
 	}
 	var (
 		item  todo.Todo
 		links []todo.Link
 	)
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		loaded, err := loadActiveTodoWithTags(ctx, tx, workspaceID, todoID)
+		loaded, err := loadActiveTodoWithTags(ctx, tx, todoID)
 		if err != nil {
 			return err
 		}
 		if s.beforeDetailLinks != nil {
 			s.beforeDetailLinks()
 		}
-		loadedLinks, err := queryLinksTx(ctx, tx, workspaceID, todoID)
+		loadedLinks, err := queryLinksTx(ctx, tx, todoID)
 		if err != nil {
 			return err
 		}
@@ -49,20 +49,20 @@ func (s *TodoStore) GetTodoWithLinks(ctx context.Context, workspaceID, todoID pl
 	return item, links, nil
 }
 
-// ListLinks returns generic links attached to one active Todo in the workspace.
-func (s *TodoStore) ListLinks(ctx context.Context, workspaceID, todoID platform.ID) ([]todo.Link, error) {
+// ListLinks returns generic links attached to one active Todo.
+func (s *TodoStore) ListLinks(ctx context.Context, todoID platform.ID) ([]todo.Link, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !todoID.Valid() {
-		return nil, platform.NewValidation("todo_id", "invalid", "workspace and Todo IDs must be canonical ULIDs")
+	if !todoID.Valid() {
+		return nil, platform.NewValidation("todo_id", "invalid", "Todo ID must be a canonical ULID")
 	}
 	var links []todo.Link
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		if _, err := loadTodo(ctx, tx, workspaceID, todoID, false); err != nil {
+		if _, err := loadTodo(ctx, tx, todoID, false); err != nil {
 			return err
 		}
-		loaded, err := queryLinksTx(ctx, tx, workspaceID, todoID)
+		loaded, err := queryLinksTx(ctx, tx, todoID)
 		if err != nil {
 			return err
 		}
@@ -75,14 +75,13 @@ func (s *TodoStore) ListLinks(ctx context.Context, workspaceID, todoID platform.
 	return links, nil
 }
 
-func queryLinksTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID platform.ID) ([]todo.Link, error) {
+func queryLinksTx(ctx context.Context, tx *sql.Tx, todoID platform.ID) ([]todo.Link, error) {
 	rows, err := tx.QueryContext(
 		ctx,
 		`SELECT `+linkColumns+`
 		 FROM todo_links
-		 WHERE workspace_id = ? AND todo_id = ?
+		 WHERE todo_id = ?
 		 ORDER BY created_at_ms, id`,
-		workspaceID.String(),
 		todoID.String(),
 	)
 	if err != nil {
@@ -110,13 +109,13 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 		return todo.Todo{}, todo.Link{}, platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
 	params.Now = platform.NormalizeTime(params.Now)
-	if params.Now.IsZero() || !params.ExpectedRevision.Valid() || !params.WorkspaceID.Valid() || !params.TodoID.Valid() {
+	if params.Now.IsZero() || !params.ExpectedRevision.Valid() || !params.TodoID.Valid() {
 		return todo.Todo{}, todo.Link{}, platform.NewValidation("link", "invalid", "link write parameters are incomplete")
 	}
-	if params.Todo.ID != params.TodoID || params.Todo.WorkspaceID != params.WorkspaceID {
+	if params.Todo.ID != params.TodoID {
 		return todo.Todo{}, todo.Link{}, platform.NewValidation("todo", "invalid", "Todo identifiers must match the link request")
 	}
-	if params.Link.WorkspaceID != params.WorkspaceID || params.Link.TodoID != params.TodoID {
+	if params.Link.TodoID != params.TodoID {
 		return todo.Todo{}, todo.Link{}, platform.NewValidation("link", "invalid", "link identifiers must match the Todo")
 	}
 	if err := todo.ValidateTodo(params.Todo); err != nil {
@@ -125,7 +124,7 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 	if err := todo.ValidateLink(params.Link); err != nil {
 		return todo.Todo{}, todo.Link{}, err
 	}
-	if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.TodoID); err != nil {
+	if err := validateActivityForTodo(params.Activity, params.TodoID); err != nil {
 		return todo.Todo{}, todo.Link{}, err
 	}
 	if err := params.Event.Validate(); err != nil {
@@ -137,7 +136,7 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 		link  todo.Link
 	)
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
+		existing, err := loadTodo(ctx, tx, params.TodoID, false)
 		if err != nil {
 			return err
 		}
@@ -152,8 +151,7 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT count(*) FROM todo_links
-			 WHERE workspace_id = ? AND todo_id = ? AND relation = ? AND target_type = ? AND target_id = ?`,
-			params.WorkspaceID.String(),
+			 WHERE todo_id = ? AND relation = ? AND target_type = ? AND target_id = ?`,
 			params.TodoID.String(),
 			params.Link.Relation,
 			params.Link.TargetType,
@@ -168,11 +166,10 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO todo_links
-			 (id, workspace_id, todo_id, relation, target_type, target_id, target_revision,
+			 (id, todo_id, relation, target_type, target_id, target_revision,
 			  label_snapshot, created_by_type, created_by_id, created_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			params.Link.ID.String(),
-			params.WorkspaceID.String(),
 			params.TodoID.String(),
 			params.Link.Relation,
 			params.Link.TargetType,
@@ -186,7 +183,6 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 			return fault.Wrap(err, "insert Todo link")
 		}
 		if err := updateTodoTx(ctx, tx, todo.SaveParams{
-			WorkspaceID:      params.WorkspaceID,
 			ExpectedRevision: params.ExpectedRevision,
 			Todo:             params.Todo,
 			Now:              params.Now,
@@ -199,11 +195,11 @@ func (s *TodoStore) AddLink(ctx context.Context, params todo.AddLinkParams) (tod
 		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
-		loaded, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
+		loaded, err := loadTodo(ctx, tx, params.TodoID, false)
 		if err != nil {
 			return err
 		}
-		tags, err := loadTodoTags(ctx, tx, params.WorkspaceID, params.TodoID)
+		tags, err := loadTodoTags(ctx, tx, params.TodoID)
 		if err != nil {
 			return err
 		}
@@ -225,16 +221,16 @@ func (s *TodoStore) RemoveLink(ctx context.Context, params todo.RemoveLinkParams
 	}
 	params.Now = platform.NormalizeTime(params.Now)
 	if params.Now.IsZero() || !params.ExpectedRevision.Valid() ||
-		!params.WorkspaceID.Valid() || !params.TodoID.Valid() || !params.LinkID.Valid() {
+		!params.TodoID.Valid() || !params.LinkID.Valid() {
 		return todo.Todo{}, platform.NewValidation("link", "invalid", "link removal parameters are incomplete")
 	}
-	if params.Todo.ID != params.TodoID || params.Todo.WorkspaceID != params.WorkspaceID {
+	if params.Todo.ID != params.TodoID {
 		return todo.Todo{}, platform.NewValidation("todo", "invalid", "Todo identifiers must match the link request")
 	}
 	if err := todo.ValidateTodo(params.Todo); err != nil {
 		return todo.Todo{}, err
 	}
-	if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.TodoID); err != nil {
+	if err := validateActivityForTodo(params.Activity, params.TodoID); err != nil {
 		return todo.Todo{}, err
 	}
 	if err := params.Event.Validate(); err != nil {
@@ -243,7 +239,7 @@ func (s *TodoStore) RemoveLink(ctx context.Context, params todo.RemoveLinkParams
 
 	var saved todo.Todo
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
+		existing, err := loadTodo(ctx, tx, params.TodoID, false)
 		if err != nil {
 			return err
 		}
@@ -254,13 +250,12 @@ func (s *TodoStore) RemoveLink(ctx context.Context, params todo.RemoveLinkParams
 			return platform.NewValidation("revision", "invalid", "revision must increment by exactly one")
 		}
 
-		if _, err := loadLinkByIDTx(ctx, tx, params.WorkspaceID, params.TodoID, params.LinkID); err != nil {
+		if _, err := loadLinkByIDTx(ctx, tx, params.TodoID, params.LinkID); err != nil {
 			return err
 		}
 		result, err := tx.ExecContext(
 			ctx,
-			`DELETE FROM todo_links WHERE workspace_id = ? AND todo_id = ? AND id = ?`,
-			params.WorkspaceID.String(),
+			`DELETE FROM todo_links WHERE todo_id = ? AND id = ?`,
 			params.TodoID.String(),
 			params.LinkID.String(),
 		)
@@ -276,7 +271,6 @@ func (s *TodoStore) RemoveLink(ctx context.Context, params todo.RemoveLinkParams
 		}
 
 		if err := updateTodoTx(ctx, tx, todo.SaveParams{
-			WorkspaceID:      params.WorkspaceID,
 			ExpectedRevision: params.ExpectedRevision,
 			Todo:             params.Todo,
 			Now:              params.Now,
@@ -289,11 +283,11 @@ func (s *TodoStore) RemoveLink(ctx context.Context, params todo.RemoveLinkParams
 		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
-		loaded, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
+		loaded, err := loadTodo(ctx, tx, params.TodoID, false)
 		if err != nil {
 			return err
 		}
-		tags, err := loadTodoTags(ctx, tx, params.WorkspaceID, params.TodoID)
+		tags, err := loadTodoTags(ctx, tx, params.TodoID)
 		if err != nil {
 			return err
 		}
@@ -307,13 +301,12 @@ func (s *TodoStore) RemoveLink(ctx context.Context, params todo.RemoveLinkParams
 	return saved, nil
 }
 
-func loadLinkByIDTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID, linkID platform.ID) (todo.Link, error) {
+func loadLinkByIDTx(ctx context.Context, tx *sql.Tx, todoID, linkID platform.ID) (todo.Link, error) {
 	link, err := scanLink(tx.QueryRowContext(
 		ctx,
 		`SELECT `+linkColumns+`
 		 FROM todo_links
-		 WHERE workspace_id = ? AND todo_id = ? AND id = ?`,
-		workspaceID.String(),
+		 WHERE todo_id = ? AND id = ?`,
 		todoID.String(),
 		linkID.String(),
 	))
@@ -328,7 +321,7 @@ func loadLinkByIDTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID, linkID
 
 func scanLink(row rowScanner) (todo.Link, error) {
 	var (
-		id, workspaceID, todoID        sql.NullString
+		id, todoID                     sql.NullString
 		relation, targetType, targetID sql.NullString
 		targetRevision                 sql.NullInt64
 		labelSnapshot                  sql.NullString
@@ -336,16 +329,12 @@ func scanLink(row rowScanner) (todo.Link, error) {
 		createdAt                      sql.NullInt64
 	)
 	if err := row.Scan(
-		&id, &workspaceID, &todoID, &relation, &targetType, &targetID,
+		&id, &todoID, &relation, &targetType, &targetID,
 		&targetRevision, &labelSnapshot, &createdByType, &createdByID, &createdAt,
 	); err != nil {
 		return todo.Link{}, err
 	}
 	parsedID, err := parseStoredID("link", id)
-	if err != nil {
-		return todo.Link{}, err
-	}
-	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
 	if err != nil {
 		return todo.Link{}, err
 	}
@@ -355,7 +344,6 @@ func scanLink(row rowScanner) (todo.Link, error) {
 	}
 	link := todo.Link{
 		ID:            parsedID,
-		WorkspaceID:   parsedWorkspace,
 		TodoID:        parsedTodo,
 		Relation:      relation.String,
 		TargetType:    targetType.String,

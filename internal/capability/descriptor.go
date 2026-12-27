@@ -46,7 +46,6 @@ type Descriptor struct {
 	Idempotency       IdempotencyRequirement
 	EmittedEvents     []string
 	Mutating          bool
-	WorkspaceScoped   bool
 	AllowedActors     []identity.ActorType
 }
 
@@ -65,7 +64,6 @@ func (d Descriptor) Clone() Descriptor {
 		Idempotency:       d.Idempotency,
 		EmittedEvents:     append([]string(nil), d.EmittedEvents...),
 		Mutating:          d.Mutating,
-		WorkspaceScoped:   d.WorkspaceScoped,
 		AllowedActors:     append([]identity.ActorType(nil), d.AllowedActors...),
 	}
 }
@@ -121,9 +119,6 @@ func (d Descriptor) Validate() error {
 	}
 	if d.Idempotency == IdempotencyNone && d.Mutating {
 		return validationError("mutating capabilities must support idempotency")
-	}
-	if d.WorkspaceScoped && d.RequiredScope == "" {
-		return validationError("workspace-scoped capabilities require a workspace scope")
 	}
 	for _, event := range d.EmittedEvents {
 		if strings.TrimSpace(event) == "" {

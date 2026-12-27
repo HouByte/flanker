@@ -93,11 +93,11 @@ func (s *Service) RuntimeFactory() *einoruntime.Factory {
 }
 
 // ChatModelForSlot resolves a usage slot and returns a ready runtime instance.
-func (s *Service) ChatModelForSlot(ctx context.Context, workspaceID platform.ID, slot model.SlotKey) (einomodel.ToolCallingChatModel, error) {
+func (s *Service) ChatModelForSlot(ctx context.Context, slot model.SlotKey) (einomodel.ToolCallingChatModel, error) {
 	if s == nil || s.resolver == nil || s.factory == nil {
 		return nil, platform.NewValidation("model_runtime", "unconfigured", "model runtime is not configured")
 	}
-	target, err := s.resolver.ResolveSlot(ctx, workspaceID, slot)
+	target, err := s.resolver.ResolveSlot(ctx, slot)
 	if err != nil {
 		return nil, err
 	}
@@ -105,11 +105,11 @@ func (s *Service) ChatModelForSlot(ctx context.Context, workspaceID platform.ID,
 }
 
 // ChatModelForBinding resolves a verified binding and returns a runtime instance.
-func (s *Service) ChatModelForBinding(ctx context.Context, workspaceID, bindingID platform.ID) (einomodel.ToolCallingChatModel, error) {
+func (s *Service) ChatModelForBinding(ctx context.Context, bindingID platform.ID) (einomodel.ToolCallingChatModel, error) {
 	if s == nil || s.resolver == nil || s.factory == nil {
 		return nil, platform.NewValidation("model_runtime", "unconfigured", "model runtime is not configured")
 	}
-	target, err := s.resolver.ResolveBinding(ctx, workspaceID, bindingID)
+	target, err := s.resolver.ResolveBinding(ctx, bindingID)
 	if err != nil {
 		return nil, err
 	}
@@ -117,14 +117,14 @@ func (s *Service) ChatModelForBinding(ctx context.Context, workspaceID, bindingI
 }
 
 // SyncCatalog fetches and caches the remote catalog for one connection.
-func (s *Service) SyncCatalog(ctx context.Context, workspaceID, connectionID platform.ID, upstreamFormat string) (model.ProviderCatalogCache, error) {
+func (s *Service) SyncCatalog(ctx context.Context, connectionID platform.ID, upstreamFormat string) (model.ProviderCatalogCache, error) {
 	if s == nil || s.repo == nil {
 		return model.ProviderCatalogCache{}, platform.NewValidation("provider", "unconfigured", "provider service is required")
 	}
 	if s.catalog == nil {
 		return model.ProviderCatalogCache{}, platform.NewValidation("provider", "unavailable", "catalog lister is not configured")
 	}
-	target, err := s.resolver.ResolveConnection(ctx, workspaceID, connectionID, upstreamFormat)
+	target, err := s.resolver.ResolveConnection(ctx, connectionID, upstreamFormat)
 	if err != nil {
 		return model.ProviderCatalogCache{}, err
 	}
@@ -133,7 +133,6 @@ func (s *Service) SyncCatalog(ctx context.Context, workspaceID, connectionID pla
 		return model.ProviderCatalogCache{}, err
 	}
 	cache := model.ProviderCatalogCache{
-		WorkspaceID:  workspaceID,
 		ConnectionID: connectionID,
 		Models:       normalizeRemoteModels(target.ProviderKey, models),
 		SyncedAt:     platform.NormalizeTime(s.clock.Now()),
@@ -145,16 +144,16 @@ func (s *Service) SyncCatalog(ctx context.Context, workspaceID, connectionID pla
 // VerifyBinding records one complete verification run and updates both records.
 func (s *Service) VerifyBinding(
 	ctx context.Context,
-	workspaceID, connectionID, bindingID platform.ID,
+	connectionID, bindingID platform.ID,
 ) (model.VerificationOutcome, error) {
 	if s == nil || s.repo == nil {
 		return model.VerificationOutcome{}, platform.NewValidation("provider", "unconfigured", "provider service is required")
 	}
-	connection, err := s.repo.GetConnection(ctx, workspaceID, connectionID)
+	connection, err := s.repo.GetConnection(ctx, connectionID)
 	if err != nil {
 		return model.VerificationOutcome{}, err
 	}
-	binding, err := s.repo.GetBinding(ctx, workspaceID, bindingID)
+	binding, err := s.repo.GetBinding(ctx, bindingID)
 	if err != nil {
 		return model.VerificationOutcome{}, err
 	}
@@ -184,7 +183,6 @@ func (s *Service) VerifyBinding(
 	binding.Revision = binding.Revision.Next()
 
 	connection, binding, err = s.repo.UpdateVerificationState(ctx, model.UpdateVerificationStateParams{
-		WorkspaceID:                workspaceID,
 		ConnectionID:               connectionID,
 		BindingID:                  bindingID,
 		ExpectedConnectionRevision: connectionExpected,
@@ -196,7 +194,7 @@ func (s *Service) VerifyBinding(
 		return model.VerificationOutcome{}, err
 	}
 
-	result := s.verify(ctx, workspaceID, connection, binding)
+	result := s.verify(ctx, connection, binding)
 	if metadata, ok := catalog.LookupModelMetadata(connection.ProviderKey, binding.RemoteModelID); ok {
 		if metadata.ContextWindow > 0 {
 			binding.ContextWindow = metadata.ContextWindow
@@ -232,7 +230,6 @@ func (s *Service) VerifyBinding(
 	bindingIDCopy := bindingID
 	run := model.VerificationRun{
 		ID:             runID,
-		WorkspaceID:    workspaceID,
 		ConnectionID:   connectionID,
 		BindingID:      &bindingIDCopy,
 		UpstreamFormat: model.EffectiveUpstreamFormat(binding),
@@ -244,7 +241,6 @@ func (s *Service) VerifyBinding(
 		Revision:       platform.InitialRevision,
 	}
 	recorded, err := s.repo.CompleteVerification(ctx, model.CompleteVerificationParams{
-		WorkspaceID:                workspaceID,
 		ConnectionID:               connectionID,
 		BindingID:                  bindingID,
 		ExpectedConnectionRevision: connectionExpected,
@@ -261,7 +257,6 @@ func (s *Service) VerifyBinding(
 
 func (s *Service) verify(
 	ctx context.Context,
-	workspaceID platform.ID,
 	connection model.Connection,
 	binding model.Binding,
 ) model.VerificationResult {
@@ -276,7 +271,7 @@ func (s *Service) verify(
 	if s.verifier == nil {
 		return syntheticFailure(model.VerifyStatusFailed, "verifier_unavailable")
 	}
-	target, err := s.resolver.ResolveCandidateBinding(ctx, workspaceID, binding.ID)
+	target, err := s.resolver.ResolveCandidateBinding(ctx, binding.ID)
 	if err != nil {
 		info := einoruntime.ClassifyError(err)
 		return syntheticFailure(info.VerifyStatus(), info.Code)

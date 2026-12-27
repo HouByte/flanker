@@ -1,11 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { ConnectionState, Session } from "../workbench/client";
-import {
-  connectionLabel,
-  connectionTone,
-  displayInitials,
-  roleLabel,
-} from "../app/format";
+import { connectionLabel, connectionTone, displayInitials } from "../app/format";
 import { shortcutLabel } from "../app/platform";
 import { Icon } from "./Icons";
 
@@ -36,9 +31,7 @@ export function AccountMenu({
     : connection.status === "offline"
       ? "本地会话不可用"
       : "正在读取账户";
-  const secondary = session
-    ? `${roleLabel(session.role)} · ${session.workspace.name}`
-    : connectionLabel(connection);
+  const secondary = session ? session.user.locale : connectionLabel(connection);
 
   useEffect(() => {
     if (!open) {
@@ -170,23 +163,15 @@ export function AccountMenu({
           <div className="account-menu-head">
             <div className="account-menu-name">{displayName}</div>
             <div className="account-menu-role">{secondary}</div>
-            {session ? (
-              <div className="account-menu-workspace">
-                <Icon name="workspace" size={12} />
-                <span>
-                  {session.workspace.name} · {session.workspace.slug}
-                </span>
-                <span
-                  className="status-dot"
-                  data-state={connectionTone(connection)}
-                  aria-hidden="true"
-                />
-              </div>
-            ) : (
-              <div className="account-menu-workspace">
-                <span>{connectionLabel(connection)}</span>
-              </div>
-            )}
+            <div className="account-menu-meta">
+              <Icon name="layers" size={12} />
+              <span>{connectionLabel(connection)}</span>
+              <span
+                className="status-dot"
+                data-state={connectionTone(connection)}
+                aria-hidden="true"
+              />
+            </div>
           </div>
           <button
             ref={firstItemRef}

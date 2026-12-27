@@ -100,9 +100,11 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 	}
 
 	required := []string{
-		"workspaces", "users", "workspace_members", "todo_statuses", "todos", "tags", "todo_tags",
-		"todo_links", "todo_activities", "schema_migrations", "outbox_events",
-		"todo_reminders", "todo_fts", "capability_idempotency", "capability_audit_logs", "ui_event_consumers",
+		"users", "todo_statuses", "todos", "tags", "todo_tags", "todo_links", "todo_activities",
+		"schema_migrations", "outbox_events", "todo_reminders", "todo_fts", "capability_idempotency",
+		"capability_audit_logs", "ui_event_consumers", "tag_order_state", "model_connections",
+		"model_bindings", "model_slot_assignments", "model_verification_runs",
+		"model_provider_catalog_cache", "model_usage_records",
 	}
 	for _, name := range required {
 		var count int
@@ -118,14 +120,13 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 		}
 	}
 
-	workspaceID := env.mustID()
 	todoID := env.mustID()
 	if err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(
 			context.Background(),
-			`INSERT INTO todo_fts (workspace_id, todo_id, title, note, next_action, acceptance_criteria, tags)
-			 VALUES (?, ?, ?, '', '', '', ?)`,
-			workspaceID.String(), todoID.String(), "Build Dashboard 桌面管理任务", "工作",
+			`INSERT INTO todo_fts (todo_id, title, note, next_action, acceptance_criteria, tags)
+			 VALUES (?, ?, '', '', '', ?)`,
+			todoID.String(), "Build Dashboard 桌面管理任务", "工作",
 		)
 		return err
 	}); err != nil {
@@ -134,22 +135,22 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 	var englishCount, chineseCount, shortChineseCount int
 	if err := env.db.Reader().QueryRowContext(
 		context.Background(),
-		`SELECT count(*) FROM todo_fts WHERE workspace_id = ? AND todo_fts MATCH ?`,
-		workspaceID.String(), `"board"`,
+		`SELECT count(*) FROM todo_fts WHERE todo_fts MATCH ?`,
+		`"board"`,
 	).Scan(&englishCount); err != nil {
 		t.Fatalf("query English FTS substring: %v", err)
 	}
 	if err := env.db.Reader().QueryRowContext(
 		context.Background(),
-		`SELECT count(*) FROM todo_fts WHERE workspace_id = ? AND todo_fts MATCH ?`,
-		workspaceID.String(), `"管理任务"`,
+		`SELECT count(*) FROM todo_fts WHERE todo_fts MATCH ?`,
+		`"管理任务"`,
 	).Scan(&chineseCount); err != nil {
 		t.Fatalf("query Chinese FTS substring: %v", err)
 	}
 	if err := env.db.Reader().QueryRowContext(
 		context.Background(),
-		`SELECT count(*) FROM todo_fts WHERE workspace_id = ? AND title LIKE ?`,
-		workspaceID.String(), "%任务%",
+		`SELECT count(*) FROM todo_fts WHERE title LIKE ?`,
+		"%任务%",
 	).Scan(&shortChineseCount); err != nil {
 		t.Fatalf("query short Chinese FTS fallback: %v", err)
 	}
@@ -306,8 +307,7 @@ func TestMigrateSetRollsBackFailedMigrationTransaction(t *testing.T) {
 func TestBootstrapIsIdempotentAndPersistsAcrossReopen(t *testing.T) {
 	env := newTestEnv(t)
 	first := env.principal
-	if first.Workspace.ID == "" || first.User.ID == "" || first.Membership.WorkspaceID != first.Workspace.ID ||
-		first.Workspace.Name != "Flanker" {
+	if first.User.ID == "" || first.User.Status != identity.UserActive {
 		t.Fatalf("unexpected bootstrap principal: %+v", first)
 	}
 
@@ -315,18 +315,16 @@ func TestBootstrapIsIdempotentAndPersistsAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second bootstrap error = %v", err)
 	}
-	if second.Workspace.ID != first.Workspace.ID || second.User.ID != first.User.ID {
+	if second.User.ID != first.User.ID {
 		t.Fatalf("bootstrap IDs changed: first=%+v second=%+v", first, second)
 	}
 
-	for _, table := range []string{"workspaces", "users", "workspace_members"} {
-		var count int
-		if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT count(*) FROM `+table).Scan(&count); err != nil {
-			t.Fatalf("count %s: %v", table, err)
-		}
-		if count != 1 {
-			t.Fatalf("%s count = %d, want 1", table, count)
-		}
+	var count int
+	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT count(*) FROM users`).Scan(&count); err != nil {
+		t.Fatalf("count users: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("users count = %d, want 1", count)
 	}
 
 	reopened := env.reopen()
@@ -334,87 +332,24 @@ func TestBootstrapIsIdempotentAndPersistsAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bootstrap after reopen error = %v", err)
 	}
-	if third.Workspace.ID != first.Workspace.ID || third.User.ID != first.User.ID {
+	if third.User.ID != first.User.ID {
 		t.Fatalf("bootstrap IDs changed after reopen: got %+v, want %+v", third, first)
 	}
-	if third.Workspace.Status != "active" || third.Membership.Role != "owner" || third.Membership.Status != "active" {
+	if third.User.Status != identity.UserActive {
 		t.Fatalf("unexpected bootstrap state: %+v", third)
 	}
-
-	var wsStatus, role, memberStatus string
-	if err := reopened.db.Reader().QueryRowContext(
-		context.Background(),
-		`SELECT w.status, wm.role, wm.status
-		 FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id
-		 WHERE w.id = ?`,
-		first.Workspace.ID.String(),
-	).Scan(&wsStatus, &role, &memberStatus); err != nil {
-		t.Fatalf("read bootstrap rows: %v", err)
-	}
-	if wsStatus != "active" || role != "owner" || memberStatus != "active" {
-		t.Fatalf("bootstrap rows = %q/%q/%q", wsStatus, role, memberStatus)
-	}
 }
 
-func TestBootstrapMigratesLegacyDefaultWorkspaceName(t *testing.T) {
-	env := newTestEnv(t)
-	if err := env.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(
-			context.Background(),
-			`UPDATE workspaces SET name = 'FLANKER', revision = 2, updated_at_ms = 1234 WHERE id = ?`,
-			env.principal.Workspace.ID.String(),
-		)
-		return err
-	}); err != nil {
-		t.Fatalf("seed legacy workspace name: %v", err)
-	}
-
-	principal, err := env.bootstrapper.Run(context.Background())
-	if err != nil {
-		t.Fatalf("bootstrap legacy workspace: %v", err)
-	}
-	if principal.Workspace.Name != "Flanker" || principal.Workspace.Revision != 3 {
-		t.Fatalf("migrated workspace = %+v", principal.Workspace)
-	}
-
-	again, err := env.bootstrapper.Run(context.Background())
-	if err != nil {
-		t.Fatalf("repeat bootstrap: %v", err)
-	}
-	if again.Workspace.Name != "Flanker" || again.Workspace.Revision != 3 {
-		t.Fatalf("repeated bootstrap changed workspace = %+v", again.Workspace)
-	}
-}
-
-func TestInitialMigrationCreatesDraftIndexes(t *testing.T) {
+func TestFinalSchemaCreatesIndexes(t *testing.T) {
 	env := newTestEnv(t)
 	expected := []string{
-		"ix_workspaces_status",
-		"ux_users_email_key",
-		"ix_users_status",
-		"ix_workspace_members_user",
-		"ix_workspace_members_role",
-		"ix_todos_due",
-		"ix_todos_due_day",
-		"ix_todos_owner",
-		"ix_todos_updated",
-		"ix_todos_active_updated",
-		"ix_todos_source",
-		"ix_todos_remind",
-		"ix_todos_status_label",
-		"ix_todo_statuses_bucket",
-		"ix_tags_workspace_name",
-		"ix_tags_workspace_category",
-		"ix_todo_tags_lookup",
-		"ix_todo_tags_todo",
-		"ix_todo_links_todo",
-		"ix_todo_links_target",
-		"ix_todo_activities_todo",
-		"ix_todo_activities_actor",
-		"ix_outbox_pending",
-		"ix_outbox_workspace_topic",
-		"ix_todo_reminders_due",
-		"ix_todo_reminders_todo",
+		"ux_users_email_key", "ix_users_status",
+		"ix_todos_due", "ix_todos_due_day", "ix_todos_owner", "ix_todos_updated",
+		"ix_todos_active_updated", "ix_todos_source", "ix_todos_remind", "ix_todos_status_label",
+		"ix_todo_statuses_bucket", "ix_tags_name", "ix_tags_category", "ix_tags_order",
+		"ix_todo_tags_lookup", "ix_todo_tags_todo", "ix_todo_links_todo", "ix_todo_links_target",
+		"ix_todo_activities_todo", "ix_todo_activities_actor", "ix_outbox_pending", "ix_outbox_topic",
+		"ix_todo_reminders_due", "ix_todo_reminders_todo",
 	}
 	for _, name := range expected {
 		var count int
@@ -429,74 +364,6 @@ func TestInitialMigrationCreatesDraftIndexes(t *testing.T) {
 			t.Fatalf("index %s count = %d, want 1", name, count)
 		}
 	}
-}
-
-func TestCompositeWorkspaceConstraintsRejectCrossWorkspaceAssociations(t *testing.T) {
-	env := newTestEnv(t)
-	ctx := context.Background()
-	other := env.newOtherPrincipal("constraint-other")
-
-	ownTodo, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{Title: "Own Todo"})
-	if err != nil {
-		t.Fatalf("create own Todo: %v", err)
-	}
-	otherTodo, err := env.todoService.Create(ctx, other, todo.CreateInput{Title: "Other Todo"})
-	if err != nil {
-		t.Fatalf("create other Todo: %v", err)
-	}
-	ownTags, err := env.tagService.Ensure(ctx, env.principal, []string{"OwnTag"})
-	if err != nil {
-		t.Fatalf("ensure own tag: %v", err)
-	}
-	otherTags, err := env.tagService.Ensure(ctx, other, []string{"OtherTag"})
-	if err != nil {
-		t.Fatalf("ensure other tag: %v", err)
-	}
-
-	err = env.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO todo_tags (workspace_id, todo_id, tag_id, created_at_ms) VALUES (?, ?, ?, ?)`,
-			env.principal.WorkspaceID().String(),
-			ownTodo.ID.String(),
-			otherTags[0].ID.String(),
-			platform.UnixMillis(env.clock.Now()),
-		)
-		return err
-	})
-	if err == nil {
-		t.Fatal("composite FK allowed own Todo to reference another workspace's tag")
-	}
-
-	err = env.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO todo_tags (workspace_id, todo_id, tag_id, created_at_ms) VALUES (?, ?, ?, ?)`,
-			other.WorkspaceID().String(),
-			otherTodo.ID.String(),
-			ownTags[0].ID.String(),
-			platform.UnixMillis(env.clock.Now()),
-		)
-		return err
-	})
-	if err == nil {
-		t.Fatal("composite FK allowed other Todo to reference own workspace's tag")
-	}
-
-	err = env.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(
-			ctx,
-			`UPDATE todos SET owner_user_id = ? WHERE workspace_id = ? AND id = ?`,
-			other.User.ID.String(),
-			env.principal.WorkspaceID().String(),
-			ownTodo.ID.String(),
-		)
-		return err
-	})
-	if err == nil {
-		t.Fatal("composite owner FK allowed another workspace's user as owner")
-	}
-
 }
 
 func TestMemoryOpenUsesIsolatedSharedCacheInstances(t *testing.T) {
@@ -548,8 +415,8 @@ func TestMemoryOpenUsesIsolatedSharedCacheInstances(t *testing.T) {
 		t.Fatalf("memory pool max connections = (%d, %d), want (1, 1)",
 			db1.sql.Stats().MaxOpenConnections, db2.sql.Stats().MaxOpenConnections)
 	}
-	if principal1.Workspace.ID == principal2.Workspace.ID {
-		t.Fatalf("two :memory: opens shared bootstrap state: workspace %s", principal1.Workspace.ID)
+	if principal1.User.ID == principal2.User.ID {
+		t.Fatalf("two :memory: opens shared bootstrap state: user %s", principal1.User.ID)
 	}
 
 	created, err := service1.Create(ctx, principal1, todo.CreateInput{Title: "First instance only"})
@@ -602,7 +469,7 @@ func TestMemoryReadTxAndWriteSerializeWithoutLockedError(t *testing.T) {
 	readResult := make(chan error, 1)
 	go func() {
 		readResult <- db.ReadTx(ctx, func(tx *sql.Tx) error {
-			item, err := loadActiveTodoWithTags(ctx, tx, principal.WorkspaceID(), created.ID)
+			item, err := loadActiveTodoWithTags(ctx, tx, created.ID)
 			if err != nil {
 				return err
 			}
@@ -693,7 +560,7 @@ func TestReadTxProvidesSnapshotConsistency(t *testing.T) {
 	readResult := make(chan error, 1)
 	go func() {
 		readResult <- env.db.ReadTx(ctx, func(tx *sql.Tx) error {
-			first, err := loadActiveTodoWithTags(ctx, tx, env.principal.WorkspaceID(), created.ID)
+			first, err := loadActiveTodoWithTags(ctx, tx, created.ID)
 			if err != nil {
 				return err
 			}
@@ -703,7 +570,7 @@ func TestReadTxProvidesSnapshotConsistency(t *testing.T) {
 			close(snapshotReady)
 			<-writerDone
 
-			second, err := loadActiveTodoWithTags(ctx, tx, env.principal.WorkspaceID(), created.ID)
+			second, err := loadActiveTodoWithTags(ctx, tx, created.ID)
 			if err != nil {
 				return err
 			}

@@ -4,8 +4,6 @@ import {
   connectionDescription,
   connectionLabel,
   connectionTone,
-  roleLabel,
-  workspaceStatusLabel,
 } from "../app/format";
 import { Icon } from "./Icons";
 
@@ -44,7 +42,6 @@ function ConsoleView({
   session: Session | null;
   connection: ConnectionState;
 }) {
-  const workspace = session?.workspace;
   const user = session?.user;
   return (
     <div className="console-grid">
@@ -66,27 +63,6 @@ function ConsoleView({
 
       <section className="panel-card">
         <div className="panel-card-heading">
-          <Icon name="workspace" size={16} />
-          <h2>当前工作空间</h2>
-        </div>
-        <dl className="property-list">
-          <div className="property-row">
-            <dt>名称</dt>
-            <dd>{workspace?.name ?? "等待连接后显示"}</dd>
-          </div>
-          <div className="property-row">
-            <dt>标识</dt>
-            <dd>{workspace?.slug ?? "等待连接后显示"}</dd>
-          </div>
-          <div className="property-row">
-            <dt>状态</dt>
-            <dd>{workspace ? workspaceStatusLabel(workspace.status) : "等待连接后显示"}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="panel-card">
-        <div className="panel-card-heading">
           <Icon name="user" size={16} />
           <h2>当前账户</h2>
         </div>
@@ -94,10 +70,6 @@ function ConsoleView({
           <div className="property-row">
             <dt>名称</dt>
             <dd>{user?.display_name ?? "等待连接后显示"}</dd>
-          </div>
-          <div className="property-row">
-            <dt>角色</dt>
-            <dd>{session ? roleLabel(session.role) : "等待连接后显示"}</dd>
           </div>
           <div className="property-row">
             <dt>语言</dt>
@@ -112,7 +84,7 @@ function ConsoleView({
           <h2>下一阶段</h2>
         </div>
         <p className="panel-card-note">
-          Todo 交互将在后续阶段接入。当前主控台只展示真实会话、工作空间与连接状态，不包含演示任务、假统计或虚构 Agent。
+          Todo 交互将在后续阶段接入。当前主控台只展示真实会话与连接状态，不包含演示任务、假统计或虚构 Agent。
         </p>
       </section>
     </div>
@@ -127,7 +99,7 @@ export function PlaceholderView({ view, session, connection }: PlaceholderViewPr
     <section className="view-page" aria-labelledby="view-title">
       <header className="view-header">
         <p className="view-eyebrow">
-          {session?.workspace.name ?? "本地工作台"} · 工作台
+          {session?.user.display_name ?? "本地工作台"} · 工作台
         </p>
         <h1 id="view-title">{meta.label}</h1>
         <p className="view-description">{meta.description}</p>

@@ -108,7 +108,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		options.Logger.Warn("Windows storage protection relies on the user-profile ACL; keep the data directory and backups in a user-private folder")
 	}
 	if options.Scopes == nil {
-		options.Scopes = gateway.OwnerScopeResolver{}
+		options.Scopes = gateway.LocalScopeResolver{}
 	}
 	if options.EventMergeWindow <= 0 {
 		options.EventMergeWindow = DefaultEventMergeWindow
@@ -269,7 +269,6 @@ func (c *Core) Start(ctx context.Context, sink eventstream.Sink) error {
 	}
 
 	dispatcher, err := eventstream.NewDispatcher(c.outbox, c.merger, sink, eventstream.DispatchConfig{
-		WorkspaceID:  c.principal.WorkspaceID(),
 		PollInterval: c.pollInterval,
 		BatchSize:    c.outboxBatchSize,
 		Clock:        c.clock,
@@ -349,7 +348,7 @@ func (c *Core) InvokeAuthorized(
 	return c.gateway.InvokeAuthorized(ctx, principal, scopes, req)
 }
 
-// EventLog returns the durable workspace outbox reader used by streaming transports.
+// EventLog returns the durable outbox reader used by streaming transports.
 func (c *Core) EventLog() eventstream.EventLog {
 	if c == nil {
 		return nil

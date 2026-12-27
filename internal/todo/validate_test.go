@@ -10,36 +10,30 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-func testIDs(t *testing.T) (platform.ID, platform.ID) {
+func testID(t *testing.T) platform.ID {
 	t.Helper()
-	gen := platform.NewULIDGenerator()
-	first, err := gen.NewID()
+	id, err := platform.NewULIDGenerator().NewID()
 	if err != nil {
 		t.Fatalf("generate ID: %v", err)
 	}
-	second, err := gen.NewID()
-	if err != nil {
-		t.Fatalf("generate ID: %v", err)
-	}
-	return first, second
+	return id
 }
 
 func validTodo(t *testing.T) Todo {
 	t.Helper()
-	workspaceID, todoID := testIDs(t)
+	todoID := testID(t)
 	now := time.Date(2026, 12, 22, 1, 2, 3, 456000000, time.UTC)
 	return Todo{
-		ID:          todoID,
-		WorkspaceID: workspaceID,
-		Title:       "Ship M1 core",
-		Status:      StatusOpen,
-		Due:         Due{Kind: DueNone},
-		Source:      Source{Type: SourceManual},
-		CreatedBy:   identity.Actor{Type: identity.ActorUser, ID: "user-1"},
-		Revision:    platform.InitialRevision,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		Tags:        []Tag{},
+		ID:        todoID,
+		Title:     "Ship M1 core",
+		Status:    StatusOpen,
+		Due:       Due{Kind: DueNone},
+		Source:    Source{Type: SourceManual},
+		CreatedBy: identity.Actor{Type: identity.ActorUser, ID: "user-1"},
+		Revision:  platform.InitialRevision,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Tags:      []Tag{},
 	}
 }
 

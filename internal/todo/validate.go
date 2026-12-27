@@ -50,9 +50,6 @@ func ValidateTodo(t Todo) error {
 	if !t.ID.Valid() {
 		return platform.NewValidation("id", "invalid", "Todo ID must be a canonical ULID")
 	}
-	if !t.WorkspaceID.Valid() {
-		return platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	if t.OwnerUserID != nil && !t.OwnerUserID.Valid() {
 		return platform.NewValidation("owner_user_id", "invalid", "owner user ID must be a canonical ULID")
 	}
@@ -85,9 +82,6 @@ func ValidateTodo(t Todo) error {
 		}
 		if t.StatusLabelID == nil || *t.StatusLabelID != t.StatusLabel.ID {
 			return platform.NewValidation("status_label_id", "invalid", "custom status label ID does not match the loaded label")
-		}
-		if t.StatusLabel.WorkspaceID != t.WorkspaceID {
-			return platform.NewValidation("status_label_id", "workspace_mismatch", "status label belongs to another workspace")
 		}
 		if t.StatusLabel.Bucket != t.Status {
 			return platform.NewValidation("status_label_id", "bucket_mismatch", "status label bucket must match Todo status")
@@ -169,9 +163,6 @@ func ValidateTodo(t Todo) error {
 		if !tag.ID.Valid() {
 			return platform.NewValidation("tags", "invalid", "tag ID must be a canonical ULID")
 		}
-		if tag.WorkspaceID != t.WorkspaceID {
-			return platform.NewValidation("tags", "workspace_mismatch", "tag belongs to another workspace")
-		}
 	}
 	return nil
 }
@@ -189,8 +180,8 @@ func ValidateActivity(a Activity) error {
 	if !a.ID.Valid() {
 		return platform.NewValidation("activity_id", "invalid", "activity ID must be a canonical ULID")
 	}
-	if !a.WorkspaceID.Valid() || !a.TodoID.Valid() {
-		return platform.NewValidation("activity", "invalid", "activity workspace and Todo IDs must be canonical ULIDs")
+	if !a.TodoID.Valid() {
+		return platform.NewValidation("activity", "invalid", "activity Todo ID must be a canonical ULID")
 	}
 	if a.Kind == "" {
 		return platform.NewValidation("kind", "required", "activity kind is required")

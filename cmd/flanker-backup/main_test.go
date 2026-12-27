@@ -111,7 +111,6 @@ func createTodo(t *testing.T, local *core.Core, title string) todo.TodoDTO {
 	requestID := "req-cli-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	request, err := json.Marshal(gateway.Request{
 		RequestID:      requestID,
-		WorkspaceID:    local.Principal().WorkspaceID().String(),
 		Capability:     todo.CapabilityTodoCreate,
 		IdempotencyKey: "idem-" + requestID,
 		Input:          input,
@@ -134,10 +133,9 @@ func listTitles(t *testing.T, local *core.Core) []string {
 	t.Helper()
 	requestID := "req-cli-list"
 	request, err := json.Marshal(gateway.Request{
-		RequestID:   requestID,
-		WorkspaceID: local.Principal().WorkspaceID().String(),
-		Capability:  todo.CapabilityTodoList,
-		Input:       json.RawMessage(`{}`),
+		RequestID:  requestID,
+		Capability: todo.CapabilityTodoList,
+		Input:      json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatalf("marshal list request: %v", err)

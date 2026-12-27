@@ -35,7 +35,7 @@ func NewTagService(repo TagRepository, ids platform.Generator, clock platform.Cl
 	return &TagService{repo: repo, ids: ids, clock: clock}
 }
 
-// Ensure normalizes names and idempotently creates missing workspace tags.
+// Ensure normalizes names and idempotently creates missing tags.
 func (s *TagService) Ensure(ctx context.Context, principal identity.Principal, names []string) ([]Tag, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return nil, err
@@ -53,29 +53,28 @@ func (s *TagService) Ensure(ctx context.Context, principal identity.Principal, n
 		return nil, err
 	}
 	return s.repo.Ensure(ctx, EnsureTagsParams{
-		WorkspaceID: principal.WorkspaceID(),
-		Specs:       specs,
-		Now:         now,
+		Specs: specs,
+		Now:   now,
 	})
 }
 
-// List returns all tags in the principal's workspace.
+// List returns all tags.
 func (s *TagService) List(ctx context.Context, principal identity.Principal) ([]Tag, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return nil, err
 	}
-	return s.repo.List(ctx, principal.WorkspaceID())
+	return s.repo.List(ctx)
 }
 
-// ListCollection returns all tags with the workspace ordering revision.
+// ListCollection returns all tags with the ordering revision.
 func (s *TagService) ListCollection(ctx context.Context, principal identity.Principal) (TagCollection, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return TagCollection{}, err
 	}
-	return s.repo.ListCollection(ctx, principal.WorkspaceID())
+	return s.repo.ListCollection(ctx)
 }
 
-// Reorder replaces the workspace tag display order with an optimistic revision.
+// Reorder replaces the tag display order with an optimistic revision.
 func (s *TagService) Reorder(ctx context.Context, principal identity.Principal, tagIDs []platform.ID, expectedRevision platform.Revision) (TagCollection, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return TagCollection{}, err
@@ -101,27 +100,24 @@ func (s *TagService) Reorder(ctx context.Context, principal identity.Principal, 
 	if err != nil {
 		return TagCollection{}, err
 	}
-	workspaceID := principal.WorkspaceID()
 	orderedIDs := make([]string, 0, len(ordered))
 	for _, id := range ordered {
 		orderedIDs = append(orderedIDs, id.String())
 	}
-	aggregateID := workspaceID.String()
+	aggregateID := "tag_order"
 	if len(ordered) > 0 {
 		aggregateID = ordered[0].String()
 	}
 	event, err := outbox.NewEvent(
 		eventID,
-		&workspaceID,
 		outbox.TopicTagOrderUpdated,
 		outbox.AggregateTag,
 		aggregateID,
 		outbox.TagOrderPayload{
-			WorkspaceID: workspaceID.String(),
-			TagIDs:      orderedIDs,
-			Revision:    expectedRevision.Next(),
-			ActorType:   string(principal.Actor.Type),
-			ActorID:     principal.Actor.ID,
+			TagIDs:    orderedIDs,
+			Revision:  expectedRevision.Next(),
+			ActorType: string(principal.Actor.Type),
+			ActorID:   principal.Actor.ID,
 		},
 		now,
 	)
@@ -129,7 +125,6 @@ func (s *TagService) Reorder(ctx context.Context, principal identity.Principal, 
 		return TagCollection{}, fault.Wrap(err, "create tag order event")
 	}
 	return s.repo.Reorder(ctx, TagOrderParams{
-		WorkspaceID:      workspaceID,
 		TagIDs:           ordered,
 		ExpectedRevision: expectedRevision,
 		Now:              now,
@@ -146,10 +141,10 @@ func (s *TagService) ListForTodo(ctx context.Context, principal identity.Princip
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.ListForTodo(ctx, principal.WorkspaceID(), id)
+	return s.repo.ListForTodo(ctx, id)
 }
 
-// MissingNames returns normalized tag names that do not yet exist in the workspace.
+// MissingNames returns normalized tag names that do not yet exist.
 func (s *TagService) MissingNames(ctx context.Context, principal identity.Principal, names []string) ([]string, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return nil, err
@@ -161,7 +156,7 @@ func (s *TagService) MissingNames(ctx context.Context, principal identity.Princi
 	if len(parsed) == 0 {
 		return []string{}, nil
 	}
-	tags, err := s.repo.List(ctx, principal.WorkspaceID())
+	tags, err := s.repo.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +173,7 @@ func (s *TagService) MissingNames(ctx context.Context, principal identity.Princi
 	return missing, nil
 }
 
-// Search returns matching tags in workspace order with the ordering revision.
+// Search returns matching tags in display order with the ordering revision.
 func (s *TagService) Search(ctx context.Context, principal identity.Principal, query string, limit int) (TagCollection, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return TagCollection{}, err
@@ -194,7 +189,7 @@ func (s *TagService) Search(ctx context.Context, principal identity.Principal, q
 		return TagCollection{}, err
 	}
 	normalized := strings.Join(terms, " ")
-	collection, err := s.repo.ListCollection(ctx, principal.WorkspaceID())
+	collection, err := s.repo.ListCollection(ctx)
 	if err != nil {
 		return TagCollection{}, err
 	}
@@ -234,9 +229,7 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 	}
 	name, key := parsed.Name, parsed.NormalizedKey
 	now := platform.NormalizeTime(s.clock.Now())
-	workspaceID := principal.WorkspaceID()
 	return s.repo.Rename(ctx, RenameTagParams{
-		WorkspaceID:      workspaceID,
 		TagID:            id,
 		ExpectedRevision: expectedRevision,
 		Name:             name,
@@ -255,12 +248,10 @@ func (s *TagService) Rename(ctx context.Context, principal identity.Principal, t
 			}
 			return outbox.NewEvent(
 				eventID,
-				&workspaceID,
 				outbox.TopicTagRenamed,
 				outbox.AggregateTag,
 				tag.ID.String(),
 				outbox.TagEventPayload{
-					WorkspaceID:     workspaceID.String(),
 					TagID:           tag.ID.String(),
 					Name:            tag.Name,
 					NormalizedKey:   tag.NormalizedKey,
@@ -293,9 +284,7 @@ func (s *TagService) SetColor(ctx context.Context, principal identity.Principal,
 		return Tag{}, err
 	}
 	now := platform.NormalizeTime(s.clock.Now())
-	workspaceID := principal.WorkspaceID()
 	return s.repo.SetColor(ctx, SetTagColorParams{
-		WorkspaceID:      workspaceID,
 		TagID:            id,
 		ExpectedRevision: expectedRevision,
 		Color:            color,
@@ -311,12 +300,10 @@ func (s *TagService) SetColor(ctx context.Context, principal identity.Principal,
 			}
 			return outbox.NewEvent(
 				eventID,
-				&workspaceID,
 				outbox.TopicTagColorUpdated,
 				outbox.AggregateTag,
 				tag.ID.String(),
 				outbox.TagEventPayload{
-					WorkspaceID:     workspaceID.String(),
 					TagID:           tag.ID.String(),
 					Name:            tag.Name,
 					NormalizedKey:   tag.NormalizedKey,
@@ -370,9 +357,7 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 	}
 
 	now := platform.NormalizeTime(s.clock.Now())
-	workspaceID := principal.WorkspaceID()
 	params := MergeTagParams{
-		WorkspaceID:             workspaceID,
 		SourceIDs:               sourceIDs,
 		SourceExpectedRevisions: sourceRevisions,
 		Now:                     now,
@@ -412,12 +397,10 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 		}
 		createdEvent, err := outbox.NewEvent(
 			createdEventID,
-			&workspaceID,
 			outbox.TopicTagCreated,
 			outbox.AggregateTag,
 			candidateID.String(),
 			outbox.TagEventPayload{
-				WorkspaceID:   workspaceID.String(),
 				TagID:         candidateID.String(),
 				Name:          name,
 				NormalizedKey: key,
@@ -459,12 +442,10 @@ func (s *TagService) Merge(ctx context.Context, principal identity.Principal, in
 		}
 		return outbox.NewEvent(
 			eventID,
-			&workspaceID,
 			outbox.TopicTagMerged,
 			outbox.AggregateTag,
 			target.ID.String(),
 			outbox.TagMergePayload{
-				WorkspaceID:     workspaceID.String(),
 				TargetTagID:     target.ID.String(),
 				SourceTagIDs:    sources,
 				AffectedTodoIDs: todos,
@@ -491,10 +472,8 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
 	now := platform.NormalizeTime(s.clock.Now())
-	workspaceID := principal.WorkspaceID()
 
 	params := DeleteTagParams{
-		WorkspaceID:      workspaceID,
 		TagID:            id,
 		ExpectedRevision: expectedRevision,
 		Now:              now,
@@ -509,12 +488,10 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 			}
 			return outbox.NewEvent(
 				eventID,
-				&workspaceID,
 				outbox.TopicTagDeleted,
 				outbox.AggregateTag,
 				tag.ID.String(),
 				outbox.TagEventPayload{
-					WorkspaceID:     workspaceID.String(),
 					TagID:           tag.ID.String(),
 					Name:            tag.Name,
 					NormalizedKey:   tag.NormalizedKey,
@@ -533,7 +510,6 @@ func (s *TagService) Delete(ctx context.Context, principal identity.Principal, t
 
 func (s *TagService) prepareSpecs(principal identity.Principal, parsed []ParsedTag, now time.Time) ([]TagSpec, error) {
 	specs := make([]TagSpec, 0, len(parsed))
-	workspaceID := principal.WorkspaceID()
 	for _, tag := range parsed {
 		color, err := RandomTagColor()
 		if err != nil {
@@ -549,12 +525,10 @@ func (s *TagService) prepareSpecs(principal identity.Principal, parsed []ParsedT
 		}
 		event, err := outbox.NewEvent(
 			eventID,
-			&workspaceID,
 			outbox.TopicTagCreated,
 			outbox.AggregateTag,
 			candidateID.String(),
 			outbox.TagEventPayload{
-				WorkspaceID:   workspaceID.String(),
 				TagID:         candidateID.String(),
 				Name:          tag.Name,
 				NormalizedKey: tag.NormalizedKey,

@@ -169,10 +169,9 @@ type Source struct {
 	ID   *string
 }
 
-// Tag is a workspace-scoped normalized label.
+// Tag is a normalized label.
 type Tag struct {
 	ID            platform.ID
-	WorkspaceID   platform.ID
 	Name          string
 	NormalizedKey string
 	CategoryName  string
@@ -183,10 +182,9 @@ type Tag struct {
 	UpdatedAt     time.Time
 }
 
-// StatusLabel is a workspace-scoped custom display label bound to a lifecycle bucket.
+// StatusLabel is a custom display label bound to a lifecycle bucket.
 type StatusLabel struct {
 	ID            platform.ID
-	WorkspaceID   platform.ID
 	Name          string
 	NormalizedKey string
 	Bucket        Status
@@ -198,20 +196,18 @@ type StatusLabel struct {
 
 // Activity is an append-only Todo history record.
 type Activity struct {
-	ID          platform.ID
-	WorkspaceID platform.ID
-	TodoID      platform.ID
-	Kind        ActivityKind
-	Actor       identity.Actor
-	Body        *string
-	Data        json.RawMessage
-	CreatedAt   time.Time
+	ID        platform.ID
+	TodoID    platform.ID
+	Kind      ActivityKind
+	Actor     identity.Actor
+	Body      *string
+	Data      json.RawMessage
+	CreatedAt time.Time
 }
 
 // Todo is the authoritative Todo aggregate.
 type Todo struct {
 	ID                 platform.ID
-	WorkspaceID        platform.ID
 	OwnerUserID        *platform.ID
 	Title              string
 	Note               *string

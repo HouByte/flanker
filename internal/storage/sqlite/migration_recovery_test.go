@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/HouByte/flanker/internal/platform"
 )
 
 func TestMigrationFromEmptyReachesLatestSchema(t *testing.T) {
@@ -42,116 +40,6 @@ func TestMigrationFromEmptyReachesLatestSchema(t *testing.T) {
 		t.Fatalf("CheckIntegrity() error = %v", err)
 	}
 	assertMigrationVersions(t, ctx, db, latest)
-}
-
-func TestMigrationFromPreviousVersionPreservesDataAndBackfillsSequence(t *testing.T) {
-	ctx := context.Background()
-	migrations, err := loadMigrations()
-	if err != nil {
-		t.Fatalf("loadMigrations() error = %v", err)
-	}
-	if len(migrations) < 5 {
-		t.Fatalf("embedded migrations = %d, want at least 5", len(migrations))
-	}
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "previous.db"))
-	if err != nil {
-		t.Fatalf("Open() error = %v", err)
-	}
-	defer db.Close()
-	if err := migrateSet(ctx, db, migrations[:4], time.Now); err != nil {
-		t.Fatalf("migrateSet(previous) error = %v", err)
-	}
-
-	now := platform.UnixMillis(time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC))
-	workspaceID, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate workspace ID: %v", err)
-	}
-	userID, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate user ID: %v", err)
-	}
-	todoID, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate Todo ID: %v", err)
-	}
-	tagID, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate tag ID: %v", err)
-	}
-	eventID, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate event ID: %v", err)
-	}
-	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
-		statements := []struct {
-			query string
-			args  []any
-		}{
-			{`INSERT INTO workspaces (id, name, slug, status, default_timezone, settings, revision, created_at_ms, updated_at_ms)
-			  VALUES (?, 'Default', 'default', 'active', 'UTC', NULL, 1, ?, ?)`, []any{workspaceID.String(), now, now}},
-			{`INSERT INTO users (id, display_name, primary_email, email_key, timezone, locale, status, revision, created_at_ms, updated_at_ms, deleted_at_ms)
-			  VALUES (?, 'Local User', NULL, NULL, NULL, 'zh-CN', 'active', 1, ?, ?, NULL)`, []any{userID.String(), now, now}},
-			{`INSERT INTO workspace_members (workspace_id, user_id, role, status, joined_at_ms, updated_at_ms)
-			  VALUES (?, ?, 'owner', 'active', ?, ?)`, []any{workspaceID.String(), userID.String(), now, now}},
-			{`INSERT INTO todos (id, workspace_id, owner_user_id, title, note, next_action, acceptance_criteria, status,
-			   status_reason, priority, due_kind, due_day, due_at_ms, remind_at_ms, source_type, source_id,
-			   created_by_type, created_by_id, revision, created_at_ms, updated_at_ms, closed_at_ms, deleted_at_ms)
-			  VALUES (?, ?, NULL, 'Données conservées', NULL, NULL, NULL, 'open', NULL, 'P1', 'none', NULL, NULL, NULL,
-			   'manual', NULL, 'user', ?, 1, ?, ?, NULL, NULL)`, []any{todoID.String(), workspaceID.String(), userID.String(), now, now}},
-			{`INSERT INTO tags (id, workspace_id, name, normalized_key, revision, created_at_ms, updated_at_ms)
-			  VALUES (?, ?, 'Migration', 'migration', 1, ?, ?)`, []any{tagID.String(), workspaceID.String(), now, now}},
-			{`INSERT INTO todo_tags (workspace_id, todo_id, tag_id, created_at_ms) VALUES (?, ?, ?, ?)`,
-				[]any{workspaceID.String(), todoID.String(), tagID.String(), now}},
-			{`INSERT INTO outbox_events (id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
-			   status, attempts, occurred_at_ms, available_at_ms, published_at_ms, created_at_ms, updated_at_ms)
-			  VALUES (?, ?, 'todo.created', 'todo', ?, '{"workspace_id":"test"}', 1, 'pending', 0, ?, ?, NULL, ?, ?)`,
-				[]any{eventID.String(), workspaceID.String(), todoID.String(), now, now, now, now}},
-		}
-		for _, statement := range statements {
-			if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("seed previous schema: %v", err)
-	}
-
-	if err := Migrate(ctx, db); err != nil {
-		t.Fatalf("Migrate(previous -> latest) error = %v", err)
-	}
-	var title, tagName string
-	var todoCount, tagCount, eventCount, sequence int
-	if err := db.Reader().QueryRowContext(ctx, `SELECT title FROM todos WHERE id = ?`, todoID.String()).Scan(&title); err != nil {
-		t.Fatalf("read preserved Todo: %v", err)
-	}
-	if err := db.Reader().QueryRowContext(ctx, `SELECT name FROM tags WHERE id = ?`, tagID.String()).Scan(&tagName); err != nil {
-		t.Fatalf("read preserved tag: %v", err)
-	}
-	if err := db.Reader().QueryRowContext(ctx, `SELECT count(*) FROM todo_tags`).Scan(&todoCount); err != nil {
-		t.Fatalf("count preserved associations: %v", err)
-	}
-	if err := db.Reader().QueryRowContext(ctx, `SELECT count(*) FROM tags`).Scan(&tagCount); err != nil {
-		t.Fatalf("count tags: %v", err)
-	}
-	if err := db.Reader().QueryRowContext(ctx, `SELECT count(*) FROM outbox_events`).Scan(&eventCount); err != nil {
-		t.Fatalf("count outbox events: %v", err)
-	}
-	if err := db.Reader().QueryRowContext(ctx, `SELECT sequence FROM outbox_events WHERE id = ?`, eventID.String()).Scan(&sequence); err != nil {
-		t.Fatalf("read backfilled sequence: %v", err)
-	}
-	if title != "Données conservées" || tagName != "Migration" || todoCount != 1 || tagCount != 1 || eventCount != 1 || sequence != 1 {
-		t.Fatalf("previous data after migration: title=%q tag=%q todoTags=%d tags=%d events=%d sequence=%d", title, tagName, todoCount, tagCount, eventCount, sequence)
-	}
-	latest := migrations[len(migrations)-1].Version
-	assertMigrationVersions(t, ctx, db, latest)
-	if err := ValidateRequiredSchema(ctx, db, latest); err != nil {
-		t.Fatalf("ValidateRequiredSchema() after upgrade error = %v", err)
-	}
-	if err := CheckIntegrity(ctx, db); err != nil {
-		t.Fatalf("CheckIntegrity() after upgrade error = %v", err)
-	}
 }
 
 func TestFailedMigrationPreservesPreviouslyCommittedData(t *testing.T) {

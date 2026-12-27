@@ -23,7 +23,6 @@ import (
 )
 
 var (
-	testWorkspace  = platform.ID("01J0000000000000000000000A")
 	testConnection = platform.ID("01J0000000000000000000000B")
 	testBinding    = platform.ID("01J0000000000000000000000C")
 )
@@ -45,7 +44,6 @@ func TestFactoryAndVerifierAcrossNativeFormats(t *testing.T) {
 			server := newContractServer(t)
 			defer server.Close()
 			target := Target{
-				WorkspaceID:        testWorkspace,
 				BindingID:          testBinding,
 				ConnectionID:       testConnection,
 				ProviderKey:        "custom",
@@ -133,7 +131,6 @@ func TestFactoryWithToolsIsConcurrencySafe(t *testing.T) {
 
 	factory := NewFactory(nil)
 	base, err := factory.ChatModel(context.Background(), Target{
-		WorkspaceID:        testWorkspace,
 		BindingID:          testBinding,
 		ConnectionID:       testConnection,
 		ProviderKey:        "custom",
@@ -209,7 +206,6 @@ func TestFactoryClassifiesHTTPFailures(t *testing.T) {
 		}))
 		factory := NewFactory(nil)
 		chatModel, err := factory.ChatModel(context.Background(), Target{
-			WorkspaceID:        testWorkspace,
 			BindingID:          testBinding,
 			ConnectionID:       testConnection,
 			ProviderKey:        "custom",
@@ -408,7 +404,6 @@ func TestFactoryTimeoutClassification(t *testing.T) {
 	defer server.Close()
 	factory := NewFactory(nil)
 	chatModel, err := factory.ChatModel(context.Background(), Target{
-		WorkspaceID:        testWorkspace,
 		BindingID:          testBinding,
 		ConnectionID:       testConnection,
 		ProviderKey:        "custom",
@@ -452,7 +447,6 @@ func TestFactoryRecordsUsageAndCachesByRevision(t *testing.T) {
 	recorder := &capturedUsage{}
 	factory := NewFactory(recorder)
 	target := Target{
-		WorkspaceID:        testWorkspace,
 		BindingID:          testBinding,
 		ConnectionID:       testConnection,
 		ProviderKey:        "custom",

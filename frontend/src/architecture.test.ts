@@ -5,7 +5,7 @@ const componentSources = import.meta.glob(
   { query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 
-describe("workspace architecture boundaries", () => {
+describe("frontend architecture boundaries", () => {
   it("keeps generated Wails and runtime bindings out of components", () => {
     expect(Object.keys(componentSources).length).toBeGreaterThan(10);
     for (const [path, source] of Object.entries(componentSources)) {

@@ -36,7 +36,7 @@ flowchart TB
     end
 
     ExternalMCPServers["外部 MCP Server"]
-    KnowledgeSources["知识与内容源"]
+    LibrarySources["资料与内容源"]
     BusinessServices["业务服务"]
     ModelProviders["模型提供方"]
 
@@ -49,7 +49,7 @@ flowchart TB
     Gateway <--> Identity
 
     Gateway --> Todo
-    Gateway --> Knowledge
+    Gateway --> Library
     Gateway --> Agent
     Gateway -.-> Other
     Gateway --> Dispatcher
@@ -59,9 +59,9 @@ flowchart TB
 
     Dispatcher --> Connector
     Connector -->|"回复 / 通知"| Channels
-    Connector -->|"返回待入库内容"| Knowledge
+    Connector -->|"返回待入库内容"| Library
     Connector -->|"MCP Client"| ExternalMCPServers
-    Connector --> KnowledgeSources
+    Connector --> LibrarySources
     Connector --> BusinessServices
 ```
 

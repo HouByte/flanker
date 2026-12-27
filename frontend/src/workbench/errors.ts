@@ -2,7 +2,6 @@ export type WorkbenchErrorCode =
   | "invalid_request"
   | "unauthenticated"
   | "permission_denied"
-  | "workspace_not_found"
   | "capability_not_found"
   | "actor_not_allowed"
   | "approval_required"
@@ -63,7 +62,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_request: "请求格式有误，请重试",
   unauthenticated: "本地身份不可用，请重新打开应用",
   permission_denied: "当前账户没有执行此操作的权限",
-  workspace_not_found: "当前工作区不可用",
   capability_not_found: "当前版本不支持此操作",
   actor_not_allowed: "当前操作者不能执行此操作",
   approval_required: "此操作需要先获得批准",

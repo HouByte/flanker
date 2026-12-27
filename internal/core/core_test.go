@@ -81,11 +81,10 @@ func TestCoreWiresGatewayEventsRemindersAndPersistence(t *testing.T) {
 	if err := json.Unmarshal(sessionResponse.Data, &session); err != nil {
 		t.Fatalf("decode session: %v", err)
 	}
-	workspaceID := session.Workspace.ID
 
 	remindAtMs := time.Now().Add(-time.Minute).UnixMilli()
 	createdResponse := invokeRaw(t, local, gateway.Request{
-		RequestID: "req_create", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreate,
+		RequestID: "req_create", Capability: todo.CapabilityTodoCreate,
 		Input:          json.RawMessage(`{"title":"Pipeline Todo","remind_at_ms":` + formatInt(remindAtMs) + `}`),
 		IdempotencyKey: "pipeline-key",
 	})
@@ -99,7 +98,7 @@ func TestCoreWiresGatewayEventsRemindersAndPersistence(t *testing.T) {
 	})
 
 	capsResponse := invokeRaw(t, local, gateway.Request{
-		RequestID: "req_caps", WorkspaceID: workspaceID, Capability: "system.capabilities",
+		RequestID: "req_caps", Capability: "system.capabilities",
 		Input: json.RawMessage(`{}`),
 	})
 	var caps gateway.CapabilitiesData
@@ -130,7 +129,7 @@ func TestCoreWiresGatewayEventsRemindersAndPersistence(t *testing.T) {
 		stop()
 	}()
 	getResponse := invokeRaw(t, reopened, gateway.Request{
-		RequestID: "req_persisted_get", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_persisted_get", Capability: todo.CapabilityTodoGet,
 		Input: json.RawMessage(`{"todo_id":"` + created.ID + `"}`),
 	})
 	var fetched todo.TodoDTO
@@ -218,9 +217,8 @@ func TestCoreShutdownTimeoutStillClosesDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("core.Open() error = %v", err)
 	}
-	workspaceID := local.Principal().WorkspaceID().String()
 	invokeRaw(t, local, gateway.Request{
-		RequestID: "req_pending_before_start", WorkspaceID: workspaceID,
+		RequestID:  "req_pending_before_start",
 		Capability: todo.CapabilityTodoCreate, Input: json.RawMessage(`{"title":"Slow sink event"}`),
 		IdempotencyKey: "slow-sink-key",
 	})
@@ -251,7 +249,7 @@ func TestCoreShutdownTimeoutStillClosesDatabase(t *testing.T) {
 	}
 
 	encoded, err := json.Marshal(gateway.Request{
-		RequestID: "req_after_shutdown", WorkspaceID: workspaceID,
+		RequestID:  "req_after_shutdown",
 		Capability: todo.CapabilityTodoList, Input: json.RawMessage(`{}`),
 	})
 	if err != nil {

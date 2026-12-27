@@ -491,11 +491,10 @@ export function App({
 
   const currentView = getWorkbenchView(activeView);
   const currentCategory = getSettingsCategory(selectedSettingsCategory);
-  const workspaceName = session?.workspace.name ?? "本地工作台";
   const topbarTitle = settingsOpen ? currentCategory.label : currentView.label;
   const topbarBreadcrumb = settingsOpen
-    ? `${workspaceName} / 设置`
-    : `${workspaceName} / 工作台`;
+    ? "Flanker / 设置"
+    : "Flanker / 工作台";
 
   const showSettingsPane = settingsOpen;
   const showOverlay = isNarrow && settingsOpen;
@@ -622,7 +621,7 @@ export function App({
         />
       )}
 
-      <main className="workspace-main">
+      <main className="workbench-main">
         <Topbar
           breadcrumb={topbarBreadcrumb}
           title={topbarTitle}
@@ -634,7 +633,7 @@ export function App({
           }
           onOpenPalette={openPalette}
         />
-        <div className="workspace-scroll" id="workspace-content">
+        <div className="workbench-scroll" id="workbench-content">
           {settingsOpen ? (
             <SettingsContent
               category={selectedSettingsCategory}

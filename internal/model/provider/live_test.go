@@ -113,10 +113,9 @@ func invokeCapabilityEnvelope(t *testing.T, local *core.Core, requestID, capabil
 		t.Fatalf("marshal input: %v", err)
 	}
 	request := gateway.Request{
-		RequestID:   requestID,
-		WorkspaceID: local.Principal().WorkspaceID().String(),
-		Capability:  capability,
-		Input:       rawInput,
+		RequestID:  requestID,
+		Capability: capability,
+		Input:      rawInput,
 	}
 	rawRequest, err := json.Marshal(request)
 	if err != nil {
@@ -148,7 +147,6 @@ func TestMiniMaxCNModelsCapabilityMatrixLive(t *testing.T) {
 	for index, modelID := range models {
 		t.Run(modelID, func(t *testing.T) {
 			result, err := verifier.Verify(context.Background(), einoruntime.Target{
-				WorkspaceID:        platform.ID("01J0000000000000000000000A"),
 				BindingID:          platform.ID(fmt.Sprintf("01J00000000000000000000%03d", index+1)),
 				ConnectionID:       platform.ID("01J0000000000000000000000B"),
 				ProviderKey:        "minimax",

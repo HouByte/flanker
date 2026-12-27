@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/HouByte/flanker/internal/outbox"
-	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/todo"
 )
 
@@ -23,7 +22,6 @@ type sseFrame struct {
 
 type ssePayload struct {
 	ID            string          `json:"id"`
-	WorkspaceID   string          `json:"workspace_id"`
 	Sequence      int64           `json:"sequence"`
 	Topic         string          `json:"topic"`
 	AggregateType string          `json:"aggregate_type"`
@@ -163,7 +161,7 @@ func (c *sseTestClient) waitFrame(t *testing.T, timeout time.Duration) sseFrame 
 
 func (h *testHarness) createTodoREST(title, key string) todo.TodoDTO {
 	h.t.Helper()
-	path := "/flanker/api/v1/workspaces/" + h.workspaceID.String() + "/todos"
+	path := "/flanker/api/v1/todos"
 	status, _, body := h.request(http.MethodPost, path, fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": key,
 	}, map[string]any{"title": title})
@@ -177,7 +175,7 @@ func (h *testHarness) createTodoREST(title, key string) todo.TodoDTO {
 
 func TestSSEBaselineResumeKeepAliveAndAuthorization(t *testing.T) {
 	h := newTestHarness(t)
-	eventsPath := "/flanker/api/v1/workspaces/" + h.workspaceID.String() + "/todos/events"
+	eventsPath := "/flanker/api/v1/todos/events"
 
 	historical := h.createTodoREST("Before stream", "sse-historical")
 	client := openSSE(t, h, eventsPath, fullToken, map[string]string{"Origin": "https://portal.example.test"})
@@ -197,7 +195,7 @@ func TestSSEBaselineResumeKeepAliveAndAuthorization(t *testing.T) {
 	if frame.Event != outbox.TopicTodoCreated || frame.Data.Topic != outbox.TopicTodoCreated {
 		t.Fatalf("live SSE frame = %+v", frame)
 	}
-	if frame.Data.AggregateID != live.ID || frame.Data.WorkspaceID != h.workspaceID.String() {
+	if frame.Data.AggregateID != live.ID {
 		t.Fatalf("live SSE payload = %+v, live Todo = %s", frame.Data, live.ID)
 	}
 	if frame.ID != strconv.FormatInt(frame.Data.Sequence, 10) {
@@ -217,7 +215,7 @@ func TestSSEBaselineResumeKeepAliveAndAuthorization(t *testing.T) {
 	if status != http.StatusUnauthorized {
 		t.Fatalf("SSE without auth status = %d, body = %s", status, body)
 	}
-	status, _, body = h.request(http.MethodGet, eventsPath, workspaceToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, eventsPath, systemToken, nil, nil)
 	if status != http.StatusForbidden || decodeProblem(t, body)["code"] != "permission_denied" {
 		t.Fatalf("SSE without Todo scope status = %d, body = %s", status, body)
 	}
@@ -229,12 +227,5 @@ func TestSSEBaselineResumeKeepAliveAndAuthorization(t *testing.T) {
 	if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_cursor" {
 		t.Fatalf("SSE invalid Last-Event-ID status = %d, body = %s", status, body)
 	}
-	otherWorkspace, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate workspace ID: %v", err)
-	}
-	status, _, body = h.request(http.MethodGet, "/flanker/api/v1/workspaces/"+otherWorkspace.String()+"/todos/events", fullToken, nil, nil)
-	if status != http.StatusNotFound || decodeProblem(t, body)["code"] != "workspace_not_found" {
-		t.Fatalf("cross-workspace SSE status = %d, body = %s", status, body)
-	}
+
 }

@@ -20,8 +20,8 @@ const (
 
 // OutboxSource provides pending events and marks delivered batches published.
 type OutboxSource interface {
-	Pending(ctx context.Context, workspaceID platform.ID, now time.Time, limit int) ([]outbox.Event, error)
-	MarkPublished(ctx context.Context, workspaceID platform.ID, eventIDs []platform.ID, now time.Time) error
+	Pending(ctx context.Context, now time.Time, limit int) ([]outbox.Event, error)
+	MarkPublished(ctx context.Context, eventIDs []platform.ID, now time.Time) error
 }
 
 // Sink receives compact merged batches for transport to a client.
@@ -31,7 +31,6 @@ type Sink interface {
 
 // DispatchConfig configures outbox polling.
 type DispatchConfig struct {
-	WorkspaceID  platform.ID
 	PollInterval time.Duration
 	BatchSize    int
 	Clock        platform.Clock
@@ -43,7 +42,6 @@ type Dispatcher struct {
 	source       OutboxSource
 	merger       *Merger
 	sink         Sink
-	workspaceID  platform.ID
 	pollInterval time.Duration
 	batchSize    int
 	clock        platform.Clock
@@ -55,9 +53,6 @@ type Dispatcher struct {
 func NewDispatcher(source OutboxSource, merger *Merger, sink Sink, config DispatchConfig) (*Dispatcher, error) {
 	if source == nil || merger == nil || sink == nil {
 		return nil, errors.New("outbox source, merger, and sink are required")
-	}
-	if !config.WorkspaceID.Valid() {
-		return nil, errors.New("dispatcher workspace ID is required")
 	}
 	if config.PollInterval <= 0 {
 		config.PollInterval = DefaultPollInterval
@@ -75,7 +70,6 @@ func NewDispatcher(source OutboxSource, merger *Merger, sink Sink, config Dispat
 		source:       source,
 		merger:       merger,
 		sink:         sink,
-		workspaceID:  config.WorkspaceID,
 		pollInterval: config.PollInterval,
 		batchSize:    config.BatchSize,
 		clock:        config.Clock,
@@ -154,14 +148,11 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 // DispatchOnce reads pending events, flushes ready batches, publishes them, and marks them delivered.
 func (d *Dispatcher) DispatchOnce(ctx context.Context) error {
 	now := d.clock.Now()
-	events, err := d.source.Pending(ctx, d.workspaceID, now, d.batchSize)
+	events, err := d.source.Pending(ctx, now, d.batchSize)
 	if err != nil {
 		return err
 	}
 	for _, event := range events {
-		if event.WorkspaceID == nil || *event.WorkspaceID != d.workspaceID {
-			continue
-		}
 		if d.merger.Has(event.ID) {
 			continue
 		}
@@ -180,5 +171,5 @@ func (d *Dispatcher) DispatchOnce(ctx context.Context) error {
 	for _, batch := range batches {
 		eventIDs = append(eventIDs, batch.EventIDs...)
 	}
-	return d.source.MarkPublished(ctx, d.workspaceID, eventIDs, d.clock.Now())
+	return d.source.MarkPublished(ctx, eventIDs, d.clock.Now())
 }

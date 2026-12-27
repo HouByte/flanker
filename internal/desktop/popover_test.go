@@ -67,7 +67,6 @@ func TestResolvePopoverLocationPrefersUserTimezone(t *testing.T) {
 	userTimezone := "Asia/Tokyo"
 	session := &popoverSession{}
 	session.User.Timezone = &userTimezone
-	session.Workspace.DefaultTimezone = "Asia/Shanghai"
 	location := resolvePopoverLocation(session)
 	if location == nil || location.String() != "Asia/Tokyo" {
 		t.Fatalf("location = %v, want Asia/Tokyo", location)

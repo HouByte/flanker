@@ -34,7 +34,7 @@ func (s *GatewayStore) FindIdempotency(ctx context.Context, key gateway.Idempote
 	if s == nil || s.db == nil {
 		return gateway.IdempotencyRecord{}, false, platform.NewValidation("gateway_store", "unconfigured", "database is required")
 	}
-	if !key.WorkspaceID.Valid() || key.PrincipalHash == "" || key.Capability == "" || key.KeyHash == "" {
+	if key.PrincipalHash == "" || key.Capability == "" || key.KeyHash == "" {
 		return gateway.IdempotencyRecord{}, false, platform.NewValidation("idempotency", "invalid", "idempotency key fields are required")
 	}
 	var (
@@ -49,8 +49,7 @@ func (s *GatewayStore) FindIdempotency(ctx context.Context, key gateway.Idempote
 			ctx,
 			`SELECT request_hash, result_json, created_at_ms, updated_at_ms, expires_at_ms
 			 FROM capability_idempotency
-			 WHERE workspace_id = ? AND principal_hash = ? AND capability = ? AND key_hash = ?`,
-			key.WorkspaceID.String(),
+			 WHERE principal_hash = ? AND capability = ? AND key_hash = ?`,
 			key.PrincipalHash,
 			key.Capability,
 			key.KeyHash,
@@ -77,7 +76,7 @@ func (s *GatewayStore) SaveIdempotency(ctx context.Context, record gateway.Idemp
 	if s == nil || s.db == nil {
 		return platform.NewValidation("gateway_store", "unconfigured", "database is required")
 	}
-	if record.WorkspaceID == "" || record.PrincipalHash == "" || record.Capability == "" || record.KeyHash == "" {
+	if record.PrincipalHash == "" || record.Capability == "" || record.KeyHash == "" {
 		return platform.NewValidation("idempotency", "invalid", "idempotency record key fields are required")
 	}
 	if record.RequestHash == "" || len(record.ResultJSON) == 0 {
@@ -87,15 +86,14 @@ func (s *GatewayStore) SaveIdempotency(ctx context.Context, record gateway.Idemp
 		_, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO capability_idempotency
-			 (workspace_id, principal_hash, capability, key_hash, request_hash, result_json,
+			 (principal_hash, capability, key_hash, request_hash, result_json,
 			  created_at_ms, updated_at_ms, expires_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT (workspace_id, principal_hash, capability, key_hash) DO UPDATE SET
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (principal_hash, capability, key_hash) DO UPDATE SET
 			   request_hash = excluded.request_hash,
 			   result_json = excluded.result_json,
 			   updated_at_ms = excluded.updated_at_ms,
 			   expires_at_ms = excluded.expires_at_ms`,
-			record.WorkspaceID.String(),
 			record.PrincipalHash,
 			record.Capability,
 			record.KeyHash,
@@ -121,8 +119,7 @@ func (s *GatewayStore) DeleteIdempotency(ctx context.Context, key gateway.Idempo
 		_, err := tx.ExecContext(
 			ctx,
 			`DELETE FROM capability_idempotency
-			 WHERE workspace_id = ? AND principal_hash = ? AND capability = ? AND key_hash = ?`,
-			key.WorkspaceID.String(),
+			 WHERE principal_hash = ? AND capability = ? AND key_hash = ?`,
 			key.PrincipalHash,
 			key.Capability,
 			key.KeyHash,
@@ -187,11 +184,10 @@ func (s *GatewayStore) RecordAudit(ctx context.Context, entry gateway.AuditEntry
 		_, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO capability_audit_logs
-			 (id, workspace_id, request_id, capability, target_type, target_id, actor_type, actor_id,
+			 (id, request_id, capability, target_type, target_id, actor_type, actor_id,
 			  outcome, error_code, replayed, duration_ms, created_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			entry.ID.String(),
-			idArg(entry.WorkspaceID),
 			entry.RequestID,
 			entry.Capability,
 			entry.TargetType,

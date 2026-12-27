@@ -34,7 +34,7 @@ interface SettingsPaneProps {
   onClose?: () => void;
 }
 
-const SETTINGS_GROUPS = ["工作空间", "能力", "治理", "应用"] as const;
+const SETTINGS_GROUPS = ["本地", "能力", "治理", "应用"] as const;
 
 export function SettingsPane({
   id = "settings-pane",

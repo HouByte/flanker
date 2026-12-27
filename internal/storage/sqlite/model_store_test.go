@@ -17,13 +17,12 @@ func newModelService(t *testing.T, env *testEnv) *model.Service {
 	return model.NewService(NewModelStore(env.db, env.ids), secret.NewMemoryStore(), env.ids, env.clock)
 }
 
-func TestModelConnectionsAreNamedLocallyAndStayWorkspaceScoped(t *testing.T) {
+func TestModelConnectionsAreNamedLocally(t *testing.T) {
 	env := newTestEnv(t)
 	service := newModelService(t, env)
 	ctx := context.Background()
-	workspaceID := env.principal.WorkspaceID()
 
-	first, err := service.CreateConnection(ctx, workspaceID, model.CreateConnectionInput{
+	first, err := service.CreateConnection(ctx, model.CreateConnectionInput{
 		ProviderKey: "kimi",
 		VariantKey:  "cn",
 		APIKey:      "sk-test-secret",
@@ -53,7 +52,7 @@ func TestModelConnectionsAreNamedLocallyAndStayWorkspaceScoped(t *testing.T) {
 		t.Fatal("credential value must not be stored in the database")
 	}
 
-	second, err := service.CreateConnection(ctx, workspaceID, model.CreateConnectionInput{
+	second, err := service.CreateConnection(ctx, model.CreateConnectionInput{
 		ProviderKey: "kimi",
 		VariantKey:  "cn",
 	})
@@ -64,7 +63,7 @@ func TestModelConnectionsAreNamedLocallyAndStayWorkspaceScoped(t *testing.T) {
 		t.Fatalf("second connection name = %q, want Kimi · 国内", second.Name)
 	}
 
-	third, err := service.CreateConnection(ctx, workspaceID, model.CreateConnectionInput{
+	third, err := service.CreateConnection(ctx, model.CreateConnectionInput{
 		ProviderKey: "kimi",
 		VariantKey:  "cn",
 	})
@@ -76,7 +75,7 @@ func TestModelConnectionsAreNamedLocallyAndStayWorkspaceScoped(t *testing.T) {
 	}
 
 	renamed := "我的 Kimi"
-	updated, err := service.UpdateConnection(ctx, workspaceID, model.UpdateConnectionInput{
+	updated, err := service.UpdateConnection(ctx, model.UpdateConnectionInput{
 		ConnectionID:     first.ID,
 		ExpectedRevision: first.Revision,
 		Name:             &renamed,
@@ -88,7 +87,7 @@ func TestModelConnectionsAreNamedLocallyAndStayWorkspaceScoped(t *testing.T) {
 		t.Fatalf("renamed connection = %+v, want a locked manual name", updated)
 	}
 
-	fourth, err := service.CreateConnection(ctx, workspaceID, model.CreateConnectionInput{
+	fourth, err := service.CreateConnection(ctx, model.CreateConnectionInput{
 		ProviderKey: "kimi",
 		VariantKey:  "cn",
 	})
@@ -99,13 +98,12 @@ func TestModelConnectionsAreNamedLocallyAndStayWorkspaceScoped(t *testing.T) {
 		t.Fatalf("fourth connection name = %q, want Kimi", fourth.Name)
 	}
 
-	other := env.newOtherPrincipal("other")
-	otherSettings, err := service.Settings(ctx, other.WorkspaceID())
+	allSettings, err := service.Settings(ctx)
 	if err != nil {
-		t.Fatalf("Settings(other workspace) error = %v", err)
+		t.Fatalf("Settings() error = %v", err)
 	}
-	if len(otherSettings.Connections) != 0 {
-		t.Fatalf("other workspace connections = %d, want 0", len(otherSettings.Connections))
+	if len(allSettings.Connections) != 4 {
+		t.Fatalf("global connections = %d, want 4", len(allSettings.Connections))
 	}
 }
 
@@ -113,16 +111,15 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 	env := newTestEnv(t)
 	service := newModelService(t, env)
 	ctx := context.Background()
-	workspaceID := env.principal.WorkspaceID()
 
-	connection, err := service.CreateConnection(ctx, workspaceID, model.CreateConnectionInput{
+	connection, err := service.CreateConnection(ctx, model.CreateConnectionInput{
 		ProviderKey: "openai",
 		VariantKey:  "standard",
 	})
 	if err != nil {
 		t.Fatalf("CreateConnection() error = %v", err)
 	}
-	bindings, err := service.UpdateModels(ctx, workspaceID, model.UpdateModelsInput{
+	bindings, err := service.UpdateModels(ctx, model.UpdateModelsInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Models: []model.BindingInput{
@@ -141,7 +138,7 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 	}
 	markModelBindingVerified(t, env, connection.ID, bindings[0].ID)
 
-	if _, err := service.SetSlot(ctx, workspaceID, model.SetSlotInput{
+	if _, err := service.SetSlot(ctx, model.SetSlotInput{
 		SlotKey:        model.SlotAssistant,
 		ConnectionID:   &connection.ID,
 		ModelBindingID: &bindings[0].ID,
@@ -149,7 +146,7 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 		t.Fatalf("SetSlot(assistant) error = %v", err)
 	}
 
-	if _, err := service.UpdateModels(ctx, workspaceID, model.UpdateModelsInput{
+	if _, err := service.UpdateModels(ctx, model.UpdateModelsInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Models: []model.BindingInput{
@@ -162,7 +159,7 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 	}
 
 	disabled := false
-	if _, err := service.UpdateConnection(ctx, workspaceID, model.UpdateConnectionInput{
+	if _, err := service.UpdateConnection(ctx, model.UpdateConnectionInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Enabled:          &disabled,
@@ -172,14 +169,14 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 		t.Fatalf("slot protection error = %v, want the slot name", err)
 	}
 
-	if err := service.RemoveConnection(ctx, workspaceID, model.RemoveConnectionInput{
+	if err := service.RemoveConnection(ctx, model.RemoveConnectionInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 	}); err == nil {
 		t.Fatal("RemoveConnection(referenced) error = nil, want a slot protection error")
 	}
 
-	settings, err := service.Settings(ctx, workspaceID)
+	settings, err := service.Settings(ctx)
 	if err != nil {
 		t.Fatalf("Settings() error = %v", err)
 	}
@@ -188,19 +185,19 @@ func TestModelSlotAssignmentProtectsReferencedRecords(t *testing.T) {
 		t.Fatalf("quick slot = %+v, want the assistant binding", effective)
 	}
 
-	if _, err := service.SetSlot(ctx, workspaceID, model.SetSlotInput{
+	if _, err := service.SetSlot(ctx, model.SetSlotInput{
 		SlotKey:        model.SlotAssistant,
 		ModelBindingID: nil,
 	}); err != nil {
 		t.Fatalf("SetSlot(clear) error = %v", err)
 	}
-	if err := service.RemoveConnection(ctx, workspaceID, model.RemoveConnectionInput{
+	if err := service.RemoveConnection(ctx, model.RemoveConnectionInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 	}); err != nil {
 		t.Fatalf("RemoveConnection() error = %v", err)
 	}
-	settings, err = service.Settings(ctx, workspaceID)
+	settings, err = service.Settings(ctx)
 	if err != nil {
 		t.Fatalf("Settings(after remove) error = %v", err)
 	}
@@ -213,9 +210,8 @@ func TestModelConnectionUpdateRejectsStaleRevision(t *testing.T) {
 	env := newTestEnv(t)
 	service := newModelService(t, env)
 	ctx := context.Background()
-	workspaceID := env.principal.WorkspaceID()
 
-	connection, err := service.CreateConnection(ctx, workspaceID, model.CreateConnectionInput{
+	connection, err := service.CreateConnection(ctx, model.CreateConnectionInput{
 		ProviderKey: "anthropic",
 		VariantKey:  "standard",
 	})
@@ -223,14 +219,14 @@ func TestModelConnectionUpdateRejectsStaleRevision(t *testing.T) {
 		t.Fatalf("CreateConnection() error = %v", err)
 	}
 	name := "Claude"
-	if _, err := service.UpdateConnection(ctx, workspaceID, model.UpdateConnectionInput{
+	if _, err := service.UpdateConnection(ctx, model.UpdateConnectionInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Name:             &name,
 	}); err != nil {
 		t.Fatalf("UpdateConnection() error = %v", err)
 	}
-	_, err = service.UpdateConnection(ctx, workspaceID, model.UpdateConnectionInput{
+	_, err = service.UpdateConnection(ctx, model.UpdateConnectionInput{
 		ConnectionID:     connection.ID,
 		ExpectedRevision: connection.Revision,
 		Name:             &name,
@@ -247,10 +243,9 @@ func markModelBindingVerified(t *testing.T, env *testEnv, connectionID, bindingI
 		if _, err := tx.Exec(
 			`UPDATE model_connections
 			 SET verify_status = 'verified', last_verified_at_ms = ?, last_error_code = NULL, updated_at_ms = ?
-			 WHERE workspace_id = ? AND id = ?`,
+			 WHERE id = ?`,
 			now,
 			now,
-			env.principal.WorkspaceID().String(),
 			connectionID.String(),
 		); err != nil {
 			return err
@@ -259,10 +254,9 @@ func markModelBindingVerified(t *testing.T, env *testEnv, connectionID, bindingI
 			`UPDATE model_bindings
 			 SET verify_status = 'verified', last_verified_at_ms = ?, supports_tools = 1,
 			     supports_stream = 1, updated_at_ms = ?
-			 WHERE workspace_id = ? AND id = ?`,
+			 WHERE id = ?`,
 			now,
 			now,
-			env.principal.WorkspaceID().String(),
 			bindingID.String(),
 		)
 		return err

@@ -11,22 +11,18 @@ import (
 )
 
 // ListStatusLabels returns all custom status labels, including archived records.
-func (s *TodoStore) ListStatusLabels(ctx context.Context, workspaceID platform.ID) ([]todo.StatusLabel, error) {
+func (s *TodoStore) ListStatusLabels(ctx context.Context) ([]todo.StatusLabel, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("todo_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	var result []todo.StatusLabel
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT id, workspace_id, name, normalized_key, bucket, revision,
+			`SELECT id, name, normalized_key, bucket, revision,
 			        created_at_ms, updated_at_ms, archived_at_ms
-			 FROM todo_statuses WHERE workspace_id = ?
+			 FROM todo_statuses
 			 ORDER BY bucket, created_at_ms, id`,
-			workspaceID.String(),
 		)
 		if err != nil {
 			return fault.Wrap(err, "query Todo status labels")
@@ -52,17 +48,17 @@ func (s *TodoStore) ListStatusLabels(ctx context.Context, workspaceID platform.I
 	return result, nil
 }
 
-// GetStatusLabel loads one custom status label from the workspace.
-func (s *TodoStore) GetStatusLabel(ctx context.Context, workspaceID, statusLabelID platform.ID) (todo.StatusLabel, error) {
+// GetStatusLabel loads one custom status label.
+func (s *TodoStore) GetStatusLabel(ctx context.Context, statusLabelID platform.ID) (todo.StatusLabel, error) {
 	if s == nil || s.db == nil {
 		return todo.StatusLabel{}, platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !statusLabelID.Valid() {
-		return todo.StatusLabel{}, platform.NewValidation("status_label_id", "invalid", "workspace and status label IDs must be canonical ULIDs")
+	if !statusLabelID.Valid() {
+		return todo.StatusLabel{}, platform.NewValidation("status_label_id", "invalid", "status label ID must be a canonical ULID")
 	}
 	var result todo.StatusLabel
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		item, err := loadStatusLabelByID(ctx, tx, workspaceID, statusLabelID)
+		item, err := loadStatusLabelByID(ctx, tx, statusLabelID)
 		if err != nil {
 			return err
 		}
@@ -90,8 +86,7 @@ func (s *TodoStore) CreateStatusLabel(ctx context.Context, params todo.CreateSta
 		var conflict int
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT count(*) FROM todo_statuses WHERE workspace_id = ? AND normalized_key = ?`,
-			params.StatusLabel.WorkspaceID.String(),
+			`SELECT count(*) FROM todo_statuses WHERE normalized_key = ?`,
 			params.StatusLabel.NormalizedKey,
 		).Scan(&conflict); err != nil {
 			return fault.Wrap(err, "check status label name conflict")
@@ -102,10 +97,9 @@ func (s *TodoStore) CreateStatusLabel(ctx context.Context, params todo.CreateSta
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO todo_statuses
-			 (id, workspace_id, name, normalized_key, bucket, revision, created_at_ms, updated_at_ms, archived_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			 (id, name, normalized_key, bucket, revision, created_at_ms, updated_at_ms, archived_at_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
 			params.StatusLabel.ID.String(),
-			params.StatusLabel.WorkspaceID.String(),
 			params.StatusLabel.Name,
 			params.StatusLabel.NormalizedKey,
 			string(params.StatusLabel.Bucket),
@@ -131,8 +125,8 @@ func (s *TodoStore) RenameStatusLabel(ctx context.Context, params todo.RenameSta
 	if s == nil || s.db == nil {
 		return todo.StatusLabel{}, platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.StatusLabelID.Valid() {
-		return todo.StatusLabel{}, platform.NewValidation("status_label_id", "invalid", "workspace and status label IDs must be canonical ULIDs")
+	if !params.StatusLabelID.Valid() {
+		return todo.StatusLabel{}, platform.NewValidation("status_label_id", "invalid", "status label ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return todo.StatusLabel{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -145,7 +139,7 @@ func (s *TodoStore) RenameStatusLabel(ctx context.Context, params todo.RenameSta
 	}
 	var result todo.StatusLabel
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadStatusLabelByID(ctx, tx, params.WorkspaceID, params.StatusLabelID)
+		existing, err := loadStatusLabelByID(ctx, tx, params.StatusLabelID)
 		if err != nil {
 			return err
 		}
@@ -159,8 +153,7 @@ func (s *TodoStore) RenameStatusLabel(ctx context.Context, params todo.RenameSta
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT count(*) FROM todo_statuses
-			 WHERE workspace_id = ? AND normalized_key = ? AND id <> ?`,
-			params.WorkspaceID.String(),
+			 WHERE normalized_key = ? AND id <> ?`,
 			params.NormalizedKey,
 			params.StatusLabelID.String(),
 		).Scan(&conflict); err != nil {
@@ -173,11 +166,10 @@ func (s *TodoStore) RenameStatusLabel(ctx context.Context, params todo.RenameSta
 			ctx,
 			`UPDATE todo_statuses
 			 SET name = ?, normalized_key = ?, revision = revision + 1, updated_at_ms = ?
-			 WHERE workspace_id = ? AND id = ? AND revision = ? AND archived_at_ms IS NULL`,
+			 WHERE id = ? AND revision = ? AND archived_at_ms IS NULL`,
 			params.Name,
 			params.NormalizedKey,
 			platform.UnixMillis(params.Now),
-			params.WorkspaceID.String(),
 			params.StatusLabelID.String(),
 			params.ExpectedRevision,
 		)
@@ -210,8 +202,8 @@ func (s *TodoStore) ArchiveStatusLabel(ctx context.Context, params todo.ArchiveS
 	if s == nil || s.db == nil {
 		return platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.StatusLabelID.Valid() {
-		return platform.NewValidation("status_label_id", "invalid", "workspace and status label IDs must be canonical ULIDs")
+	if !params.StatusLabelID.Valid() {
+		return platform.NewValidation("status_label_id", "invalid", "status label ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -220,7 +212,7 @@ func (s *TodoStore) ArchiveStatusLabel(ctx context.Context, params todo.ArchiveS
 		return fault.Wrap(err, "validate status label archive event")
 	}
 	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadStatusLabelByID(ctx, tx, params.WorkspaceID, params.StatusLabelID)
+		existing, err := loadStatusLabelByID(ctx, tx, params.StatusLabelID)
 		if err != nil {
 			return err
 		}
@@ -234,8 +226,7 @@ func (s *TodoStore) ArchiveStatusLabel(ctx context.Context, params todo.ArchiveS
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT count(*) FROM todos
-			 WHERE workspace_id = ? AND status_label_id = ? AND deleted_at_ms IS NULL`,
-			params.WorkspaceID.String(),
+			 WHERE status_label_id = ? AND deleted_at_ms IS NULL`,
 			params.StatusLabelID.String(),
 		).Scan(&usage); err != nil {
 			return fault.Wrap(err, "count status label usage")
@@ -247,10 +238,9 @@ func (s *TodoStore) ArchiveStatusLabel(ctx context.Context, params todo.ArchiveS
 			ctx,
 			`UPDATE todo_statuses
 			 SET archived_at_ms = ?, revision = revision + 1, updated_at_ms = ?
-			 WHERE workspace_id = ? AND id = ? AND revision = ? AND archived_at_ms IS NULL`,
+			 WHERE id = ? AND revision = ? AND archived_at_ms IS NULL`,
 			platform.UnixMillis(params.Now),
 			platform.UnixMillis(params.Now),
-			params.WorkspaceID.String(),
 			params.StatusLabelID.String(),
 			params.ExpectedRevision,
 		)

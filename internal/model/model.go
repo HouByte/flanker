@@ -117,7 +117,6 @@ func (a AuthType) Valid() bool {
 // Connection is one configured provider connection.
 type Connection struct {
 	ID             platform.ID
-	WorkspaceID    platform.ID
 	ProviderKey    string
 	VariantKey     string
 	Name           string
@@ -140,7 +139,6 @@ type Connection struct {
 // Binding is one model selected under a connection.
 type Binding struct {
 	ID                platform.ID
-	WorkspaceID       platform.ID
 	ConnectionID      platform.ID
 	RemoteModelID     string
 	DisplayName       string
@@ -185,7 +183,6 @@ type VerificationResult struct {
 // VerificationRun records one explicit upstream verification attempt.
 type VerificationRun struct {
 	ID             platform.ID
-	WorkspaceID    platform.ID
 	ConnectionID   platform.ID
 	BindingID      *platform.ID
 	UpstreamFormat string
@@ -214,7 +211,6 @@ type RemoteModel struct {
 
 // ProviderCatalogCache stores the last remote catalog snapshot for one connection.
 type ProviderCatalogCache struct {
-	WorkspaceID  platform.ID
 	ConnectionID platform.ID
 	Models       []RemoteModel
 	SyncedAt     time.Time
@@ -224,7 +220,6 @@ type ProviderCatalogCache struct {
 // ModelUsage is one token-usage observation captured from Eino ResponseMeta.
 type ModelUsage struct {
 	ID               platform.ID
-	WorkspaceID      platform.ID
 	ConnectionID     platform.ID
 	BindingID        platform.ID
 	PromptTokens     int
@@ -243,7 +238,6 @@ type Reference struct {
 
 // SlotAssignment records the model bound to one usage slot.
 type SlotAssignment struct {
-	WorkspaceID    platform.ID
 	SlotKey        SlotKey
 	ConnectionID   *platform.ID
 	ModelBindingID *platform.ID
@@ -251,7 +245,7 @@ type SlotAssignment struct {
 	UpdatedAt      time.Time
 }
 
-// Settings is the complete local model configuration of one workspace.
+// Settings is the complete local model configuration for this deployment.
 type Settings struct {
 	Connections      []Connection
 	Bindings         []Binding
@@ -284,7 +278,6 @@ func (s Settings) EffectiveSlot(key SlotKey) (SlotAssignment, bool) {
 			return SlotAssignment{}, false
 		}
 		return SlotAssignment{
-			WorkspaceID:    assistant.WorkspaceID,
 			SlotKey:        key,
 			ConnectionID:   assistant.ConnectionID,
 			ModelBindingID: assistant.ModelBindingID,
@@ -298,7 +291,7 @@ func (s Settings) EffectiveSlot(key SlotKey) (SlotAssignment, bool) {
 	return SlotAssignment{}, false
 }
 
-// FindBinding returns one active model binding of the workspace.
+// FindBinding returns one active model binding.
 func (s Settings) FindBinding(id platform.ID) (Binding, bool) {
 	for _, binding := range s.Bindings {
 		if binding.ID == id {
@@ -308,7 +301,7 @@ func (s Settings) FindBinding(id platform.ID) (Binding, bool) {
 	return Binding{}, false
 }
 
-// FindConnection returns one active model connection of the workspace.
+// FindConnection returns one active model connection.
 func (s Settings) FindConnection(id platform.ID) (Connection, bool) {
 	for _, connection := range s.Connections {
 		if connection.ID == id {

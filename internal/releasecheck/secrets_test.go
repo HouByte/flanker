@@ -3,7 +3,6 @@ package releasecheck
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -97,21 +96,10 @@ func TestReleaseSecretsNeverReachLogsErrorsResponsesBackupsOrGeneratedDocs(t *te
 	if status != http.StatusOK {
 		t.Fatalf("session status = %d, body = %s", status, sessionBody)
 	}
-	var sessionEnvelope struct {
-		Data struct {
-			Workspace struct {
-				ID string `json:"id"`
-			} `json:"workspace"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(sessionBody, &sessionEnvelope); err != nil {
-		t.Fatalf("decode session: %v", err)
-	}
-	workspaceID := sessionEnvelope.Data.Workspace.ID
 	createBody := `{"title":"secret scan Todo"}`
 	status, _, createdBody := request(
 		http.MethodPost,
-		"/flanker/api/v1/workspaces/"+workspaceID+"/todos",
+		"/flanker/api/v1/todos",
 		rawToken,
 		idemSecret,
 		createBody,
@@ -126,7 +114,7 @@ func TestReleaseSecretsNeverReachLogsErrorsResponsesBackupsOrGeneratedDocs(t *te
 	}
 	status, _, malformedBody := request(
 		http.MethodPost,
-		"/flanker/api/v1/workspaces/"+workspaceID+"/todos",
+		"/flanker/api/v1/todos",
 		rawToken,
 		"malformed-request-key",
 		`{"title":`,
@@ -134,7 +122,7 @@ func TestReleaseSecretsNeverReachLogsErrorsResponsesBackupsOrGeneratedDocs(t *te
 	if status != http.StatusBadRequest || strings.Contains(string(malformedBody), rawToken) {
 		t.Fatalf("malformed response status=%d body=%s", status, malformedBody)
 	}
-	status, _, missingBody := request(http.MethodGet, "/flanker/api/v1/workspaces/"+workspaceID+"/todos/not-a-ulid", rawToken, "", "")
+	status, _, missingBody := request(http.MethodGet, "/flanker/api/v1/todos/not-a-ulid", rawToken, "", "")
 	if status != http.StatusNotFound && status != http.StatusBadRequest {
 		t.Fatalf("invalid ID status = %d, body = %s", status, missingBody)
 	}

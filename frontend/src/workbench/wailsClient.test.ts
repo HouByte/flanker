@@ -14,46 +14,36 @@ import {
 
 interface SentRequest {
   request_id: string;
-  workspace_id?: string;
   capability: string;
   input: Record<string, unknown>;
   idempotency_key?: string;
 }
 
 const session: Session = {
-  workspace: {
-    id: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-    name: "Flanker",
-    slug: "default",
-    status: "active",
-    default_timezone: "UTC",
-  },
   user: {
     id: "01ARZ3NDEKTSV4RRFFQ69G5FAW",
     display_name: "Local User",
     locale: "zh-CN",
     timezone: null,
   },
-  role: "owner",
   scopes: [
-    "workspace.read",
-    "workspace.todo.read",
-    "workspace.todo.write",
+    "system.read",
+    "todo.read",
+    "todo.write",
   ],
 };
 
 const alternateSession: Session = {
   ...session,
-  workspace: {
-    ...session.workspace,
+  user: {
+    ...session.user,
     id: "01ARZ3NDEKTSV4RRFFQ69G5FB1",
-    name: "Alternate",
+    display_name: "Alternate User",
   },
 };
 
 const todo: Todo = {
   id: "01ARZ3NDEKTSV4RRFFQ69G5FAX",
-  workspace_id: session.workspace.id,
   owner_user_id: null,
   title: "Ship M2",
   note: null,
@@ -96,7 +86,6 @@ function syncPage(
   const events = batches.flatMap((batch) =>
     (batch.event_ids ?? []).map((id) => ({
       id,
-      workspace_id: batch.workspace_id,
       topic: batch.topics[0] ?? "event",
       aggregate_type: batch.aggregate_type,
       aggregate_id: batch.aggregate_id,
@@ -110,7 +99,6 @@ function syncPage(
 
 function makeBatch(overrides: Partial<EventBatch> = {}): EventBatch {
   return {
-    workspace_id: session.workspace.id,
     aggregate_type: "todo",
     aggregate_id: todo.id,
     todo_id: todo.id,
@@ -246,7 +234,7 @@ describe("WailsWorkbenchClient", () => {
     ]);
   });
 
-  it("loads the session, invokes Todo methods, and sends server-derived workspace plus idempotency key", async () => {
+  it("loads the session, invokes Todo methods, and sends idempotency key", async () => {
     const harness = createHarness((request) => {
       if (request.capability === "session.get") {
         return envelope(request.request_id, session);
@@ -259,7 +247,7 @@ describe("WailsWorkbenchClient", () => {
     const client = new WailsWorkbenchClient({ bridge: harness.bridge, retryDelayMs: 0 });
 
     const loaded = await client.session();
-    expect(loaded.workspace.id).toBe(session.workspace.id);
+    expect(loaded.user.id).toBe(session.user.id);
     expect(client.connectionState).toEqual({ status: "ready", session });
 
     const created = await client.createTodo(
@@ -271,7 +259,6 @@ describe("WailsWorkbenchClient", () => {
     const request = harness.requests.find((item) => item.capability === "todo.create");
     expect(request).toBeDefined();
     expect(request?.request_id).toMatch(/^req_/);
-    expect(request?.workspace_id).toBe(session.workspace.id);
     expect(request?.idempotency_key).toBe("idem-client-1");
     expect(request?.input).toEqual({ title: "Ship M2" });
     expect(harness.requests.some((item) => item.capability === "system.events.sync")).toBe(false);
@@ -393,7 +380,7 @@ describe("WailsWorkbenchClient", () => {
     client.subscribe((batch) => received.push(batch));
 
     const loaded = await client.session();
-    expect(loaded.workspace.id).toBe(session.workspace.id);
+    expect(loaded.user.id).toBe(session.user.id);
     expect(client.connectionState.status).toBe("ready");
 
     const sessionRequests = harness.requests.filter((item) => item.capability === "session.get");
@@ -471,7 +458,6 @@ describe("WailsWorkbenchClient", () => {
           items: [
             {
               id: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
-              workspace_id: session.workspace.id,
               todo_id: todo.id,
               relation: "related",
               target_type: "conversation",
@@ -491,7 +477,6 @@ describe("WailsWorkbenchClient", () => {
           items: [
             {
               id: "01ARZ3NDEKTSV4RRFFQ69G5FB0",
-              workspace_id: session.workspace.id,
               name: "desktop",
               normalized_key: "desktop",
               revision: 1,
@@ -522,7 +507,6 @@ describe("WailsWorkbenchClient", () => {
     const targetID = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
     const tag = {
       id: tagID,
-      workspace_id: session.workspace.id,
       name: "desktop",
       normalized_key: "desktop",
       revision: 2,
@@ -614,7 +598,7 @@ describe("WailsWorkbenchClient", () => {
     expect(client.connectionState.status).toBe("offline");
 
     const loaded = await client.session();
-    expect(loaded.workspace.id).toBe(session.workspace.id);
+    expect(loaded.user.id).toBe(session.user.id);
     expect(client.connectionState).toEqual({ status: "ready", session });
     expect(syncAttempts).toBe(2);
   });
@@ -847,7 +831,7 @@ describe("WailsWorkbenchClient", () => {
 
       pending[1]?.resolve(envelope(pending[1].request.request_id, alternateSession));
       const loaded = await reconnect;
-      expect(loaded.workspace.id).toBe(alternateSession.workspace.id);
+      expect(loaded.user.id).toBe(alternateSession.user.id);
 
       if (settleOld === "resolve") {
         pending[0]?.resolve(envelope(pending[0].request.request_id, session));
@@ -858,7 +842,7 @@ describe("WailsWorkbenchClient", () => {
       expect(firstError).toBeInstanceOf(WorkbenchError);
       expect((firstError as WorkbenchError).code).toBe("cancelled");
       expect(client.connectionState).toEqual({ status: "ready", session: alternateSession });
-      expect((await client.session()).workspace.id).toBe(alternateSession.workspace.id);
+      expect((await client.session()).user.id).toBe(alternateSession.user.id);
     };
 
     await runCase("resolve");
@@ -907,11 +891,10 @@ describe("WailsWorkbenchClient", () => {
     expect(client.connectionState.status).toBe("ready");
   });
 
-  it("reconnect clears queued events from the old workspace", async () => {
+  it("reconnect clears queued events from the previous session", async () => {
     let sessionCalls = 0;
     const oldBatch = makeBatch({
-      workspace_id: session.workspace.id,
-      event_ids: ["old-workspace-event"],
+      event_ids: ["old-session-event"],
       cursor: "old-cursor",
     });
     let syncCalls = 0;
@@ -1020,10 +1003,9 @@ describe("WailsWorkbenchClient", () => {
     expect(client.connectionState).toEqual({ status: "ready", session: alternateSession });
   });
 
-  it("lists Todo activities through the workspace-scoped capability", async () => {
+  it("lists Todo activities through the Todo capability", async () => {
     const activity = {
       id: "01ARZ3NDEKTSV4RRFFQ69G5FAZ",
-      workspace_id: session.workspace.id,
       todo_id: todo.id,
       kind: "comment",
       actor_type: "user",
@@ -1050,19 +1032,18 @@ describe("WailsWorkbenchClient", () => {
     const request = harness.requests.find(
       (item) => item.capability === "todo.list_activities",
     );
-    expect(request?.workspace_id).toBe(session.workspace.id);
     expect(request?.input).toEqual({ todo_id: todo.id, limit: 25 });
     expect(request?.idempotency_key).toBeUndefined();
   });
 
-  it("uses workspace-scoped settings capabilities and the bridge clipboard", async () => {
+  it("uses global settings capabilities and the bridge clipboard", async () => {
     const feature = {
       id: "mcp_server",
       title: "MCP 服务",
       description: "主窗口打开时自动启动，关闭时自动停止。",
       enabled: false,
       status: "stopped",
-      api_key: "flk_test_workspace_key",
+      api_key: "flk_test_key",
       can_rotate_key: true,
     };
     const harness = createHarness((request) => {
@@ -1095,21 +1076,19 @@ describe("WailsWorkbenchClient", () => {
       ok: true,
       feature_id: "mcp_server",
     });
-    await client.copyText("flk_test_workspace_key");
+    await client.copyText("flk_test_key");
     await client.openExternalURL("https://example.com/docs");
 
     const settingsRequest = harness.requests.find(
       (request) => request.capability === "settings.get",
     );
-    expect(settingsRequest?.workspace_id).toBe(session.workspace.id);
     expect(settingsRequest?.input).toEqual({});
     const toggleRequest = harness.requests.find(
       (request) => request.capability === "settings.set_feature_enabled",
     );
-    expect(toggleRequest?.workspace_id).toBe(session.workspace.id);
     expect(toggleRequest?.input).toEqual({ feature_id: "mcp_server", enabled: true });
     expect(toggleRequest?.idempotency_key).toBeUndefined();
-    expect(copyText).toHaveBeenCalledWith("flk_test_workspace_key");
+    expect(copyText).toHaveBeenCalledWith("flk_test_key");
     expect(openExternalURL).toHaveBeenCalledWith("https://example.com/docs");
   });
 
@@ -1155,8 +1134,7 @@ describe("WailsWorkbenchClient", () => {
       }
       if (request.capability === "model.connection.sync_catalog") {
         return envelope(request.request_id, {
-          workspace_id: session.workspace.id,
-          connection_id: "connection_1",
+              connection_id: "connection_1",
           models: [{ id: "MiniMax-M3", name: "MiniMax M3" }],
           synced_at_ms: 1,
           revision: 1,
@@ -1183,12 +1161,10 @@ describe("WailsWorkbenchClient", () => {
     const syncRequest = harness.requests.find(
       (request) => request.capability === "model.connection.sync_catalog",
     );
-    expect(syncRequest?.workspace_id).toBe(session.workspace.id);
     expect(syncRequest?.input).toEqual({ connection_id: "connection_1" });
     const verifyRequest = harness.requests.find(
       (request) => request.capability === "model.binding.verify",
     );
-    expect(verifyRequest?.workspace_id).toBe(session.workspace.id);
     expect(verifyRequest?.input).toEqual({
       connection_id: "connection_1",
       model_binding_id: "binding_1",

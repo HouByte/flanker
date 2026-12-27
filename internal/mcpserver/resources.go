@@ -77,7 +77,6 @@ func (s *Server) readResource(
 	if !ok {
 		return nil, mcp.ResourceNotFoundError(rawURI)
 	}
-	workspaceID := grant.Principal.WorkspaceID()
 	if !grant.HasScope(capability.ScopeTodoRead) {
 		return nil, resourcePermissionError()
 	}
@@ -93,10 +92,10 @@ func (s *Server) readResource(
 		capabilityName = todo.CapabilityTodoGet
 		input = []byte(fmt.Sprintf(`{"todo_id":%q,"include_links":true}`, todoID.String()))
 	}
-	response := s.invoke(ctx, grant, mcpActorID(grant, req.ClientInfo()), capabilityName, workspaceID.String(), input, "")
+	response := s.invoke(ctx, grant, mcpActorID(grant, req.ClientInfo()), capabilityName, input, "")
 	if response.Error != nil {
 		switch response.Error.Code {
-		case gateway.CodeNotFound, gateway.CodeWorkspaceNotFound:
+		case gateway.CodeNotFound:
 			return nil, mcp.ResourceNotFoundError(rawURI)
 		case gateway.CodePermissionDenied, gateway.CodeActorNotAllowed:
 			return nil, resourcePermissionError()

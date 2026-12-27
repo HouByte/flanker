@@ -58,7 +58,6 @@ const catalog: ModelCatalog = {
 function binding(overrides: Partial<ModelBinding> = {}): ModelBinding {
   return {
     id: "binding_1",
-    workspace_id: "ws_1",
     connection_id: "connection_1",
     remote_model_id: "kimi-k3.2",
     display_name: "Kimi K3.2",
@@ -85,7 +84,6 @@ function binding(overrides: Partial<ModelBinding> = {}): ModelBinding {
 function connection(overrides: Partial<ModelConnection> = {}): ModelConnection {
   return {
     id: "connection_1",
-    workspace_id: "ws_1",
     provider_key: "kimi",
     variant_key: "cn",
     provider_name: "Kimi",
@@ -183,7 +181,6 @@ function createClient(options: FakeClientOptions = {}) {
       })),
     ];
     const cache = {
-      workspace_id: "ws_1",
       connection_id: input.connection_id,
       models,
       synced_at_ms: 1,

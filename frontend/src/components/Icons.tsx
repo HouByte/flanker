@@ -35,7 +35,7 @@ export type IconName =
   | "shield"
   | "database"
   | "user"
-  | "workspace"
+  | "layers"
   | "plus"
   | "minus"
   | "check"
@@ -223,7 +223,7 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M4.5 21a7.5 7.5 0 0 1 15 0" />
     </>
   ),
-  workspace: (
+  layers: (
     <>
       <path d="m12 3 9 5-9 5-9-5Z" />
       <path d="m3 12 9 5 9-5" />

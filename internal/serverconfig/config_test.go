@@ -20,7 +20,7 @@ func TestLoadServerConfig(t *testing.T) {
 	cfg, err := Load(lookup(map[string]string{
 		ServerAddrEnv:     "127.0.0.1:9000",
 		APIKeyEnv:         "flanker-test-key",
-		APIScopesEnv:      "workspace.todo.read, workspace.todo.write",
+		APIScopesEnv:      "todo.read, todo.write",
 		AllowedOriginsEnv: "https://Portal.Example.com, http://localhost:5173",
 	}))
 	if err != nil {
@@ -57,7 +57,7 @@ func TestLoadRejectsUnsafeOriginsAndScopes(t *testing.T) {
 		{APIKeyEnv: "token", AllowedOriginsEnv: "*"},
 		{APIKeyEnv: "token", AllowedOriginsEnv: "https://example.com/path"},
 		{APIKeyEnv: "token", AllowedOriginsEnv: "javascript:alert(1)"},
-		{APIKeyEnv: "token", APIScopesEnv: "workspace.unknown"},
+		{APIKeyEnv: "token", APIScopesEnv: "unknown"},
 		{APIKeyEnv: "token", ServerAddrEnv: "localhost"},
 		{APIKeyEnv: "has space"},
 	}

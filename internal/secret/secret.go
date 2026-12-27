@@ -18,7 +18,7 @@ import (
 
 // Store persists credentials and returns opaque references for them.
 type Store interface {
-	Put(ctx context.Context, workspaceID platform.ID, value string) (string, error)
+	Put(ctx context.Context, value string) (string, error)
 	Get(ctx context.Context, ref string) (string, error)
 	Delete(ctx context.Context, ref string) error
 	Has(ctx context.Context, ref string) (bool, error)
@@ -36,20 +36,17 @@ func NewMemoryStore() *MemoryStore {
 }
 
 // Put stores a credential and returns its opaque reference.
-func (s *MemoryStore) Put(ctx context.Context, workspaceID platform.ID, value string) (string, error) {
+func (s *MemoryStore) Put(ctx context.Context, value string) (string, error) {
 	if s == nil {
 		return "", errors.New("secret store is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if !workspaceID.Valid() {
-		return "", platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	if strings.TrimSpace(value) == "" {
 		return "", platform.NewValidation("credential", "required", "credential value is required")
 	}
-	ref, err := newReference(workspaceID)
+	ref, err := newReference()
 	if err != nil {
 		return "", err
 	}
@@ -103,10 +100,10 @@ func (s *MemoryStore) Has(ctx context.Context, ref string) (bool, error) {
 	return err == nil, err
 }
 
-func newReference(workspaceID platform.ID) (string, error) {
+func newReference() (string, error) {
 	buffer := make([]byte, 16)
 	if _, err := rand.Read(buffer); err != nil {
 		return "", platform.NewValidation("credential", "unavailable", "credential reference could not be generated")
 	}
-	return "secret:" + workspaceID.String() + ":" + hex.EncodeToString(buffer), nil
+	return "secret:" + hex.EncodeToString(buffer), nil
 }

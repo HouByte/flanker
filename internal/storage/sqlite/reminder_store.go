@@ -41,18 +41,17 @@ func (s *ReminderStore) Rebuild(ctx context.Context, now time.Time) (reminder.Re
 		result.Canceled = canceled
 
 		type candidate struct {
-			workspaceID platform.ID
-			todoID      platform.ID
-			remindAtMs  int64
+			todoID     platform.ID
+			remindAtMs int64
 		}
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT t.workspace_id, t.id, t.remind_at_ms
+			`SELECT t.id, t.remind_at_ms
 			 FROM todos t
 			 WHERE t.deleted_at_ms IS NULL
 			   AND t.remind_at_ms IS NOT NULL
 			   AND t.status NOT IN (?, ?)
-			 ORDER BY t.workspace_id, t.id`,
+			 ORDER BY t.id`,
 			string(todo.StatusDone),
 			string(todo.StatusCanceled),
 		)
@@ -61,16 +60,11 @@ func (s *ReminderStore) Rebuild(ctx context.Context, now time.Time) (reminder.Re
 		}
 		candidates := make([]candidate, 0)
 		for rows.Next() {
-			var workspaceRaw, todoRaw sql.NullString
+			var todoRaw sql.NullString
 			var remindAt sql.NullInt64
-			if err := rows.Scan(&workspaceRaw, &todoRaw, &remindAt); err != nil {
+			if err := rows.Scan(&todoRaw, &remindAt); err != nil {
 				_ = rows.Close()
 				return fault.Wrap(err, "scan Todo for reminder rebuild")
-			}
-			workspaceID, err := parseStoredID("workspace", workspaceRaw)
-			if err != nil {
-				_ = rows.Close()
-				return err
 			}
 			todoID, err := parseStoredID("todo", todoRaw)
 			if err != nil {
@@ -78,9 +72,8 @@ func (s *ReminderStore) Rebuild(ctx context.Context, now time.Time) (reminder.Re
 				return err
 			}
 			candidates = append(candidates, candidate{
-				workspaceID: workspaceID,
-				todoID:      todoID,
-				remindAtMs:  remindAt.Int64,
+				todoID:     todoID,
+				remindAtMs: remindAt.Int64,
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -92,7 +85,7 @@ func (s *ReminderStore) Rebuild(ctx context.Context, now time.Time) (reminder.Re
 		}
 
 		for _, item := range candidates {
-			if err := ensureReminderOccurrenceTx(ctx, tx, s.ids, item.workspaceID, item.todoID, item.remindAtMs, nowMs); err != nil {
+			if err := ensureReminderOccurrenceTx(ctx, tx, s.ids, item.todoID, item.remindAtMs, nowMs); err != nil {
 				return err
 			}
 		}
@@ -125,7 +118,6 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 
 	type candidate struct {
 		id           platform.ID
-		workspaceID  platform.ID
 		todoID       platform.ID
 		remindAtMs   int64
 		todoRevision platform.Revision
@@ -139,9 +131,9 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT r.id, r.workspace_id, r.todo_id, r.remind_at_ms, t.revision
+			`SELECT r.id, r.todo_id, r.remind_at_ms, t.revision
 			 FROM todo_reminders r
-			 JOIN todos t ON t.workspace_id = r.workspace_id AND t.id = r.todo_id
+			 JOIN todos t ON t.id = r.todo_id
 			 WHERE r.status = ?
 			   AND r.remind_at_ms <= ?
 			   AND t.deleted_at_ms IS NULL
@@ -160,18 +152,13 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 		}
 		candidates := make([]candidate, 0)
 		for rows.Next() {
-			var idRaw, workspaceRaw, todoRaw sql.NullString
+			var idRaw, todoRaw sql.NullString
 			var remindAt, revision sql.NullInt64
-			if err := rows.Scan(&idRaw, &workspaceRaw, &todoRaw, &remindAt, &revision); err != nil {
+			if err := rows.Scan(&idRaw, &todoRaw, &remindAt, &revision); err != nil {
 				_ = rows.Close()
 				return fault.Wrap(err, "scan due reminder")
 			}
 			id, err := parseStoredID("reminder", idRaw)
-			if err != nil {
-				_ = rows.Close()
-				return err
-			}
-			workspaceID, err := parseStoredID("workspace", workspaceRaw)
 			if err != nil {
 				_ = rows.Close()
 				return err
@@ -183,7 +170,6 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 			}
 			candidates = append(candidates, candidate{
 				id:           id,
-				workspaceID:  workspaceID,
 				todoID:       todoID,
 				remindAtMs:   remindAt.Int64,
 				todoRevision: platform.Revision(revision.Int64),
@@ -226,12 +212,10 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 			}
 			event, err := outbox.NewEvent(
 				eventID,
-				&item.workspaceID,
 				outbox.TopicReminderDue,
 				outbox.AggregateReminder,
 				item.id.String(),
 				outbox.ReminderDuePayload{
-					WorkspaceID:  item.workspaceID.String(),
 					ReminderID:   item.id.String(),
 					TodoID:       item.todoID.String(),
 					RemindAtMs:   item.remindAtMs,
@@ -259,7 +243,6 @@ func (s *ReminderStore) ScanDue(ctx context.Context, now time.Time, limit int) (
 			eventIDCopy := eventID
 			fired = append(fired, reminder.Occurrence{
 				ID:            item.id,
-				WorkspaceID:   item.workspaceID,
 				TodoID:        item.todoID,
 				RemindAt:      platform.TimeFromMillis(item.remindAtMs),
 				Status:        reminder.StatusFired,
@@ -283,8 +266,7 @@ func cancelStalePendingTx(ctx context.Context, tx *sql.Tx, nowMs int64) (int, er
 		 WHERE status = ?
 		   AND NOT EXISTS (
 		     SELECT 1 FROM todos t
-		     WHERE t.workspace_id = todo_reminders.workspace_id
-		       AND t.id = todo_reminders.todo_id
+		     WHERE t.id = todo_reminders.todo_id
 		       AND t.deleted_at_ms IS NULL
 		       AND t.remind_at_ms = todo_reminders.remind_at_ms
 		       AND t.status NOT IN (?, ?)
@@ -309,7 +291,7 @@ func ensureReminderOccurrenceTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	ids platform.Generator,
-	workspaceID, todoID platform.ID,
+	todoID platform.ID,
 	remindAtMs, nowMs int64,
 ) error {
 	var (
@@ -322,8 +304,7 @@ func ensureReminderOccurrenceTx(
 		ctx,
 		`SELECT id, status, fired_at_ms, outbox_event_id
 		 FROM todo_reminders
-		 WHERE workspace_id = ? AND todo_id = ? AND remind_at_ms = ?`,
-		workspaceID.String(),
+		 WHERE todo_id = ? AND remind_at_ms = ?`,
 		todoID.String(),
 		remindAtMs,
 	).Scan(&id, &status, &firedAt, &outboxEvent)
@@ -335,10 +316,9 @@ func ensureReminderOccurrenceTx(
 		_, err = tx.ExecContext(
 			ctx,
 			`INSERT INTO todo_reminders
-			 (id, workspace_id, todo_id, remind_at_ms, status, fired_at_ms, outbox_event_id, created_at_ms, updated_at_ms)
-			 VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+			 (id, todo_id, remind_at_ms, status, fired_at_ms, outbox_event_id, created_at_ms, updated_at_ms)
+			 VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)`,
 			reminderID.String(),
-			workspaceID.String(),
 			todoID.String(),
 			remindAtMs,
 			string(reminder.StatusPending),
@@ -379,10 +359,9 @@ func syncTodoReminderTx(ctx context.Context, tx *sql.Tx, ids platform.Generator,
 			ctx,
 			`UPDATE todo_reminders
 			 SET status = ?, updated_at_ms = ?
-			 WHERE workspace_id = ? AND todo_id = ? AND status = ?`,
+			 WHERE todo_id = ? AND status = ?`,
 			string(reminder.StatusCanceled),
 			nowMs,
-			item.WorkspaceID.String(),
 			item.ID.String(),
 			string(reminder.StatusPending),
 		); err != nil {
@@ -396,15 +375,14 @@ func syncTodoReminderTx(ctx context.Context, tx *sql.Tx, ids platform.Generator,
 		ctx,
 		`UPDATE todo_reminders
 		 SET status = ?, updated_at_ms = ?
-		 WHERE workspace_id = ? AND todo_id = ? AND status = ? AND remind_at_ms <> ?`,
+		 WHERE todo_id = ? AND status = ? AND remind_at_ms <> ?`,
 		string(reminder.StatusCanceled),
 		nowMs,
-		item.WorkspaceID.String(),
 		item.ID.String(),
 		string(reminder.StatusPending),
 		remindAtMs,
 	); err != nil {
 		return fault.Wrap(err, "cancel superseded Todo reminder")
 	}
-	return ensureReminderOccurrenceTx(ctx, tx, ids, item.WorkspaceID, item.ID, remindAtMs, nowMs)
+	return ensureReminderOccurrenceTx(ctx, tx, ids, item.ID, remindAtMs, nowMs)
 }

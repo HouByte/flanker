@@ -392,7 +392,7 @@ func Run(assets fs.FS) error {
 		if err != nil {
 			return fault.Wrap(err, "open local core")
 		}
-		if _, err := settingsService.EnsureKey(localCore.Principal()); err != nil {
+		if _, err := settingsService.EnsureKey(); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = localCore.Shutdown(closeCtx)
 			cancel()

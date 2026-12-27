@@ -120,55 +120,26 @@ func (e *testEnv) reopen() *testEnv {
 
 func (e *testEnv) newOtherPrincipal(slug string) identity.Principal {
 	e.t.Helper()
-	workspaceID := e.mustID()
 	userID := e.mustID()
 	now := platform.NormalizeTime(e.clock.Now())
 	nowMs := platform.UnixMillis(now)
 
 	err := e.db.WriteTx(context.Background(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(
-			context.Background(),
-			`INSERT INTO workspaces
-			 (id, name, slug, status, default_timezone, settings, revision, created_at_ms, updated_at_ms)
-			 VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?)`,
-			workspaceID.String(), "Workspace "+slug, slug, "active", "UTC", nowMs, nowMs,
-		); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(
-			context.Background(),
-			`INSERT INTO users
-			 (id, display_name, primary_email, email_key, timezone, locale, status, revision,
-			  created_at_ms, updated_at_ms, deleted_at_ms)
-			 VALUES (?, ?, NULL, NULL, NULL, ?, ?, 1, ?, ?, NULL)`,
-			userID.String(), "User "+slug, "zh-CN", "active", nowMs, nowMs,
-		); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(
 			context.Background(),
-			`INSERT INTO workspace_members
-			 (workspace_id, user_id, role, status, joined_at_ms, updated_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			workspaceID.String(), userID.String(), "owner", "active", nowMs, nowMs,
+			`INSERT INTO users
+			 (id, display_name, primary_email, email_key, timezone, locale, status, role, revision,
+			  created_at_ms, updated_at_ms, deleted_at_ms)
+			 VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, 1, ?, ?, NULL)`,
+			userID.String(), "User "+slug, "zh-CN", string(identity.UserActive), nowMs, nowMs,
 		)
 		return err
 	})
 	if err != nil {
-		e.t.Fatalf("insert second workspace: %v", err)
+		e.t.Fatalf("insert second user: %v", err)
 	}
 
 	return identity.Principal{
-		Workspace: identity.Workspace{
-			ID:              workspaceID,
-			Name:            "Workspace " + slug,
-			Slug:            slug,
-			Status:          identity.WorkspaceActive,
-			DefaultTimezone: "UTC",
-			Revision:        platform.InitialRevision,
-			CreatedAt:       now,
-			UpdatedAt:       now,
-		},
 		User: identity.User{
 			ID:          userID,
 			DisplayName: "User " + slug,
@@ -176,14 +147,6 @@ func (e *testEnv) newOtherPrincipal(slug string) identity.Principal {
 			Status:      identity.UserActive,
 			Revision:    platform.InitialRevision,
 			CreatedAt:   now,
-			UpdatedAt:   now,
-		},
-		Membership: identity.WorkspaceMember{
-			WorkspaceID: workspaceID,
-			UserID:      userID,
-			Role:        identity.RoleOwner,
-			Status:      identity.MemberActive,
-			JoinedAt:    now,
 			UpdatedAt:   now,
 		},
 		Actor: identity.Actor{Type: identity.ActorUser, ID: userID.String()},
@@ -199,9 +162,9 @@ func (e *testEnv) mustID() platform.ID {
 	return id
 }
 
-func (e *testEnv) events(workspaceID platform.ID, topic string) []outbox.Event {
+func (e *testEnv) events(topic string) []outbox.Event {
 	e.t.Helper()
-	events, err := e.outbox.List(context.Background(), workspaceID, topic)
+	events, err := e.outbox.List(context.Background(), topic)
 	if err != nil {
 		e.t.Fatalf("list outbox events: %v", err)
 	}
@@ -212,7 +175,7 @@ func (e *testEnv) activities(todoID platform.ID) []todo.Activity {
 	e.t.Helper()
 	rows, err := e.db.Reader().QueryContext(
 		context.Background(),
-		`SELECT id, workspace_id, todo_id, kind, actor_type, actor_id, body, data, created_at_ms
+		`SELECT id, todo_id, kind, actor_type, actor_id, body, data, created_at_ms
 		 FROM todo_activities WHERE todo_id = ? ORDER BY created_at_ms, id`,
 		todoID.String(),
 	)

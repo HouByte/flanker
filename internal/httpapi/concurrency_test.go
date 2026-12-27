@@ -27,12 +27,11 @@ type raceOutcome struct {
 
 func TestConcurrentCompleteAndUpdateHaveOneWinnerAcrossRESTMCPAndWails(t *testing.T) {
 	h := newTestHarness(t)
-	workspaceID := h.workspaceID.String()
-	base := "/flanker/api/v1/workspaces/" + workspaceID
+	base := "/flanker/api/v1"
 	session, _ := h.connectMCP(fullToken, "", nil)
 
 	created := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req-race-todo-create", WorkspaceID: workspaceID,
+		RequestID:  "req-race-todo-create",
 		Capability: todo.CapabilityTodoCreate, IdempotencyKey: "race-todo-create",
 		Input: json.RawMessage(`{"title":"并发竞争 Todo"}`),
 	})
@@ -100,10 +99,9 @@ func TestConcurrentCompleteAndUpdateHaveOneWinnerAcrossRESTMCPAndWails(t *testin
 				}
 				encodedInput, _ := json.Marshal(input)
 				envelope := h.core.InvokeJSON(context.Background(), mustRawJSON(t, gateway.Request{
-					RequestID:   requestID,
-					WorkspaceID: workspaceID,
-					Capability:  capabilityName,
-					Input:       encodedInput,
+					RequestID:  requestID,
+					Capability: capabilityName,
+					Input:      encodedInput,
 				}), requestID)
 				outcome := raceOutcome{surface: "wails"}
 				if envelope.Error == nil {
@@ -139,14 +137,14 @@ func TestConcurrentCompleteAndUpdateHaveOneWinnerAcrossRESTMCPAndWails(t *testin
 	}
 
 	finalTodo := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req-race-todo-final-read", WorkspaceID: workspaceID,
+		RequestID:  "req-race-todo-final-read",
 		Capability: todo.CapabilityTodoGet, Input: json.RawMessage(`{"todo_id":"` + created.ID + `"}`),
 	})
 	if finalTodo.Revision != 2 {
 		t.Fatalf("final revision = %d, want 2", finalTodo.Revision)
 	}
 	activities := invokeCore[todo.TodoActivityListDTO](t, h, gateway.Request{
-		RequestID: "req-race-todo-activities", WorkspaceID: workspaceID,
+		RequestID:  "req-race-todo-activities",
 		Capability: todo.CapabilityTodoListActivities,
 		Input:      json.RawMessage(`{"todo_id":"` + created.ID + `","limit":200}`),
 	})
@@ -160,33 +158,32 @@ func TestConcurrentCompleteAndUpdateHaveOneWinnerAcrossRESTMCPAndWails(t *testin
 	}
 	defer db.Close()
 	assertCount(t, db, `SELECT count(*) FROM capability_audit_logs WHERE target_id = ? AND capability IN ('todo.update', 'todo.complete')`, operations, created.ID)
-	assertCount(t, db, `SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND aggregate_id = ?`, 2, workspaceID, created.ID)
-	assertContiguousOutboxSequences(t, db, workspaceID)
+	assertCount(t, db, `SELECT count(*) FROM outbox_events WHERE aggregate_id = ?`, 2, created.ID)
+	assertContiguousOutboxSequences(t, db)
 }
 
 func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T) {
 	h := newTestHarness(t)
-	workspaceID := h.workspaceID.String()
-	base := "/flanker/api/v1/workspaces/" + workspaceID
+	base := "/flanker/api/v1"
 
 	alpha := invokeCore[todo.TagDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-alpha", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-alpha",
 		Capability: todo.CapabilityTodoCreateTag, Input: json.RawMessage(`{"name":"alpha"}`),
 	})
 	beta := invokeCore[todo.TagDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-beta", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-beta",
 		Capability: todo.CapabilityTodoCreateTag, Input: json.RawMessage(`{"name":"beta"}`),
 	})
 	gamma := invokeCore[todo.TagDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-gamma", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-gamma",
 		Capability: todo.CapabilityTodoCreateTag, Input: json.RawMessage(`{"name":"gamma"}`),
 	})
 	delta := invokeCore[todo.TagDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-delta", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-delta",
 		Capability: todo.CapabilityTodoCreateTag, Input: json.RawMessage(`{"name":"delta"}`),
 	})
 	epsilon := invokeCore[todo.TagDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-epsilon", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-epsilon",
 		Capability: todo.CapabilityTodoCreateTag, Input: json.RawMessage(`{"name":"epsilon"}`),
 	})
 	for _, tag := range []todo.TagDTO{alpha, beta, gamma, delta, epsilon} {
@@ -196,12 +193,12 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 	}
 
 	firstTodo := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-todo", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-todo",
 		Capability: todo.CapabilityTodoCreate, IdempotencyKey: "race-tag-todo",
 		Input: json.RawMessage(`{"title":"并发替换标签","tag_names":["alpha","beta"]}`),
 	})
 	secondTodo := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req-race-tag-second-todo", WorkspaceID: workspaceID,
+		RequestID:  "req-race-tag-second-todo",
 		Capability: todo.CapabilityTodoCreate, IdempotencyKey: "race-tag-second-todo",
 		Input: json.RawMessage(`{"title":"并发合并标签","tag_names":["delta","epsilon"]}`),
 	})
@@ -248,7 +245,7 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 				"tag_ids":           []string{candidate},
 			})
 			envelope := h.core.InvokeJSON(context.Background(), mustRawJSON(t, gateway.Request{
-				RequestID: requestID, WorkspaceID: workspaceID,
+				RequestID:  requestID,
 				Capability: todo.CapabilityTodoReplaceTags, Input: input,
 			}), requestID)
 			outcome := raceOutcome{surface: "wails_replace"}
@@ -299,7 +296,7 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 				"target_revision":  int64(delta.Revision),
 			})
 			envelope := h.core.InvokeJSON(context.Background(), mustRawJSON(t, gateway.Request{
-				RequestID: requestID, WorkspaceID: workspaceID,
+				RequestID:  requestID,
 				Capability: todo.CapabilityTodoMergeTags, Input: input,
 			}), requestID)
 			outcome := raceOutcome{surface: "wails_merge"}
@@ -350,7 +347,7 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 	}
 
 	firstDetail := invokeCore[todo.TodoDetailDTO](t, h, gateway.Request{
-		RequestID: "req-race-replace-detail", WorkspaceID: workspaceID,
+		RequestID:  "req-race-replace-detail",
 		Capability: todo.CapabilityTodoGet, Input: json.RawMessage(`{"todo_id":"` + firstTodo.ID + `","include_links":true}`),
 	})
 	if firstDetail.Revision != 2 || len(firstDetail.Tags) != 1 {
@@ -360,7 +357,7 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 		t.Fatalf("first Todo tag = %+v, want alpha or gamma", firstDetail.Tags[0])
 	}
 	firstActivities := invokeCore[todo.TodoActivityListDTO](t, h, gateway.Request{
-		RequestID: "req-race-replace-activities", WorkspaceID: workspaceID,
+		RequestID:  "req-race-replace-activities",
 		Capability: todo.CapabilityTodoListActivities,
 		Input:      json.RawMessage(`{"todo_id":"` + firstTodo.ID + `","limit":200}`),
 	})
@@ -369,7 +366,7 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 	}
 
 	secondDetail := invokeCore[todo.TodoDetailDTO](t, h, gateway.Request{
-		RequestID: "req-race-merge-detail", WorkspaceID: workspaceID,
+		RequestID:  "req-race-merge-detail",
 		Capability: todo.CapabilityTodoGet, Input: json.RawMessage(`{"todo_id":"` + secondTodo.ID + `"}`),
 	})
 	if len(secondDetail.Tags) != 1 || secondDetail.Tags[0].ID != delta.ID || secondDetail.Tags[0].Revision != delta.Revision.Next() {
@@ -386,9 +383,9 @@ func TestConcurrentTagReplacementAndMergeKeepOneWinnerAndEveryEvent(t *testing.T
 	defer db.Close()
 	assertCount(t, db, `SELECT count(*) FROM capability_audit_logs WHERE capability = 'todo.replace_tags'`, replaceOperations)
 	assertCount(t, db, `SELECT count(*) FROM capability_audit_logs WHERE capability = 'todo.merge_tags'`, mergeOperations)
-	assertCount(t, db, `SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND aggregate_id = ? AND topic = 'todo.tags-replaced'`, 1, workspaceID, firstTodo.ID)
-	assertCount(t, db, `SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND topic = 'tag.merged'`, 1, workspaceID)
-	assertContiguousOutboxSequences(t, db, workspaceID)
+	assertCount(t, db, `SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND topic = 'todo.tags-replaced'`, 1, firstTodo.ID)
+	assertCount(t, db, `SELECT count(*) FROM outbox_events WHERE topic = 'tag.merged'`, 1)
+	assertContiguousOutboxSequences(t, db)
 }
 
 func raceHTTP(url, method, token string, headers map[string]string, body any) (int, []byte, error) {
@@ -475,12 +472,11 @@ func assertCount(t *testing.T, db *sqlite.DB, query string, want int, args ...an
 	}
 }
 
-func assertContiguousOutboxSequences(t *testing.T, db *sqlite.DB, workspaceID string) {
+func assertContiguousOutboxSequences(t *testing.T, db *sqlite.DB) {
 	t.Helper()
 	rows, err := db.Reader().QueryContext(
 		context.Background(),
-		`SELECT sequence FROM outbox_events WHERE workspace_id = ? ORDER BY sequence`,
-		workspaceID,
+		`SELECT sequence FROM outbox_events ORDER BY sequence`,
 	)
 	if err != nil {
 		t.Fatalf("query outbox sequences: %v", err)

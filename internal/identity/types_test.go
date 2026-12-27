@@ -9,18 +9,12 @@ import (
 )
 
 func validPrincipal() Principal {
-	workspaceID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	userID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAW")
 	now := platform.NormalizeTime(time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC))
 	return Principal{
-		Workspace: Workspace{ID: workspaceID, Status: WorkspaceActive},
-		User:      User{ID: userID, Status: UserActive},
-		Membership: WorkspaceMember{
-			WorkspaceID: workspaceID,
-			UserID:      userID,
-			Role:        RoleOwner,
-			Status:      MemberActive,
-			JoinedAt:    now,
+		User: User{
+			ID: userID, DisplayName: "Local User", Locale: "zh-CN", Status: UserActive,
+			Revision: platform.InitialRevision, CreatedAt: now, UpdatedAt: now,
 		},
 		Actor: Actor{Type: ActorUser, ID: userID.String()},
 	}
@@ -32,7 +26,7 @@ func TestPrincipalValidation(t *testing.T) {
 		t.Fatalf("Validate() error = %v", err)
 	}
 
-	principal.Membership.Status = MemberRemoved
+	principal.User.Status = UserDisabled
 	if err := principal.Validate(); !errors.Is(err, platform.ErrValidation) {
 		t.Fatalf("Validate() error = %v, want validation error", err)
 	}

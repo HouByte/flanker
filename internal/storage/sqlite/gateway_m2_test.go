@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -30,7 +29,7 @@ type m2Harness struct {
 
 func newM2Harness(t *testing.T) *m2Harness {
 	t.Helper()
-	return wrapM2Harness(t, newTestEnv(t), gateway.OwnerScopeResolver{})
+	return wrapM2Harness(t, newTestEnv(t), gateway.LocalScopeResolver{})
 }
 
 func wrapM2Harness(t *testing.T, env *testEnv, resolver gateway.ScopeResolver) *m2Harness {
@@ -106,7 +105,6 @@ func createTodoViaGateway(t *testing.T, h *m2Harness, title, key string) todo.To
 	t.Helper()
 	response := invokeM2(t, h.gateway, h.principal, gateway.Request{
 		RequestID:      "req_create_" + strings.ReplaceAll(title, " ", "_"),
-		WorkspaceID:    h.principal.WorkspaceID().String(),
 		Capability:     todo.CapabilityTodoCreate,
 		Input:          inputJSON(t, map[string]any{"title": title}),
 		IdempotencyKey: key,
@@ -124,45 +122,41 @@ func queryInt(t *testing.T, env *testEnv, query string, args ...any) int {
 }
 
 type auditRow struct {
-	WorkspaceID string
-	Capability  string
-	TargetType  string
-	TargetID    string
-	ActorType   string
-	ActorID     string
-	Outcome     string
-	ErrorCode   string
-	Replayed    int
-	DurationMS  int64
+	Capability string
+	TargetType string
+	TargetID   string
+	ActorType  string
+	ActorID    string
+	Outcome    string
+	ErrorCode  string
+	Replayed   int
+	DurationMS int64
 }
 
 func auditForRequest(t *testing.T, env *testEnv, requestID string) auditRow {
 	t.Helper()
 	var row auditRow
-	var workspaceID sql.NullString
 	err := env.db.Reader().QueryRowContext(
 		context.Background(),
-		`SELECT workspace_id, capability, target_type, target_id, actor_type, actor_id, outcome,
+		`SELECT capability, target_type, target_id, actor_type, actor_id, outcome,
 		        error_code, replayed, duration_ms
 		 FROM capability_audit_logs WHERE request_id = ? ORDER BY created_at_ms DESC, id DESC LIMIT 1`,
 		requestID,
 	).Scan(
-		&workspaceID, &row.Capability, &row.TargetType, &row.TargetID, &row.ActorType,
+		&row.Capability, &row.TargetType, &row.TargetID, &row.ActorType,
 		&row.ActorID, &row.Outcome, &row.ErrorCode, &row.Replayed, &row.DurationMS,
 	)
 	if err != nil {
 		t.Fatalf("load audit row for %q: %v", requestID, err)
 	}
-	row.WorkspaceID = workspaceID.String
 	return row
 }
 
 func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 
 	capsResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_caps", WorkspaceID: workspaceID,
+		RequestID:  "req_caps",
 		Capability: "system.capabilities", Input: json.RawMessage(`{}`),
 	})
 	caps := decodeSuccess[gateway.CapabilitiesData](t, capsResponse)
@@ -213,12 +207,12 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 		RequestID: "req_session", Capability: "session.get", Input: json.RawMessage(`{}`),
 	})
 	session := decodeSuccess[gateway.SessionData](t, sessionResponse)
-	if session.Workspace.ID != workspaceID || session.Role != "owner" || len(session.Scopes) != len(capability.AllScopes()) {
+	if session.User.ID == "" || len(session.Scopes) != len(capability.AllScopes()) {
 		t.Fatalf("session = %+v", session)
 	}
 
 	listResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_empty_list", WorkspaceID: workspaceID,
+		RequestID:  "req_empty_list",
 		Capability: todo.CapabilityTodoList, Input: json.RawMessage(`{}`),
 	})
 	page := decodeSuccess[todo.TodoPageDTO](t, listResponse)
@@ -227,29 +221,16 @@ func TestM2GatewayDiscoversCapabilitiesAndSession(t *testing.T) {
 	}
 }
 
-func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
+func TestM2GatewayAuthorizationActorAndAudit(t *testing.T) {
 	ctx := context.Background()
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
-	other := h.newOtherPrincipal("other")
-
-	mismatchResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_mismatch", WorkspaceID: other.WorkspaceID().String(),
-		Capability: todo.CapabilityTodoList, Input: json.RawMessage(`{}`),
-	})
-	mustGatewayError(t, mismatchResponse, gateway.CodeWorkspaceNotFound)
-	mismatchAudit := auditForRequest(t, h.testEnv, "req_mismatch")
-	if mismatchAudit.Outcome != string(gateway.OutcomeDenied) || mismatchAudit.ErrorCode != gateway.CodeWorkspaceNotFound {
-		t.Fatalf("mismatch audit = %+v", mismatchAudit)
-	}
-
 	readOnly := wrapM2Harness(t, h.testEnv, gateway.StaticScopeResolver{
 		ScopesFor: func(identity.Principal) []capability.Scope {
 			return []capability.Scope{capability.ScopeTodoRead}
 		},
 	})
 	scopeResponse := invokeM2(t, readOnly.gateway, h.principal, gateway.Request{
-		RequestID: "req_scope_denied", WorkspaceID: workspaceID,
+		RequestID:  "req_scope_denied",
 		Capability: todo.CapabilityTodoCreate, Input: inputJSON(t, map[string]any{"title": "Denied"}),
 		IdempotencyKey: "scope-key",
 	})
@@ -265,13 +246,13 @@ func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
 		},
 	})
 	taggedCreate := invokeM2(t, writeOnly.gateway, h.principal, gateway.Request{
-		RequestID: "req_tagged_create_without_tag_scope", WorkspaceID: workspaceID,
+		RequestID:      "req_tagged_create_without_tag_scope",
 		Capability:     todo.CapabilityTodoCreate,
 		Input:          inputJSON(t, map[string]any{"title": "Tagged without tag scope", "tag_names": []string{"blocked-tag"}}),
 		IdempotencyKey: "tag-scope-create-key",
 	})
 	mustGatewayError(t, taggedCreate, gateway.CodePermissionDenied)
-	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM tags WHERE workspace_id = ? AND normalized_key = 'blocked-tag'`, workspaceID); got != 0 {
+	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM tags WHERE normalized_key = 'blocked-tag'`); got != 0 {
 		t.Fatalf("denied tagged create wrote %d tags", got)
 	}
 	lifecycleTodo, err := h.todoService.Create(ctx, h.principal, todo.CreateInput{Title: "Lifecycle scope"})
@@ -279,7 +260,7 @@ func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
 		t.Fatalf("create lifecycle Todo: %v", err)
 	}
 	bypassResponse := invokeM2(t, writeOnly.gateway, h.principal, gateway.Request{
-		RequestID: "req_update_complete_bypass", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoUpdate,
+		RequestID: "req_update_complete_bypass", Capability: todo.CapabilityTodoUpdate,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": lifecycleTodo.ID, "expected_revision": 1, "status": "done",
 		}),
@@ -293,44 +274,10 @@ func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
 		t.Fatalf("denied update changed Todo: %+v", afterBypass)
 	}
 
-	otherCreatedResponse := invokeM2(t, h.gateway, other, gateway.Request{
-		RequestID: "req_other_create", WorkspaceID: other.WorkspaceID().String(), Capability: todo.CapabilityTodoCreate,
-		Input: inputJSON(t, map[string]any{"title": "Other workspace private Todo"}), IdempotencyKey: "other-workspace-key",
-	})
-	otherTodo := decodeSuccess[todo.TodoDTO](t, otherCreatedResponse)
-	otherLink := decodeSuccess[todo.LinkResultDTO](t, invokeM2(t, h.gateway, other, gateway.Request{
-		RequestID: "req_other_link", WorkspaceID: other.WorkspaceID().String(), Capability: todo.CapabilityTodoLink,
-		Input: inputJSON(t, map[string]any{
-			"todo_id": otherTodo.ID, "expected_revision": 1, "relation": "related",
-			"target_type": "conversation", "target_id": "conv-other",
-		}),
-		IdempotencyKey: "other-link-key",
-	}))
-	crossWorkspaceLinks := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_cross_workspace_links", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoListLinks,
-		Input: inputJSON(t, map[string]any{"todo_id": otherTodo.ID}),
-	})
-	mustGatewayError(t, crossWorkspaceLinks, gateway.CodeNotFound)
-	crossWorkspaceUnlink := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_cross_workspace_unlink", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoUnlink,
-		Input: inputJSON(t, map[string]any{
-			"todo_id": otherTodo.ID, "link_id": otherLink.Link.ID, "expected_revision": 2,
-		}),
-	})
-	mustGatewayError(t, crossWorkspaceUnlink, gateway.CodeNotFound)
-	crossWorkspaceGet := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_cross_workspace_get", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
-		Input: inputJSON(t, map[string]any{"todo_id": otherTodo.ID}),
-	})
-	mustGatewayError(t, crossWorkspaceGet, gateway.CodeNotFound)
-	if strings.Contains(string(crossWorkspaceGet.Data), otherTodo.Title) {
-		t.Fatalf("cross-workspace response leaked Todo data: %s", crossWorkspaceGet.Data)
-	}
-
 	agent := h.principal
 	agent.Actor = identity.Actor{Type: identity.ActorAgent, ID: "agent-1"}
 	actorResponse := invokeM2(t, h.gateway, agent, gateway.Request{
-		RequestID: "req_actor_denied", WorkspaceID: workspaceID,
+		RequestID:  "req_actor_denied",
 		Capability: todo.CapabilityTodoComplete,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": h.mustID().String(), "expected_revision": 1,
@@ -343,9 +290,9 @@ func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
 	}
 
 	suspended := h.principal
-	suspended.Membership.Status = identity.MemberSuspended
+	suspended.User.Status = identity.UserDisabled
 	inactiveResponse := invokeM2(t, h.gateway, suspended, gateway.Request{
-		RequestID: "req_inactive", WorkspaceID: workspaceID,
+		RequestID:  "req_inactive",
 		Capability: todo.CapabilityTodoList, Input: json.RawMessage(`{}`),
 	})
 	mustGatewayError(t, inactiveResponse, gateway.CodeUnauthenticated)
@@ -355,7 +302,7 @@ func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
 	}
 
 	allowedResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_allowed_read", WorkspaceID: workspaceID,
+		RequestID:  "req_allowed_read",
 		Capability: todo.CapabilityTodoList, Input: json.RawMessage(`{}`),
 	})
 	_ = mustSuccess(t, allowedResponse)
@@ -389,10 +336,9 @@ func TestM2GatewayAuthorizationWorkspaceActorAndAudit(t *testing.T) {
 
 func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 
 	missingKey := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_missing_create_key", WorkspaceID: workspaceID,
+		RequestID:  "req_missing_create_key",
 		Capability: todo.CapabilityTodoCreate, Input: inputJSON(t, map[string]any{"title": "No key"}),
 	})
 	mustGatewayError(t, missingKey, gateway.CodeIdempotencyKeyRequired)
@@ -401,7 +347,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	createdResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_create", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreate,
+		RequestID: "req_create", Capability: todo.CapabilityTodoCreate,
 		Input: inputJSON(t, map[string]any{
 			"title": "Ship M2", "priority": "P1", "tag_names": []string{"alpha", "beta"},
 			"due_kind": "datetime", "due_at_ms": int64(1797900000000),
@@ -414,14 +360,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	getWithoutLinks := decodeSuccess[todo.TodoDetailDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_plain", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_plain", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "include_links": false}),
 	}))
 	if getWithoutLinks.ID != created.ID || getWithoutLinks.Links != nil {
 		t.Fatalf("plain get = %+v", getWithoutLinks)
 	}
 	getPlainRaw := mustSuccess(t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_plain_2", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_plain_2", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "include_links": false}),
 	}))
 	if strings.Contains(string(getPlainRaw), `"links"`) {
@@ -429,7 +375,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	getWithLinks := decodeSuccess[todo.TodoDetailDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_links", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_links", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "include_links": true}),
 	}))
 	if getWithLinks.Links == nil || len(*getWithLinks.Links) != 0 {
@@ -437,7 +383,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	list := decodeSuccess[todo.TodoPageDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_list_filtered", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoList,
+		RequestID: "req_list_filtered", Capability: todo.CapabilityTodoList,
 		Input: inputJSON(t, map[string]any{
 			"q": "Ship", "tags_all": []string{"alpha"}, "statuses": []string{"open"}, "limit": 10,
 		}),
@@ -447,7 +393,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	updated := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_update", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoUpdate,
+		RequestID: "req_update", Capability: todo.CapabilityTodoUpdate,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 1, "title": "Ship M2 faster", "note": "updated",
 		}),
@@ -457,7 +403,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	completed := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_complete", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoComplete,
+		RequestID: "req_complete", Capability: todo.CapabilityTodoComplete,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "expected_revision": 2}),
 	}))
 	if completed.Revision != 3 || completed.Status != "done" || completed.ClosedAtMs == nil {
@@ -465,18 +411,18 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	reopened := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_reopen", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoReopen,
+		RequestID: "req_reopen", Capability: todo.CapabilityTodoReopen,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "expected_revision": 3}),
 	}))
 	if reopened.Revision != 4 || reopened.Status != "open" || reopened.ClosedAtMs != nil {
 		t.Fatalf("reopened Todo = %+v", reopened)
 	}
 
-	outboxBeforeLink := queryInt(t, h.testEnv, `SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND aggregate_type = 'todo' AND aggregate_id = ?`, workspaceID, created.ID)
-	activityBeforeLink := queryInt(t, h.testEnv, `SELECT count(*) FROM todo_activities WHERE workspace_id = ? AND todo_id = ?`, workspaceID, created.ID)
+	outboxBeforeLink := queryInt(t, h.testEnv, `SELECT count(*) FROM outbox_events WHERE aggregate_type = 'todo' AND aggregate_id = ?`, created.ID)
+	activityBeforeLink := queryInt(t, h.testEnv, `SELECT count(*) FROM todo_activities WHERE todo_id = ?`, created.ID)
 
 	missingLinkKey := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_link_no_key", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoLink,
+		RequestID: "req_link_no_key", Capability: todo.CapabilityTodoLink,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 4, "relation": "related",
 			"target_type": "conversation", "target_id": "conv-1",
@@ -485,7 +431,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	mustGatewayError(t, missingLinkKey, gateway.CodeIdempotencyKeyRequired)
 
 	linkResult := decodeSuccess[todo.LinkResultDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_link", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoLink,
+		RequestID: "req_link", Capability: todo.CapabilityTodoLink,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 4, "relation": "related",
 			"target_type": "conversation", "target_id": "conv-1", "target_revision": 7,
@@ -504,14 +450,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM todo_activities WHERE todo_id = ? AND kind = ?`, created.ID, string(todo.ActivityLinkAdded)); got != 1 {
 		t.Fatalf("link_added activity count = %d, want 1", got)
 	}
-	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND aggregate_type = 'todo' AND aggregate_id = ?`, workspaceID, created.ID); got != outboxBeforeLink+1 {
+	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM outbox_events WHERE aggregate_type = 'todo' AND aggregate_id = ?`, created.ID); got != outboxBeforeLink+1 {
 		t.Fatalf("outbox count after link = %d, want %d", got, outboxBeforeLink+1)
 	}
 	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM todo_activities WHERE todo_id = ?`, created.ID); got != activityBeforeLink+1 {
 		t.Fatalf("activity count after link = %d, want %d", got, activityBeforeLink+1)
 	}
 	replayedLink := decodeSuccess[todo.LinkResultDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_link_replay", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoLink,
+		RequestID: "req_link_replay", Capability: todo.CapabilityTodoLink,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 4, "relation": "related",
 			"target_type": "conversation", "target_id": "conv-1", "target_revision": 7,
@@ -527,14 +473,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	detail := decodeSuccess[todo.TodoDetailDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_linked", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_linked", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "include_links": true}),
 	}))
 	if detail.Links == nil || len(*detail.Links) != 1 || (*detail.Links)[0].ID != linkResult.Link.ID {
 		t.Fatalf("linked detail = %+v", detail)
 	}
 	links := decodeSuccess[todo.LinkListDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_list_links", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoListLinks,
+		RequestID: "req_list_links", Capability: todo.CapabilityTodoListLinks,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID}),
 	}))
 	if len(links.Items) != 1 || links.Items[0].ID != linkResult.Link.ID {
@@ -542,7 +488,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	duplicateLink := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_duplicate_link", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoLink,
+		RequestID: "req_duplicate_link", Capability: todo.CapabilityTodoLink,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 5, "relation": "related",
 			"target_type": "conversation", "target_id": "conv-1",
@@ -556,7 +502,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	if got := queryInt(t, h.testEnv, `SELECT revision FROM todos WHERE id = ?`, created.ID); got != 5 {
 		t.Fatalf("revision after rejected duplicate link = %d, want 5", got)
 	}
-	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND aggregate_type = 'todo' AND aggregate_id = ?`, workspaceID, created.ID); got != outboxBeforeLink+1 {
+	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM outbox_events WHERE aggregate_type = 'todo' AND aggregate_id = ?`, created.ID); got != outboxBeforeLink+1 {
 		t.Fatalf("outbox changed after rejected duplicate link: %d", got)
 	}
 	if got := queryInt(t, h.testEnv, `SELECT count(*) FROM todo_activities WHERE todo_id = ?`, created.ID); got != activityBeforeLink+1 {
@@ -564,7 +510,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	staleLink := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_stale_link", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoLink,
+		RequestID: "req_stale_link", Capability: todo.CapabilityTodoLink,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 4, "relation": "blocked_by",
 			"target_type": "todo", "target_id": "other",
@@ -577,7 +523,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	unlinked := decodeSuccess[todo.UnlinkResultDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_unlink", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoUnlink,
+		RequestID: "req_unlink", Capability: todo.CapabilityTodoUnlink,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "link_id": linkResult.Link.ID, "expected_revision": 5,
 		}),
@@ -591,12 +537,12 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	missingActivityKey := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_activity_no_key", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoAddActivity,
+		RequestID: "req_activity_no_key", Capability: todo.CapabilityTodoAddActivity,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "expected_revision": 6, "body": "No key"}),
 	})
 	mustGatewayError(t, missingActivityKey, gateway.CodeIdempotencyKeyRequired)
 	activityResult := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_activity", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoAddActivity,
+		RequestID: "req_activity", Capability: todo.CapabilityTodoAddActivity,
 		Input:          inputJSON(t, map[string]any{"todo_id": created.ID, "expected_revision": 6, "body": "Looks good"}),
 		IdempotencyKey: "activity-key",
 	}))
@@ -607,7 +553,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 		t.Fatalf("comment activity count = %d", got)
 	}
 	replayedActivity := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_activity_replay", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoAddActivity,
+		RequestID: "req_activity_replay", Capability: todo.CapabilityTodoAddActivity,
 		Input:          inputJSON(t, map[string]any{"todo_id": created.ID, "expected_revision": 6, "body": "Looks good"}),
 		IdempotencyKey: "activity-key",
 	}))
@@ -619,14 +565,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	gamma := decodeSuccess[todo.TagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_create_tag", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreateTag,
+		RequestID: "req_create_tag", Capability: todo.CapabilityTodoCreateTag,
 		Input: inputJSON(t, map[string]any{"name": "gamma"}),
 	}))
 	if gamma.NormalizedKey != "gamma" {
 		t.Fatalf("created tag = %+v", gamma)
 	}
 	replaced := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_replace_tags", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoReplaceTags,
+		RequestID: "req_replace_tags", Capability: todo.CapabilityTodoReplaceTags,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 7, "tag_ids": []string{gamma.ID},
 		}),
@@ -635,14 +581,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 		t.Fatalf("replace tags = %+v", replaced)
 	}
 	searched := decodeSuccess[todo.TagListDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_search_tags", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoSearchTags,
+		RequestID: "req_search_tags", Capability: todo.CapabilityTodoSearchTags,
 		Input: inputJSON(t, map[string]any{"q": "gam", "limit": 10}),
 	}))
 	if len(searched.Items) != 1 || searched.Items[0].ID != gamma.ID {
 		t.Fatalf("tag search = %+v", searched)
 	}
 	renamed := decodeSuccess[todo.TagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_rename_tag", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoRenameTag,
+		RequestID: "req_rename_tag", Capability: todo.CapabilityTodoRenameTag,
 		Input: inputJSON(t, map[string]any{"tag_id": gamma.ID, "expected_revision": 1, "name": "Gamma Renamed"}),
 	}))
 	if renamed.Name != "Gamma Renamed" || renamed.NormalizedKey != "gamma renamed" || renamed.Revision != 2 {
@@ -650,11 +596,11 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	delta := decodeSuccess[todo.TagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_create_delta", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreateTag,
+		RequestID: "req_create_delta", Capability: todo.CapabilityTodoCreateTag,
 		Input: inputJSON(t, map[string]any{"name": "delta"}),
 	}))
 	replacedAgain := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_replace_tags_delta", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoReplaceTags,
+		RequestID: "req_replace_tags_delta", Capability: todo.CapabilityTodoReplaceTags,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 8, "tag_ids": []string{delta.ID},
 		}),
@@ -663,7 +609,7 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 		t.Fatalf("second replace tags revision = %d, want 9", replacedAgain.Revision)
 	}
 	mergeResult := decodeSuccess[todo.MergeTagsDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_merge_tags", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoMergeTags,
+		RequestID: "req_merge_tags", Capability: todo.CapabilityTodoMergeTags,
 		Input: inputJSON(t, map[string]any{
 			"source_ids":       []string{delta.ID},
 			"source_revisions": map[string]int{delta.ID: 1},
@@ -676,21 +622,21 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 		t.Fatalf("merge result = %+v", mergeResult)
 	}
 	afterMerge := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_after_merge", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_after_merge", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID}),
 	}))
 	if len(afterMerge.Tags) != 1 || afterMerge.Tags[0].ID != gamma.ID || afterMerge.Revision != 9 {
 		t.Fatalf("Todo after tag merge = %+v", afterMerge)
 	}
 	deletedTag := decodeSuccess[todo.DeleteTagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_delete_tag", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoDeleteTag,
+		RequestID: "req_delete_tag", Capability: todo.CapabilityTodoDeleteTag,
 		Input: inputJSON(t, map[string]any{"tag_id": gamma.ID, "expected_revision": 3}),
 	}))
 	if !deletedTag.Deleted || deletedTag.TagID != gamma.ID {
 		t.Fatalf("delete tag = %+v", deletedTag)
 	}
 	afterDeleteTag := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_after_delete_tag", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_after_delete_tag", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID}),
 	}))
 	if len(afterDeleteTag.Tags) != 0 || afterDeleteTag.Revision != 9 {
@@ -698,14 +644,14 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 	}
 
 	deletedTodo := decodeSuccess[todo.DeleteTodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_delete_todo", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoDelete,
+		RequestID: "req_delete_todo", Capability: todo.CapabilityTodoDelete,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID, "expected_revision": 9}),
 	}))
 	if !deletedTodo.Deleted || deletedTodo.Revision != 10 {
 		t.Fatalf("delete Todo = %+v", deletedTodo)
 	}
 	missingTodo := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_get_deleted", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoGet,
+		RequestID: "req_get_deleted", Capability: todo.CapabilityTodoGet,
 		Input: inputJSON(t, map[string]any{"todo_id": created.ID}),
 	})
 	mustGatewayError(t, missingTodo, gateway.CodeNotFound)
@@ -713,14 +659,13 @@ func TestM2TodoAndTagCapabilitiesEndToEnd(t *testing.T) {
 
 func TestM2GatewayIdempotencyReplayConflictConcurrencyRetentionAndHashes(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 	rawKey := "super-secret-idempotency-key"
 
-	firstRaw := fmt.Sprintf(`{"request_id":"req_idem_1","workspace_id":%q,"capability":"todo.create","idempotency_key":%q,"input":{"title":"Replay","priority":"P2"}}`, workspaceID, rawKey)
+	firstRaw := fmt.Sprintf(`{"request_id":"req_idem_1","capability":"todo.create","idempotency_key":%q,"input":{"title":"Replay","priority":"P2"}}`, rawKey)
 	first := h.gateway.InvokeJSON(context.Background(), h.principal, []byte(firstRaw), "req_idem_1")
 	firstTodo := decodeSuccess[todo.TodoDTO](t, first)
 
-	secondRaw := fmt.Sprintf(`{"request_id":"req_idem_2","workspace_id":%q,"capability":"todo.create","idempotency_key":%q,"input":{"priority":"P2","title":"Replay"}}`, workspaceID, rawKey)
+	secondRaw := fmt.Sprintf(`{"request_id":"req_idem_2","capability":"todo.create","idempotency_key":%q,"input":{"priority":"P2","title":"Replay"}}`, rawKey)
 	second := h.gateway.InvokeJSON(context.Background(), h.principal, []byte(secondRaw), "req_idem_2")
 	secondTodo := decodeSuccess[todo.TodoDTO](t, second)
 	if secondTodo.ID != firstTodo.ID {
@@ -734,7 +679,7 @@ func TestM2GatewayIdempotencyReplayConflictConcurrencyRetentionAndHashes(t *test
 		t.Fatalf("replay created %d Todos, want 1", got)
 	}
 
-	conflictRaw := fmt.Sprintf(`{"request_id":"req_idem_conflict","workspace_id":%q,"capability":"todo.create","idempotency_key":%q,"input":{"title":"Different"}}`, workspaceID, rawKey)
+	conflictRaw := fmt.Sprintf(`{"request_id":"req_idem_conflict","capability":"todo.create","idempotency_key":%q,"input":{"title":"Different"}}`, rawKey)
 	conflict := h.gateway.InvokeJSON(context.Background(), h.principal, []byte(conflictRaw), "req_idem_conflict")
 	mustGatewayError(t, conflict, gateway.CodeIdempotencyConflict)
 
@@ -758,7 +703,6 @@ func TestM2GatewayIdempotencyReplayConflictConcurrencyRetentionAndHashes(t *test
 			defer wg.Done()
 			request := gateway.Request{
 				RequestID:      fmt.Sprintf("req_concurrent_%d", index),
-				WorkspaceID:    workspaceID,
 				Capability:     todo.CapabilityTodoCreate,
 				Input:          inputJSON(t, map[string]any{"title": "Concurrent"}),
 				IdempotencyKey: "concurrent-key",
@@ -789,7 +733,6 @@ func TestM2GatewayIdempotencyReplayConflictConcurrencyRetentionAndHashes(t *test
 
 	expireRequest := gateway.Request{
 		RequestID:      "req_expire_1",
-		WorkspaceID:    workspaceID,
 		Capability:     todo.CapabilityTodoCreate,
 		Input:          inputJSON(t, map[string]any{"title": "Expiring"}),
 		IdempotencyKey: "expiring-key",
@@ -808,10 +751,8 @@ func TestM2GatewayIdempotencyReplayConflictConcurrencyRetentionAndHashes(t *test
 
 func TestM2GatewayIdempotencyPersistsAcrossRestart(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 	request := gateway.Request{
 		RequestID:      "req_restart_1",
-		WorkspaceID:    workspaceID,
 		Capability:     todo.CapabilityTodoCreate,
 		Input:          inputJSON(t, map[string]any{"title": "Persisted idempotency"}),
 		IdempotencyKey: "restart-key",
@@ -819,7 +760,7 @@ func TestM2GatewayIdempotencyPersistsAcrossRestart(t *testing.T) {
 	created := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, request))
 
 	reopened := h.reopen()
-	restarted := wrapM2Harness(t, reopened, gateway.OwnerScopeResolver{})
+	restarted := wrapM2Harness(t, reopened, gateway.LocalScopeResolver{})
 	request.RequestID = "req_restart_2"
 	replayed := decodeSuccess[todo.TodoDTO](t, invokeM2(t, restarted.gateway, restarted.principal, request))
 	if replayed.ID != created.ID {
@@ -832,10 +773,9 @@ func TestM2GatewayIdempotencyPersistsAcrossRestart(t *testing.T) {
 
 func TestM2GatewayUnknownFieldsAndStableErrorCodes(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 
 	unknownInput := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_unknown_input", WorkspaceID: workspaceID,
+		RequestID:      "req_unknown_input",
 		Capability:     todo.CapabilityTodoCreate,
 		Input:          inputJSON(t, map[string]any{"title": "Unknown field", "mystery": true}),
 		IdempotencyKey: "unknown-input-key",
@@ -845,7 +785,7 @@ func TestM2GatewayUnknownFieldsAndStableErrorCodes(t *testing.T) {
 		t.Fatalf("unknown input error = %+v", validation)
 	}
 
-	raw := []byte(`{"request_id":"req_unknown_top","workspace_id":"` + workspaceID + `","capability":"todo.list","input":{},"scopes":["workspace.todo.complete"]}`)
+	raw := []byte(`{"request_id":"req_unknown_top","workspace_id":"legacy","capability":"todo.list","input":{},"scopes":["todo.complete"]}`)
 	topLevel := h.gateway.InvokeJSON(context.Background(), h.principal, raw, "req_unknown_top")
 	if topLevel.Error == nil || topLevel.Error.Code != gateway.CodeInvalidRequest {
 		t.Fatalf("top-level unknown field error = %+v", topLevel.Error)
@@ -856,15 +796,15 @@ func TestM2GatewayUnknownFieldsAndStableErrorCodes(t *testing.T) {
 
 	createTodoViaGateway(t, h, "Tag conflict base", "tag-conflict-base")
 	firstTag := decodeSuccess[todo.TagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_tag_one", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreateTag,
+		RequestID: "req_tag_one", Capability: todo.CapabilityTodoCreateTag,
 		Input: inputJSON(t, map[string]any{"name": "First"}),
 	}))
 	_ = decodeSuccess[todo.TagDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_tag_two", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreateTag,
+		RequestID: "req_tag_two", Capability: todo.CapabilityTodoCreateTag,
 		Input: inputJSON(t, map[string]any{"name": "Second"}),
 	}))
 	tagConflict := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_tag_rename_conflict", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoRenameTag,
+		RequestID: "req_tag_rename_conflict", Capability: todo.CapabilityTodoRenameTag,
 		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "expected_revision": firstTag.Revision, "name": "Second"}),
 	})
 	conflictErr := mustGatewayError(t, tagConflict, gateway.CodeConflict)
@@ -873,14 +813,14 @@ func TestM2GatewayUnknownFieldsAndStableErrorCodes(t *testing.T) {
 	}
 
 	staleRename := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_stale_tag_rename", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoRenameTag,
+		RequestID: "req_stale_tag_rename", Capability: todo.CapabilityTodoRenameTag,
 		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "expected_revision": 99, "name": "Stale"}),
 	})
 	if err := mustGatewayError(t, staleRename, gateway.CodeRevisionConflict); err.CurrentRevision == nil || *err.CurrentRevision != 1 {
 		t.Fatalf("stale tag rename error = %+v", err)
 	}
 	staleDelete := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_stale_tag_delete", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoDeleteTag,
+		RequestID: "req_stale_tag_delete", Capability: todo.CapabilityTodoDeleteTag,
 		Input: inputJSON(t, map[string]any{"tag_id": firstTag.ID, "expected_revision": 99}),
 	})
 	if err := mustGatewayError(t, staleDelete, gateway.CodeRevisionConflict); err.CurrentRevision == nil || *err.CurrentRevision != 1 {
@@ -888,20 +828,20 @@ func TestM2GatewayUnknownFieldsAndStableErrorCodes(t *testing.T) {
 	}
 
 	invalidSort := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_bad_sort", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoList,
+		RequestID: "req_bad_sort", Capability: todo.CapabilityTodoList,
 		Input: inputJSON(t, map[string]any{"sort": "title:asc"}),
 	})
 	mustGatewayError(t, invalidSort, gateway.CodeInvalidSort)
 
 	badCursor := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_bad_cursor", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoList,
+		RequestID: "req_bad_cursor", Capability: todo.CapabilityTodoList,
 		Input: inputJSON(t, map[string]any{"cursor": "not-a-cursor"}),
 	})
 	mustGatewayError(t, badCursor, gateway.CodeInvalidCursor)
 
 }
 
-func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
+func TestBaselineMigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	env := newTestEnv(t)
 	for _, name := range []string{
 		"capability_idempotency", "capability_audit_logs", "ui_event_consumers",
@@ -912,13 +852,11 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	}
 	for _, name := range []string{
 		"ix_capability_idempotency_expires",
-		"ix_capability_audit_workspace_created",
+		"ix_capability_audit_created",
 		"ix_capability_audit_request",
 		"ix_capability_audit_outcome",
 		"ix_ui_event_consumers_updated",
-		"ux_outbox_workspace_sequence",
-		"ux_outbox_global_sequence",
-		"ix_outbox_pending_workspace_sequence",
+		"ix_outbox_pending",
 	} {
 		if got := queryInt(t, env, `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name); got != 1 {
 			t.Fatalf("gateway index %s count = %d, want 1", name, got)
@@ -928,8 +866,8 @@ func TestM2MigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
 		t.Fatalf("read latest migration version: %v", err)
 	}
-	if latest != 10 {
-		t.Fatalf("latest migration version = %d, want 10", latest)
+	if latest != 1 {
+		t.Fatalf("latest migration version = %d, want 1", latest)
 	}
 }
 
@@ -959,14 +897,14 @@ func TestM2GatewayWorksOnSingleConnectionMemorySQLite(t *testing.T) {
 	statusLabelService := todo.NewStatusLabelService(todos, ids, clock)
 	defs := todo.CapabilityDefinitions(todoService, tagService, links, statusLabelService)
 	gw, err := gateway.New(defs, NewGatewayStore(db), gateway.Options{
-		Clock: clock, IDs: ids, Scopes: gateway.OwnerScopeResolver{}, Events: NewOutboxStore(db),
+		Clock: clock, IDs: ids, Scopes: gateway.LocalScopeResolver{}, Events: NewOutboxStore(db),
 	})
 	if err != nil {
 		t.Fatalf("gateway.New() error = %v", err)
 	}
 
 	createRequest := gateway.Request{
-		RequestID: "req_memory_create", WorkspaceID: principal.WorkspaceID().String(),
+		RequestID:  "req_memory_create",
 		Capability: todo.CapabilityTodoCreate, Input: json.RawMessage(`{"title":"Memory gateway"}`),
 		IdempotencyKey: "memory-key",
 	}
@@ -974,7 +912,7 @@ func TestM2GatewayWorksOnSingleConnectionMemorySQLite(t *testing.T) {
 	created := decodeSuccess[todo.TodoDTO](t, gw.InvokeJSON(ctx, principal, encoded, createRequest.RequestID))
 
 	getRequest := gateway.Request{
-		RequestID: "req_memory_get", WorkspaceID: principal.WorkspaceID().String(),
+		RequestID:  "req_memory_get",
 		Capability: todo.CapabilityTodoGet, Input: inputJSON(t, map[string]any{"todo_id": created.ID}),
 	}
 	encoded, _ = json.Marshal(getRequest)
@@ -984,170 +922,11 @@ func TestM2GatewayWorksOnSingleConnectionMemorySQLite(t *testing.T) {
 	}
 }
 
-func TestM2MigrationUpgradesExistingM1Database(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "upgrade.db"))
-	if err != nil {
-		t.Fatalf("Open() error = %v", err)
-	}
-	defer db.Close()
-	migrations, err := loadMigrations()
-	if err != nil {
-		t.Fatalf("loadMigrations() error = %v", err)
-	}
-	if len(migrations) < 5 {
-		t.Fatalf("embedded migrations = %d, want at least 5", len(migrations))
-	}
-	if err := migrateSet(ctx, db, migrations[:1], time.Now); err != nil {
-		t.Fatalf("migrateSet(M1) error = %v", err)
-	}
-	if err := Migrate(ctx, db); err != nil {
-		t.Fatalf("Migrate(upgrade) error = %v", err)
-	}
-	rows, err := db.Reader().QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		t.Fatalf("query migration versions: %v", err)
-	}
-	defer rows.Close()
-	versions := []int{}
-	for rows.Next() {
-		var version int
-		if err := rows.Scan(&version); err != nil {
-			t.Fatalf("scan migration version: %v", err)
-		}
-		versions = append(versions, version)
-	}
-	if len(versions) != 10 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 || versions[7] != 8 || versions[8] != 9 || versions[9] != 10 {
-		t.Fatalf("migration versions after upgrade = %v, want [1 2 3 4 5 6 7 8 9 10]", versions)
-	}
-	for _, table := range []string{"capability_idempotency", "capability_audit_logs", "ui_event_consumers"} {
-		if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table); got != 1 {
-			t.Fatalf("table %s count after upgrade = %d, want 1", table, got)
-		}
-	}
-}
-
-func TestM3MigrationUpgradesEarlyM2Database(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "early-m2-upgrade.db"))
-	if err != nil {
-		t.Fatalf("Open() error = %v", err)
-	}
-	defer db.Close()
-	migrations, err := loadMigrations()
-	if err != nil {
-		t.Fatalf("loadMigrations() error = %v", err)
-	}
-	if len(migrations) < 3 {
-		t.Fatalf("embedded migrations = %d, want at least 3", len(migrations))
-	}
-	if err := migrateSet(ctx, db, migrations[:2], time.Now); err != nil {
-		t.Fatalf("migrateSet(early M2) error = %v", err)
-	}
-	if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ui_event_consumers'`); got != 0 {
-		t.Fatalf("early M2 migration unexpectedly created ui_event_consumers: %d", got)
-	}
-	if err := Migrate(ctx, db); err != nil {
-		t.Fatalf("Migrate(early M2 -> latest) error = %v", err)
-	}
-	if got := queryInt(t, &testEnv{db: db}, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ui_event_consumers'`); got != 1 {
-		t.Fatalf("ui_event_consumers count after M3 = %d, want 1", got)
-	}
-	rows, err := db.Reader().QueryContext(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		t.Fatalf("query upgrade versions: %v", err)
-	}
-	defer rows.Close()
-	versions := []int{}
-	for rows.Next() {
-		var version int
-		if err := rows.Scan(&version); err != nil {
-			t.Fatalf("scan upgrade version: %v", err)
-		}
-		versions = append(versions, version)
-	}
-	if len(versions) != 10 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 || versions[5] != 6 || versions[6] != 7 || versions[7] != 8 || versions[8] != 9 || versions[9] != 10 {
-		t.Fatalf("upgrade versions = %v, want [1 2 3 4 5 6 7 8 9 10]", versions)
-	}
-	columns := map[string]bool{}
-	columnRows, err := db.Reader().QueryContext(ctx, `PRAGMA table_info(ui_event_consumers)`)
-	if err != nil {
-		t.Fatalf("pragma ui_event_consumers: %v", err)
-	}
-	defer columnRows.Close()
-	for columnRows.Next() {
-		var cid, notNull, pk int
-		var name, columnType string
-		var defaultValue sql.NullString
-		if err := columnRows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
-			t.Fatalf("scan ui_event_consumers column: %v", err)
-		}
-		columns[name] = true
-	}
-	if !columns["last_sequence"] || columns["last_occurred_at_ms"] || columns["last_event_id"] {
-		t.Fatalf("ui_event_consumers columns = %v, want last_sequence-only cursor state", columns)
-	}
-}
-
-func TestTagRevisionMigrationBackfillsExistingTags(t *testing.T) {
-	ctx := context.Background()
-	db, err := Open(ctx, filepath.Join(t.TempDir(), "tag-revision-upgrade.db"))
-	if err != nil {
-		t.Fatalf("Open() error = %v", err)
-	}
-	defer db.Close()
-	migrations, err := loadMigrations()
-	if err != nil {
-		t.Fatalf("loadMigrations() error = %v", err)
-	}
-	if len(migrations) < 5 {
-		t.Fatalf("embedded migrations = %d, want at least 5", len(migrations))
-	}
-	if err := migrateSet(ctx, db, migrations[:3], time.Now); err != nil {
-		t.Fatalf("migrateSet(pre-revision) error = %v", err)
-	}
-
-	clock := newTestClock()
-	ids := platform.NewULIDGeneratorWith(clock.Now, rand.Reader)
-	principal, err := identity.NewBootstrapper(NewIdentityStore(db), ids, clock).Run(ctx)
-	if err != nil {
-		t.Fatalf("bootstrap pre-revision database: %v", err)
-	}
-	tagID, err := ids.NewID()
-	if err != nil {
-		t.Fatalf("generate tag ID: %v", err)
-	}
-	nowMs := platform.UnixMillis(clock.Now())
-	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO tags (id, workspace_id, name, normalized_key, created_at_ms, updated_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			tagID.String(), principal.WorkspaceID().String(), "Legacy", "legacy", nowMs, nowMs,
-		)
-		return err
-	}); err != nil {
-		t.Fatalf("insert pre-revision tag: %v", err)
-	}
-
-	if err := Migrate(ctx, db); err != nil {
-		t.Fatalf("Migrate() upgrade error = %v", err)
-	}
-	var revision platform.Revision
-	if err := db.Reader().QueryRowContext(ctx, `SELECT revision FROM tags WHERE id = ?`, tagID.String()).Scan(&revision); err != nil {
-		t.Fatalf("read backfilled tag revision: %v", err)
-	}
-	if revision != platform.InitialRevision {
-		t.Fatalf("backfilled tag revision = %d, want %d", revision, platform.InitialRevision)
-	}
-}
-
 func TestM2GatewayTodoUpdateClearsNullableFields(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 	remindAt := platform.UnixMillis(h.clock.Now().Add(time.Hour))
 	created := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_nullable_create", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoCreate,
+		RequestID: "req_nullable_create", Capability: todo.CapabilityTodoCreate,
 		Input: inputJSON(t, map[string]any{
 			"title": "Clearable fields", "note": "note", "priority": "P2", "remind_at_ms": remindAt,
 		}),
@@ -1158,7 +937,7 @@ func TestM2GatewayTodoUpdateClearsNullableFields(t *testing.T) {
 	}
 
 	updated := decodeSuccess[todo.TodoDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID: "req_nullable_update", WorkspaceID: workspaceID, Capability: todo.CapabilityTodoUpdate,
+		RequestID: "req_nullable_update", Capability: todo.CapabilityTodoUpdate,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID, "expected_revision": 1,
 			"note": nil, "priority": nil, "remind_at_ms": nil,

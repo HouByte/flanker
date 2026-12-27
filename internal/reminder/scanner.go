@@ -22,7 +22,6 @@ const (
 // Occurrence is one derived reminder occurrence for a Todo remind_at_ms.
 type Occurrence struct {
 	ID            platform.ID
-	WorkspaceID   platform.ID
 	TodoID        platform.ID
 	RemindAt      time.Time
 	Status        Status

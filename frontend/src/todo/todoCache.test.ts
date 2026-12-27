@@ -9,7 +9,6 @@ import {
 
 const tag: Tag = {
   id: "tag_1",
-  workspace_id: "ws_1",
   name: "Design",
   normalized_key: "design",
   category: null,
@@ -22,7 +21,6 @@ const tag: Tag = {
 
 const todo: Todo = {
   id: "todo_1",
-  workspace_id: "ws_1",
   owner_user_id: null,
   title: "Cached Todo",
   note: null,
@@ -50,7 +48,7 @@ const todo: Todo = {
 };
 
 describe("Todo read cache", () => {
-  it("round-trips workspace and user scoped cache snapshots", () => {
+  it("round-trips user scoped cache snapshots", () => {
     const storage = window.localStorage;
     writeTodoCache(
       {
@@ -59,26 +57,23 @@ describe("Todo read cache", () => {
         todos: [todo],
         tags: [tag],
       },
-      "ws_1",
       "user_1",
       storage,
     );
 
-    expect(todoCacheKey("ws_1", "user_1")).not.toBe(todoCacheKey("ws_1", "user_2"));
-    expect(readTodoCache("ws_1", "user_1", storage)).toEqual({
+    expect(todoCacheKey("user_1")).not.toBe(todoCacheKey("user_2"));
+    expect(readTodoCache("user_1", storage)).toEqual({
       version: TODO_CACHE_VERSION,
-      workspace_id: "ws_1",
       user_id: "user_1",
       saved_at_ms: 2000,
       incomplete_count: 1,
       todos: [todo],
       tags: [tag],
     });
-    expect(readTodoCache("ws_1", "user_2", storage)).toBeNull();
-    expect(readTodoCache("ws_2", "user_1", storage)).toBeNull();
+    expect(readTodoCache("user_2", storage)).toBeNull();
   });
 
-  it("rejects nested Todos and tags from another workspace", () => {
+  it("rejects payloads owned by another user", () => {
     const storage = window.localStorage;
     writeTodoCache(
       {
@@ -87,42 +82,28 @@ describe("Todo read cache", () => {
         todos: [todo],
         tags: [tag],
       },
-      "ws_1",
       "user_1",
       storage,
     );
-    const key = todoCacheKey("ws_1", "user_1");
+    const key = todoCacheKey("user_1");
     const original = JSON.parse(storage.getItem(key) ?? "{}") as Record<string, unknown>;
 
-    const nestedTodo = structuredClone(original);
-    ((nestedTodo.todos as Array<Record<string, unknown>>)[0]!).workspace_id = "ws_other";
-    storage.setItem(key, JSON.stringify(nestedTodo));
-    expect(readTodoCache("ws_1", "user_1", storage)).toBeNull();
-
-    const nestedTodoTag = structuredClone(original);
-    const todoTags = (nestedTodoTag.todos as Array<{ tags: Array<Record<string, unknown>> }>)[0]!
-      .tags;
-    todoTags[0]!.workspace_id = "ws_other";
-    storage.setItem(key, JSON.stringify(nestedTodoTag));
-    expect(readTodoCache("ws_1", "user_1", storage)).toBeNull();
-
-    const topLevelTag = structuredClone(original);
-    ((topLevelTag.tags as Array<Record<string, unknown>>)[0]!).workspace_id = "ws_other";
-    storage.setItem(key, JSON.stringify(topLevelTag));
-    expect(readTodoCache("ws_1", "user_1", storage)).toBeNull();
+    const foreign = structuredClone(original);
+    foreign.user_id = "user_other";
+    storage.setItem(key, JSON.stringify(foreign));
+    expect(readTodoCache("user_1", storage)).toBeNull();
   });
 
-  it("rejects corrupt, stale-schema, or cross-workspace payloads", () => {
+  it("rejects corrupt and stale-schema payloads", () => {
     const storage = window.localStorage;
-    const key = todoCacheKey("ws_1", "user_1");
+    const key = todoCacheKey("user_1");
     storage.setItem(key, "{not json");
-    expect(readTodoCache("ws_1", "user_1", storage)).toBeNull();
+    expect(readTodoCache("user_1", storage)).toBeNull();
 
     storage.setItem(
       key,
       JSON.stringify({
         version: 99,
-        workspace_id: "ws_1",
         user_id: "user_1",
         saved_at_ms: 2000,
         incomplete_count: 1,
@@ -130,20 +111,19 @@ describe("Todo read cache", () => {
         tags: [tag],
       }),
     );
-    expect(readTodoCache("ws_1", "user_1", storage)).toBeNull();
+    expect(readTodoCache("user_1", storage)).toBeNull();
 
     storage.setItem(
       key,
       JSON.stringify({
         version: TODO_CACHE_VERSION,
-        workspace_id: "ws_other",
         user_id: "user_1",
         saved_at_ms: 2000,
         incomplete_count: 1,
-        todos: [todo],
+        todos: [{ ...todo, id: 42 }],
         tags: [tag],
       }),
     );
-    expect(readTodoCache("ws_1", "user_1", storage)).toBeNull();
+    expect(readTodoCache("user_1", storage)).toBeNull();
   });
 });

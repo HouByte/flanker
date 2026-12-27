@@ -2,7 +2,6 @@
   "request_id": "req_01MAF81AJ6ZAZGFZDQJ3HP8GK6",
   "data": {
     "id": "01MAF81AJ7S4HZVPD6EZW6RCC7",
-    "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
     "owner_user_id": null,
     "title": "整理 MCP 权限范围",
     "note": "确认 REST 与 MCP 复用同一能力网关。",
@@ -29,7 +28,6 @@
     "tags": [
       {
         "id": "01MAF81AJ7S4HZVPD6EVS2D32Z",
-        "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
         "name": "flanker",
         "normalized_key": "flanker",
         "category": null,
@@ -41,7 +39,6 @@
       },
       {
         "id": "01MAF81AJ7S4HZVPD6EVS2D32Y",
-        "workspace_id": "01MAF80VE013ZTY8ERQ03ED5QR",
         "name": "api",
         "normalized_key": "api",
         "category": null,

@@ -44,7 +44,6 @@ import { todoCacheKey, writeTodoCache } from "./todoCache";
 import { epochDayFromParts } from "./todoPresentation";
 
 const NOW = Date.UTC(2026, 11, 22, 0, 0, 0);
-const WORKSPACE_ID = "ws_test";
 const USER_ID = "user_test";
 const DEFAULT_STATUS_LABELS: Record<Todo["status"], string> = {
   open: "未开始",
@@ -56,26 +55,18 @@ const DEFAULT_STATUS_LABELS: Record<Todo["status"], string> = {
 };
 
 const session: Session = {
-  workspace: {
-    id: WORKSPACE_ID,
-    name: "测试工作空间",
-    slug: "test",
-    status: "active",
-    default_timezone: "Asia/Shanghai",
-  },
   user: {
     id: USER_ID,
     display_name: "林测试",
     locale: "zh-CN",
     timezone: "Asia/Shanghai",
   },
-  role: "owner",
   scopes: [
-    "workspace.todo.read",
-    "workspace.todo.write",
-    "workspace.todo.complete",
-    "workspace.tag.read",
-    "workspace.tag.write",
+    "todo.read",
+    "todo.write",
+    "todo.complete",
+    "tag.read",
+    "tag.write",
   ],
 };
 
@@ -83,7 +74,6 @@ function makeTag(overrides: Partial<Tag> & { id: string; name: string }): Tag {
   const key = overrides.name.normalize("NFKC").toLowerCase();
   return {
     id: overrides.id,
-    workspace_id: WORKSPACE_ID,
     name: overrides.name,
     normalized_key: overrides.normalized_key ?? key,
     category: overrides.category ?? null,
@@ -98,7 +88,6 @@ function makeTag(overrides: Partial<Tag> & { id: string; name: string }): Tag {
 function makeTodo(overrides: Partial<Todo> & { id: string }): Todo {
   return {
     id: overrides.id,
-    workspace_id: WORKSPACE_ID,
     owner_user_id: null,
     title: overrides.title ?? overrides.id,
     note: overrides.note ?? null,
@@ -131,7 +120,6 @@ function makeActivity(
 ): TodoActivity {
   return {
     id: overrides.id,
-    workspace_id: WORKSPACE_ID,
     todo_id: overrides.todo_id,
     kind: overrides.kind ?? "created",
     actor_type: overrides.actor_type ?? "user",
@@ -488,7 +476,6 @@ function createHarness(options: HarnessOptions = {}) {
       }
       const link: TodoLink = {
         id: nextId("link"),
-        workspace_id: WORKSPACE_ID,
         todo_id: todo.id,
         relation: input.relation,
         target_type: input.target_type,
@@ -698,7 +685,6 @@ function createHarness(options: HarnessOptions = {}) {
     createStatusLabel: async (input: CreateStatusLabelInput): Promise<StatusLabel> => {
       const item: StatusLabel = {
         id: nextId("status"),
-        workspace_id: WORKSPACE_ID,
         name: input.name,
         normalized_key: input.name.toLowerCase(),
         bucket: input.bucket,
@@ -842,7 +828,6 @@ function createHarness(options: HarnessOptions = {}) {
       eventSequence += 1;
       const todoId = overrides.todo_id;
       const batch: EventBatch = {
-        workspace_id: WORKSPACE_ID,
         aggregate_type: "todo",
         aggregate_id: todoId ?? "aggregate",
         todo_id: todoId,
@@ -1052,7 +1037,7 @@ describe("Todo workbench", () => {
     }
   });
 
-  it("opens workspace-ordered tag suggestions from # in quick create and attaches them to the new Todo", async () => {
+  it("opens ordered tag suggestions from # in quick create and attaches them to the new Todo", async () => {
     const zeta = makeTag({ id: "tag_zeta", name: "Zeta" });
     const alpha = makeTag({ id: "tag_alpha", name: "Alpha" });
     const beta = makeTag({ id: "tag_beta", name: "Beta" });
@@ -1284,7 +1269,7 @@ describe("Todo workbench", () => {
     }
   });
 
-  it("groups Todos by calendar day in the workspace timezone and collapses completed items", async () => {
+  it("groups Todos by calendar day in the local timezone and collapses completed items", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     const today = epochDayFromParts(2026, 12, 22);
     const harness = createHarness({
@@ -1427,7 +1412,6 @@ describe("Todo workbench", () => {
     });
     const link: TodoLink = {
       id: "link_1",
-      workspace_id: WORKSPACE_ID,
       todo_id: todo.id,
       relation: "related",
       target_type: "knowledge_document",
@@ -1557,7 +1541,6 @@ describe("Todo workbench", () => {
     const multiple = makeTodo({ id: "todo_multiple", title: "多个链接任务" });
     const makeLink = (id: string, todoId: string, targetId: string, label: string | null): TodoLink => ({
       id,
-      workspace_id: WORKSPACE_ID,
       todo_id: todoId,
       relation: "related",
       target_type: "url",
@@ -1615,7 +1598,6 @@ describe("Todo workbench", () => {
     const todo = makeTodo({ id: "todo_web", title: "查看设计规范", revision: 1 });
     const existingLink: TodoLink = {
       id: "link_existing",
-      workspace_id: WORKSPACE_ID,
       todo_id: todo.id,
       relation: "related",
       target_type: "url",
@@ -2002,10 +1984,9 @@ describe("Todo workbench", () => {
         todos: [cachedTodo],
         tags: [cachedTag],
       },
-      WORKSPACE_ID,
       USER_ID,
     );
-    expect(window.localStorage.getItem(todoCacheKey(WORKSPACE_ID, USER_ID))).not.toBeNull();
+    expect(window.localStorage.getItem(todoCacheKey(USER_ID))).not.toBeNull();
     const error = new WorkbenchError("bridge_unavailable", "offline", { retryable: true });
     const harness = createHarness({
       todos: [makeTodo({ id: "todo_fresh", title: "Fresh server todo" })],
@@ -2176,7 +2157,7 @@ describe("Todo workbench", () => {
     }
   });
 
-  it("subscribes to scoped workspace events, refreshes affected data, surfaces reminders, and refetches after reconnect", async () => {
+  it("subscribes to domain events, refreshes affected data, surfaces reminders, and refetches after reconnect", async () => {
     const design = makeTag({ id: "tag_design", name: "设计" });
     const todoA = makeTodo({ id: "todo_event_a", title: "Task A", tags: [design] });
     const todoB = makeTodo({ id: "todo_event_b", title: "Task B" });
@@ -3090,7 +3071,6 @@ describe("Todo workbench", () => {
   it("creates, renames, selects, and deletes custom Todo status labels", async () => {
     const external: StatusLabel = {
       id: "status_external",
-      workspace_id: WORKSPACE_ID,
       name: "等外部确认",
       normalized_key: "等外部确认",
       bucket: "waiting",

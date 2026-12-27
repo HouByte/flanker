@@ -23,7 +23,7 @@ const (
 	// FeatureMCPServer is the local MCP service toggle.
 	FeatureMCPServer = "mcp_server"
 
-	stateVersion   = 1
+	stateVersion   = 2
 	settingsFile   = "settings.json"
 	apiKeyPrefix   = "flk_"
 	apiKeyBytes    = 32
@@ -53,8 +53,8 @@ type RuntimeInfo struct {
 type Runtime interface {
 	Start(ctx context.Context, principal identity.Principal, featureID, apiKey string) (RuntimeInfo, error)
 	Stop(ctx context.Context, featureID string) error
-	UpdateKey(ctx context.Context, workspaceID platform.ID, featureID, oldKey, newKey string) error
-	Status(workspaceID platform.ID, featureID string) RuntimeInfo
+	UpdateKey(ctx context.Context, featureID, oldKey, newKey string) error
+	Status(featureID string) RuntimeInfo
 	Endpoint(featureID string) string
 }
 
@@ -71,7 +71,7 @@ type FeatureView struct {
 	Error        string        `json:"error,omitempty"`
 }
 
-// Snapshot is the current settings view for one Workspace.
+// Snapshot is the current settings view.
 type Snapshot struct {
 	Features []FeatureView `json:"features"`
 }
@@ -99,12 +99,12 @@ var featureCatalog = []featureDefinition{
 }
 
 type persistedState struct {
-	Version  int               `json:"version"`
-	Features map[string]bool   `json:"features"`
-	APIKeys  map[string]string `json:"api_keys,omitempty"`
+	Version  int             `json:"version"`
+	Features map[string]bool `json:"features"`
+	APIKey   string          `json:"api_key,omitempty"`
 }
 
-// Service owns local feature settings and workspace API keys.
+// Service owns local feature settings and the local API key.
 type Service struct {
 	mu       sync.Mutex
 	path     string
@@ -154,18 +154,14 @@ func (s *Service) AttachRuntime(featureID string, runtime Runtime) error {
 	return nil
 }
 
-// EnsureKey returns the workspace API key, generating and persisting one if needed.
-func (s *Service) EnsureKey(principal identity.Principal) (string, error) {
+// EnsureKey returns the local API key, generating and persisting one if needed.
+func (s *Service) EnsureKey() (string, error) {
 	if s == nil {
 		return "", errors.New("settings service is nil")
 	}
-	workspaceID := principal.WorkspaceID()
-	if !workspaceID.Valid() {
-		return "", platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ensureKeyLocked(workspaceID)
+	return s.ensureKeyLocked()
 }
 
 // Initialize starts all persisted enabled features for the local principal.
@@ -178,7 +174,7 @@ func (s *Service) Initialize(ctx context.Context, principal identity.Principal) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.ensureKeyLocked(principal.WorkspaceID()); err != nil {
+	if _, err := s.ensureKeyLocked(); err != nil {
 		return err
 	}
 	var failures []error
@@ -216,8 +212,8 @@ func (s *Service) Close(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// Snapshot returns the current Workspace settings view.
-func (s *Service) Snapshot(workspaceID platform.ID) Snapshot {
+// Snapshot returns the current settings view.
+func (s *Service) Snapshot() Snapshot {
 	if s == nil {
 		return Snapshot{Features: []FeatureView{}}
 	}
@@ -235,13 +231,13 @@ func (s *Service) Snapshot(workspaceID platform.ID) Snapshot {
 			CanRotateKey: definition.managesKey && enabled,
 		}
 		if definition.managesKey && enabled {
-			view.APIKey = s.state.APIKeys[workspaceID.String()]
+			view.APIKey = s.state.APIKey
 		}
 		if enabled {
 			if runtime := s.runtimes[definition.id]; runtime != nil {
 				view.Endpoint = runtime.Endpoint(definition.id)
 			}
-			status, endpoint, message := s.statusLocked(workspaceID, definition.id)
+			status, endpoint, message := s.statusLocked(definition.id)
 			view.Status = status
 			if endpoint != "" {
 				view.Endpoint = endpoint
@@ -272,12 +268,11 @@ func (s *Service) SetFeatureEnabled(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	workspaceID := principal.WorkspaceID()
-	if _, err := s.ensureKeyLocked(workspaceID); err != nil {
+	if _, err := s.ensureKeyLocked(); err != nil {
 		return err
 	}
 	if enabled {
-		if s.state.Features[featureID] && s.statusLockedValue(workspaceID, featureID) == FeatureRunning {
+		if s.state.Features[featureID] && s.statusLockedValue(featureID) == FeatureRunning {
 			return nil
 		}
 		if err := s.startFeatureLocked(ctx, principal, definition); err != nil {
@@ -296,11 +291,11 @@ func (s *Service) SetFeatureEnabled(
 			return err
 		}
 	}
-	delete(s.errors, errorKey(workspaceID, featureID))
+	delete(s.errors, featureID)
 	return s.persistFeatureLocked(featureID, false)
 }
 
-// RotateFeatureKey generates and activates a new API key for one workspace feature.
+// RotateFeatureKey generates and activates a new API key for one local feature.
 func (s *Service) RotateFeatureKey(
 	ctx context.Context,
 	principal identity.Principal,
@@ -321,8 +316,7 @@ func (s *Service) RotateFeatureKey(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	workspaceID := principal.WorkspaceID()
-	oldKey, err := s.ensureKeyLocked(workspaceID)
+	oldKey, err := s.ensureKeyLocked()
 	if err != nil {
 		return err
 	}
@@ -332,18 +326,18 @@ func (s *Service) RotateFeatureKey(
 	}
 	if s.state.Features[featureID] {
 		if runtime := s.runtimes[featureID]; runtime != nil {
-			if err := runtime.UpdateKey(ctx, workspaceID, featureID, oldKey, newKey); err != nil {
+			if err := runtime.UpdateKey(ctx, featureID, oldKey, newKey); err != nil {
 				return err
 			}
 		}
 	}
-	previous := s.state.APIKeys[workspaceID.String()]
-	s.state.APIKeys[workspaceID.String()] = newKey
+	previous := s.state.APIKey
+	s.state.APIKey = newKey
 	if err := saveState(s.path, s.state); err != nil {
-		s.state.APIKeys[workspaceID.String()] = previous
+		s.state.APIKey = previous
 		if s.state.Features[featureID] {
 			if runtime := s.runtimes[featureID]; runtime != nil {
-				_ = runtime.UpdateKey(ctx, workspaceID, featureID, newKey, oldKey)
+				_ = runtime.UpdateKey(ctx, featureID, newKey, oldKey)
 			}
 		}
 		return err
@@ -352,12 +346,11 @@ func (s *Service) RotateFeatureKey(
 }
 
 func (s *Service) startFeatureLocked(ctx context.Context, principal identity.Principal, definition featureDefinition) error {
-	workspaceID := principal.WorkspaceID()
-	key := s.state.APIKeys[workspaceID.String()]
+	key := s.state.APIKey
 	runtime := s.runtimes[definition.id]
 	if runtime == nil {
 		message := "local feature runtime is unavailable"
-		s.errors[errorKey(workspaceID, definition.id)] = message
+		s.errors[definition.id] = message
 		return errors.New(message)
 	}
 	info, err := runtime.Start(ctx, principal, definition.id, key)
@@ -367,23 +360,23 @@ func (s *Service) startFeatureLocked(ctx context.Context, principal identity.Pri
 		if message == "" {
 			message = "local feature could not start"
 		}
-		s.errors[errorKey(workspaceID, definition.id)] = message
-		s.logger.Error("local feature start failed", "feature_id", definition.id, "workspace_id", workspaceID.String(), "error", err)
+		s.errors[definition.id] = message
+		s.logger.Error("local feature start failed", "feature_id", definition.id, "error", err)
 		return platform.NewValidation("enabled", "start_failed", message)
 	}
-	delete(s.errors, errorKey(workspaceID, definition.id))
+	delete(s.errors, definition.id)
 	return nil
 }
 
-func (s *Service) statusLocked(workspaceID platform.ID, featureID string) (FeatureStatus, string, string) {
-	if message := s.errors[errorKey(workspaceID, featureID)]; message != "" {
+func (s *Service) statusLocked(featureID string) (FeatureStatus, string, string) {
+	if message := s.errors[featureID]; message != "" {
 		return FeatureError, "", message
 	}
 	runtime := s.runtimes[featureID]
 	if runtime == nil {
 		return FeatureError, "", "local feature runtime is unavailable"
 	}
-	info := runtime.Status(workspaceID, featureID)
+	info := runtime.Status(featureID)
 	if info.Status == "" {
 		info.Status = FeatureStopped
 	}
@@ -393,8 +386,8 @@ func (s *Service) statusLocked(workspaceID platform.ID, featureID string) (Featu
 	return info.Status, info.Endpoint, info.Error
 }
 
-func (s *Service) statusLockedValue(workspaceID platform.ID, featureID string) FeatureStatus {
-	status, _, _ := s.statusLocked(workspaceID, featureID)
+func (s *Service) statusLockedValue(featureID string) FeatureStatus {
+	status, _, _ := s.statusLocked(featureID)
 	return status
 }
 
@@ -412,18 +405,17 @@ func (s *Service) persistFeatureLocked(featureID string, enabled bool) error {
 	return nil
 }
 
-func (s *Service) ensureKeyLocked(workspaceID platform.ID) (string, error) {
-	key := s.state.APIKeys[workspaceID.String()]
-	if validStoredKey(key) {
-		return key, nil
+func (s *Service) ensureKeyLocked() (string, error) {
+	if validStoredKey(s.state.APIKey) {
+		return s.state.APIKey, nil
 	}
 	generated, err := generateAPIKey()
 	if err != nil {
 		return "", err
 	}
-	s.state.APIKeys[workspaceID.String()] = generated
+	s.state.APIKey = generated
 	if err := saveState(s.path, s.state); err != nil {
-		delete(s.state.APIKeys, workspaceID.String())
+		s.state.APIKey = ""
 		return "", err
 	}
 	return generated, nil
@@ -436,10 +428,6 @@ func findFeature(featureID string) (featureDefinition, bool) {
 		}
 	}
 	return featureDefinition{}, false
-}
-
-func errorKey(workspaceID platform.ID, featureID string) string {
-	return workspaceID.String() + ":" + featureID
 }
 
 func generateAPIKey() (string, error) {
@@ -466,7 +454,6 @@ func defaultState() persistedState {
 	return persistedState{
 		Version:  stateVersion,
 		Features: make(map[string]bool),
-		APIKeys:  make(map[string]string),
 	}
 }
 
@@ -483,25 +470,33 @@ func loadState(path string) (persistedState, error) {
 			return persistedState{}, fmt.Errorf("secure settings file: %w", err)
 		}
 	}
-	var state persistedState
-	if err := json.Unmarshal(raw, &state); err != nil {
+	var decoded struct {
+		Version  int               `json:"version"`
+		Features map[string]bool   `json:"features"`
+		APIKey   string            `json:"api_key"`
+		APIKeys  map[string]string `json:"api_keys"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return persistedState{}, fmt.Errorf("decode settings: %w", err)
 	}
-	if state.Version != stateVersion {
-		return persistedState{}, fmt.Errorf("unsupported settings version %d", state.Version)
+	if decoded.Version != 1 && decoded.Version != stateVersion {
+		return persistedState{}, fmt.Errorf("unsupported settings version %d", decoded.Version)
 	}
-	if state.Features == nil {
-		state.Features = make(map[string]bool)
+	if decoded.Features == nil {
+		decoded.Features = make(map[string]bool)
 	}
-	if state.APIKeys == nil {
-		state.APIKeys = make(map[string]string)
+	if decoded.APIKey != "" && !validStoredKey(decoded.APIKey) {
+		return persistedState{}, errors.New("settings contain an invalid API key")
 	}
-	for workspaceID, key := range state.APIKeys {
-		if !platform.ID(workspaceID).Valid() || !validStoredKey(key) {
-			return persistedState{}, errors.New("settings contain an invalid API key entry")
+	if decoded.APIKey == "" && len(decoded.APIKeys) > 0 {
+		for _, key := range decoded.APIKeys {
+			if validStoredKey(key) {
+				decoded.APIKey = key
+				break
+			}
 		}
 	}
-	return state, nil
+	return persistedState{Version: stateVersion, Features: decoded.Features, APIKey: decoded.APIKey}, nil
 }
 
 func saveState(path string, state persistedState) error {

@@ -47,68 +47,58 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 func (s *Server) pollOnce(ctx context.Context) (bool, error) {
-	serversByWorkspace := s.serversByWorkspace()
-	if len(serversByWorkspace) == 0 {
+	servers := s.serversSnapshot()
+	if len(servers) == 0 {
 		return false, nil
 	}
-	workspaces := make([]platform.ID, 0, len(serversByWorkspace))
-	for workspaceID := range serversByWorkspace {
-		workspaces = append(workspaces, workspaceID)
-	}
-	sort.Slice(workspaces, func(i, j int) bool { return workspaces[i] < workspaces[j] })
-
-	drained := false
-	for _, workspaceID := range workspaces {
-		cursor, initialized := s.workspaceCursor(workspaceID)
-		if !initialized {
-			latest, err := s.events.LatestSequence(ctx, workspaceID)
-			if err != nil {
-				return drained, err
-			}
-			s.setWorkspaceCursor(workspaceID, latest)
-			continue
-		}
-		events, err := s.events.ListEventsAfter(ctx, workspaceID, cursor, defaultNotifyBatch)
+	cursor, initialized := s.eventCursor()
+	if !initialized {
+		latest, err := s.events.LatestSequence(ctx)
 		if err != nil {
-			return drained, err
+			return false, err
 		}
-		if len(events) == 0 {
-			continue
-		}
-		drained = drained || len(events) == defaultNotifyBatch
-		for _, event := range events {
-			s.notifyEvent(ctx, workspaceID, serversByWorkspace[workspaceID], event)
-			cursor = event.Sequence
-		}
-		s.setWorkspaceCursor(workspaceID, cursor)
+		s.setEventCursor(latest)
+		return false, nil
 	}
-	return drained, nil
+	events, err := s.events.ListEventsAfter(ctx, cursor, defaultNotifyBatch)
+	if err != nil {
+		return false, err
+	}
+	if len(events) == 0 {
+		return false, nil
+	}
+	for _, event := range events {
+		s.notifyEvent(ctx, servers, event)
+		cursor = event.Sequence
+	}
+	s.setEventCursor(cursor)
+	return len(events) == defaultNotifyBatch, nil
 }
 
-func (s *Server) serversByWorkspace() map[platform.ID][]*mcp.Server {
+func (s *Server) serversSnapshot() []*mcp.Server {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := make(map[platform.ID][]*mcp.Server)
-	for _, bound := range s.servers {
-		result[bound.workspaceID] = append(result[bound.workspaceID], bound.server)
+	result := make([]*mcp.Server, 0, len(s.servers))
+	for _, server := range s.servers {
+		result = append(result, server)
 	}
 	return result
 }
 
-func (s *Server) workspaceCursor(workspaceID platform.ID) (int64, bool) {
+func (s *Server) eventCursor() (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cursor, ok := s.cursors[workspaceID]
-	return cursor, ok
+	return s.cursor, s.cursorSet
 }
 
-func (s *Server) setWorkspaceCursor(workspaceID platform.ID, cursor int64) {
+func (s *Server) setEventCursor(cursor int64) {
 	s.mu.Lock()
-	s.cursors[workspaceID] = cursor
+	s.cursor = cursor
+	s.cursorSet = true
 	s.mu.Unlock()
 }
 
-func (s *Server) notifyEvent(ctx context.Context, workspaceID platform.ID, servers []*mcp.Server, event outbox.Event) {
+func (s *Server) notifyEvent(ctx context.Context, servers []*mcp.Server, event outbox.Event) {
 	var references eventReferences
 	_ = json.Unmarshal(event.Payload, &references)
 	uris := map[string]struct{}{}
@@ -137,7 +127,7 @@ func (s *Server) notifyEvent(ctx context.Context, workspaceID platform.ID, serve
 		for _, server := range servers {
 			if err := server.ResourceUpdated(ctx, &mcp.ResourceUpdatedNotificationParams{URI: uri}); err != nil {
 				if ctx.Err() == nil && s.logger != nil {
-					s.logger.Error("MCP resource update notification failed", "workspace_id", workspaceID.String(), "uri", uri, "error", err)
+					s.logger.Error("MCP resource update notification failed", "uri", uri, "error", err)
 				}
 			}
 		}

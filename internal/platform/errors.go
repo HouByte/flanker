@@ -6,7 +6,7 @@ import (
 )
 
 var (
-	// ErrNotFound hides missing and cross-workspace resources alike.
+	// ErrNotFound hides whether a resource exists.
 	ErrNotFound = errors.New("not found")
 	// ErrConflict reports an aggregate or uniqueness conflict.
 	ErrConflict = errors.New("conflict")

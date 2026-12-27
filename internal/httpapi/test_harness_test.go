@@ -20,27 +20,25 @@ import (
 	"github.com/HouByte/flanker/internal/eventstream"
 	"github.com/HouByte/flanker/internal/httpapi"
 	"github.com/HouByte/flanker/internal/mcpserver"
-	"github.com/HouByte/flanker/internal/platform"
 )
 
 const (
 	fullToken      = "flanker-full-test-token"
 	readToken      = "flanker-read-test-token"
 	limitedToken   = "flanker-limited-test-token"
-	workspaceToken = "flanker-workspace-test-token"
+	systemToken    = "flanker-system-test-token"
 	writeOnlyToken = "flanker-write-only-test-token"
 )
 
 type testHarness struct {
-	t           *testing.T
-	core        *core.Core
-	auth        *auth.Store
-	mcp         *mcpserver.Server
-	api         *httpapi.Server
-	server      *httptest.Server
-	workspaceID platform.ID
-	dbPath      string
-	cancel      context.CancelFunc
+	t      *testing.T
+	core   *core.Core
+	auth   *auth.Store
+	mcp    *mcpserver.Server
+	api    *httpapi.Server
+	server *httptest.Server
+	dbPath string
+	cancel context.CancelFunc
 }
 
 func newTestHarness(t *testing.T) *testHarness {
@@ -63,7 +61,7 @@ func newTestHarness(t *testing.T) *testHarness {
 		t.Fatalf("add full token: %v", err)
 	}
 	readScopes := []capability.Scope{
-		capability.ScopeWorkspaceRead, capability.ScopeTodoRead, capability.ScopeTagRead,
+		capability.ScopeSystemRead, capability.ScopeTodoRead, capability.ScopeTagRead,
 	}
 	if err := store.AddKey(readToken, auth.Grant{Principal: local.Principal(), Scopes: readScopes}); err != nil {
 		cancel()
@@ -75,10 +73,10 @@ func newTestHarness(t *testing.T) *testHarness {
 		_ = local.Shutdown(context.Background())
 		t.Fatalf("add limited token: %v", err)
 	}
-	if err := store.AddKey(workspaceToken, auth.Grant{Principal: local.Principal(), Scopes: []capability.Scope{capability.ScopeWorkspaceRead}}); err != nil {
+	if err := store.AddKey(systemToken, auth.Grant{Principal: local.Principal(), Scopes: []capability.Scope{capability.ScopeSystemRead}}); err != nil {
 		cancel()
 		_ = local.Shutdown(context.Background())
-		t.Fatalf("add workspace token: %v", err)
+		t.Fatalf("add system token: %v", err)
 	}
 	writeScopes := []capability.Scope{capability.ScopeTodoRead, capability.ScopeTodoWrite}
 	if err := store.AddKey(writeOnlyToken, auth.Grant{Principal: local.Principal(), Scopes: writeScopes}); err != nil {
@@ -116,7 +114,7 @@ func newTestHarness(t *testing.T) *testHarness {
 	}
 	h := &testHarness{
 		t: t, core: local, auth: store, mcp: mcpServer, api: api, server: server,
-		workspaceID: local.Principal().WorkspaceID(), dbPath: filepath.Join(dataDir, "flanker.db"), cancel: cancel,
+		dbPath: filepath.Join(dataDir, "flanker.db"), cancel: cancel,
 	}
 	go func() {
 		_ = mcpServer.Run(ctx)

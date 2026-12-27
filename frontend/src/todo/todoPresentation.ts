@@ -788,7 +788,6 @@ export function findTag(tags: Tag[], id: string): Tag | undefined {
 function tagSnapshot(tag: Tag): string {
   return [
     tag.id,
-    tag.workspace_id,
     tag.name,
     tag.normalized_key,
     tag.category ?? "",
@@ -803,7 +802,6 @@ function tagSnapshot(tag: Tag): string {
 function linkSnapshot(link: TodoLink): string {
   return [
     link.id,
-    link.workspace_id,
     link.todo_id,
     link.relation,
     link.target_type,
@@ -819,7 +817,6 @@ function linkSnapshot(link: TodoLink): string {
 export function sameTodoCoreSnapshot(left: TodoDetail, right: TodoDetail): boolean {
   if (
     left.id !== right.id ||
-    left.workspace_id !== right.workspace_id ||
     left.owner_user_id !== right.owner_user_id ||
     left.title !== right.title ||
     left.note !== right.note ||

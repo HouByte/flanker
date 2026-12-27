@@ -49,7 +49,7 @@ export function GlobalRail({
   const navId = `${id}-nav`;
   const statusText =
     connection.status === "ready" && session
-      ? `本地核心已连接 · ${session.workspace.name}`
+      ? `本地核心已连接 · ${session.user.display_name}`
       : connectionLabel(connection);
 
   const handleTooltipRequest = (label: string | null, target?: HTMLElement) => {

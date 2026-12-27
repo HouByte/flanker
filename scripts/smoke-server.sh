@@ -78,19 +78,18 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-status="$(curl -sS -o "$TMP_ROOT/create.json" -w '%{http_code}' \
+status="$(curl -sS -o "$TMP_ROOT/legacy.json" -w '%{http_code}' \
   -X POST "$BASE_URL/workspaces/01ARZ3NDEKTSV4RRFFQ69G5FAV/todos" \
   -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: $IDEM" \
   --data-binary '{"title":"release smoke"}' || true)"
-# The placeholder workspace path must be rejected without echoing the API key.
+# Legacy tenant-scoped paths are no longer registered.
 if [ "$status" != "404" ]; then
-  echo "server smoke: invalid workspace request returned $status, want 404" >&2
+  echo "server smoke: legacy tenant path returned $status, want 404" >&2
   exit 1
 fi
 
-SESSION_WORKSPACE="$(node -e 'const fs=require("fs");const value=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(value.data.workspace.id);' "$(native_path "$TMP_ROOT/session.json")")"
 status="$(curl -sS -o "$TMP_ROOT/create.json" -w '%{http_code}' \
-  -X POST "$BASE_URL/workspaces/$SESSION_WORKSPACE/todos" \
+  -X POST "$BASE_URL/todos" \
   -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: $IDEM" \
   --data-binary '{"title":"release smoke"}')"
 if [ "$status" != "201" ]; then
@@ -105,7 +104,7 @@ if [ "$status" != "401" ]; then
 fi
 
 status="$(curl -sS -o "$TMP_ROOT/malformed.json" -w '%{http_code}' \
-  -X POST "$BASE_URL/workspaces/$SESSION_WORKSPACE/todos" \
+  -X POST "$BASE_URL/todos" \
   -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -H "Idempotency-Key: malformed-smoke-key" \
   --data-binary '{"title":')"
 if [ "$status" != "400" ] && [ "$status" != "422" ]; then

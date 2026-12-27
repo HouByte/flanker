@@ -14,7 +14,7 @@ import {
 import { createIdempotencyKey } from "../workbench/ids";
 import type { TodoController } from "./useTodoController";
 import { parseQuickCreateText, tagNameLengthError } from "./todoPresentation";
-import { orderTagsByWorkspace, tagVisualStyle } from "./tagVisual";
+import { orderTags, tagVisualStyle } from "./tagVisual";
 
 interface QuickCreateProps {
   controller: TodoController;
@@ -337,7 +337,7 @@ export function QuickCreate({ controller, notify }: QuickCreateProps) {
       </div>
       {selectedTags.length > 0 && (
         <div className="todo-quick-selected-tags" aria-label="已选标签">
-          {orderTagsByWorkspace(selectedTags, controller.tags).map((tag) => (
+          {orderTags(selectedTags, controller.tags).map((tag) => (
             <span
               className="todo-inline-tag-item todo-quick-selected-tag-item"
               key={tag.id}

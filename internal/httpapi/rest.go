@@ -78,7 +78,7 @@ func (s *Server) handleSession(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, "", "session.get", json.RawMessage(`{}`), "")
+	response := s.invoke(route, "session.get", json.RawMessage(`{}`), "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -108,7 +108,7 @@ func (s *Server) handleListTodos(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoList, encoded, "")
+	response := s.invoke(route, todo.CapabilityTodoList, encoded, "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -136,7 +136,7 @@ func (s *Server) handleCreateTodo(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoCreate, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoCreate, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -151,7 +151,7 @@ func (s *Server) handleCreateTodo(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	route.resp.Header().Set("Location", apiPrefix+"/workspaces/"+route.workspace.String()+"/todos/"+id)
+	route.resp.Header().Set("Location", apiPrefix+"/todos/"+id)
 	route.resp.Header().Set("ETag", etagForRevision(revision))
 	writeJSON(route.resp, http.StatusCreated, route.requestID, response.Data)
 }
@@ -166,7 +166,7 @@ func (s *Server) handleGetTodo(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoGet, input, "")
+	response := s.invoke(route, todo.CapabilityTodoGet, input, "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -205,7 +205,7 @@ func (s *Server) handlePatchTodo(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoUpdate, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoUpdate, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -239,7 +239,7 @@ func (s *Server) handleDeleteTodo(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoDelete, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoDelete, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -277,7 +277,7 @@ func (s *Server) handleReopenTodo(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoReopen, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoReopen, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -298,7 +298,7 @@ func (s *Server) handleGetTodoTags(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoGet, input, "")
+	response := s.invoke(route, todo.CapabilityTodoGet, input, "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -344,7 +344,7 @@ func (s *Server) handlePutTodoTags(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoReplaceTags, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoReplaceTags, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -375,7 +375,7 @@ func (s *Server) handleDeleteTodoTag(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	getResponse := s.invoke(route, route.workspace.String(), todo.CapabilityTodoGet, getInput, "")
+	getResponse := s.invoke(route, todo.CapabilityTodoGet, getInput, "")
 	if getResponse.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, getResponse.Error)
 		return
@@ -419,7 +419,7 @@ func (s *Server) handleDeleteTodoTag(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoReplaceTags, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoReplaceTags, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -440,7 +440,7 @@ func (s *Server) handleListLinks(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoListLinks, input, "")
+	response := s.invoke(route, todo.CapabilityTodoListLinks, input, "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -463,7 +463,7 @@ func (s *Server) handleListActivities(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoListActivities, encoded, "")
+	response := s.invoke(route, todo.CapabilityTodoListActivities, encoded, "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -499,7 +499,7 @@ func (s *Server) handleAddActivity(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoAddActivity, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoAddActivity, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -521,7 +521,7 @@ func (s *Server) handleListTags(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoSearchTags, encoded, "")
+	response := s.invoke(route, todo.CapabilityTodoSearchTags, encoded, "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -564,7 +564,7 @@ func (s *Server) handleReorderTags(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoReorderTags, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoReorderTags, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -600,7 +600,7 @@ func (s *Server) handleCreateTag(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoCreateTag, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoCreateTag, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -615,7 +615,7 @@ func (s *Server) handleCreateTag(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	route.resp.Header().Set("Location", apiPrefix+"/workspaces/"+route.workspace.String()+"/tags/"+id)
+	route.resp.Header().Set("Location", apiPrefix+"/tags/"+id)
 	route.resp.Header().Set("ETag", etagForRevision(revision))
 	writeJSON(route.resp, http.StatusCreated, route.requestID, response.Data)
 }
@@ -648,7 +648,7 @@ func (s *Server) handlePatchTag(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoRenameTag, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoRenameTag, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -682,7 +682,7 @@ func (s *Server) handleDeleteTag(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoDeleteTag, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoDeleteTag, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -718,7 +718,7 @@ func (s *Server) handlePatchTagColor(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoSetTagColor, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoSetTagColor, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -734,7 +734,7 @@ func (s *Server) handleListStatusLabels(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoListStatusLabels, json.RawMessage(`{}`), "")
+	response := s.invoke(route, todo.CapabilityTodoListStatusLabels, json.RawMessage(`{}`), "")
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -762,7 +762,7 @@ func (s *Server) handleCreateStatusLabel(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoCreateStatusLabel, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoCreateStatusLabel, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -777,7 +777,7 @@ func (s *Server) handleCreateStatusLabel(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	route.resp.Header().Set("Location", apiPrefix+"/workspaces/"+route.workspace.String()+"/todo-statuses/"+id)
+	route.resp.Header().Set("Location", apiPrefix+"/todo-statuses/"+id)
 	route.resp.Header().Set("ETag", etagForRevision(revision))
 	writeJSON(route.resp, http.StatusCreated, route.requestID, response.Data)
 }
@@ -810,7 +810,7 @@ func (s *Server) handlePatchStatusLabel(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoRenameStatusLabel, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoRenameStatusLabel, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -844,7 +844,7 @@ func (s *Server) handleDeleteStatusLabel(route routeContext) {
 		s.writeInternal(route)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoArchiveStatusLabel, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoArchiveStatusLabel, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -872,7 +872,7 @@ func (s *Server) handleMergeTags(route routeContext) {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
 	}
-	response := s.invoke(route, route.workspace.String(), todo.CapabilityTodoMergeTags, input, idem)
+	response := s.invoke(route, todo.CapabilityTodoMergeTags, input, idem)
 	if response.Error != nil {
 		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
 		return
@@ -892,7 +892,6 @@ func (s *Server) handleMergeTags(route routeContext) {
 
 func (s *Server) invoke(
 	route routeContext,
-	workspaceID string,
 	capabilityName string,
 	input json.RawMessage,
 	idempotencyKey string,
@@ -902,7 +901,6 @@ func (s *Server) invoke(
 	}
 	return s.invoker.InvokeAuthorized(route.req.Context(), route.grant.Principal, route.grant.Scopes, gateway.Request{
 		RequestID:      route.requestID,
-		WorkspaceID:    workspaceID,
 		Capability:     capabilityName,
 		Input:          input,
 		IdempotencyKey: idempotencyKey,
