@@ -13,10 +13,10 @@ permissions:
 jobs:
   changes:
     name: Detect changed areas
-    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.6
+    uses: HouByte/installer/.github/workflows/reusable-changed-areas.yml@v0.0.7
     with:
       config: ci/areas.yaml
-      installer-ref: v0.0.6
+      installer-ref: v0.0.7
 
   go:
     name: Go (Linux)
@@ -25,13 +25,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         with:
           go-version: '1.27.x'
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         with:
           node-version: 24
@@ -80,8 +80,8 @@ jobs:
     env:
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').backend == true
         with:
           go-version: '1.27.x'
@@ -100,8 +100,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').frontend == true
         with:
           node-version: 24
@@ -132,13 +132,13 @@ jobs:
       FLANKER_TARGET_ARCH: universal
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           go-version: '1.27.x'
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           node-version: 24
@@ -180,7 +180,7 @@ jobs:
           ./scripts/webview-smoke.sh
       - name: Upload desktop artifact
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: flanker-macos
           path: |
@@ -197,13 +197,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           go-version: '1.27.x'
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
         with:
           node-version: 24
@@ -241,7 +241,7 @@ jobs:
           ./scripts/webview-smoke.sh
       - name: Upload desktop artifact
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').desktop == true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: flanker-windows
           path: dist/flanker-*-windows-*
@@ -253,8 +253,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         if: needs.changes.outputs.areas == '' || fromJSON(needs.changes.outputs.areas || '{}').openapi == true
         with:
           node-version: 24
