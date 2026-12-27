@@ -4,9 +4,9 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 
-INSTALLER_PACKAGE="github.com/HouByte/installer/cmd/installer@v0.0.6"
+INSTALLER_PACKAGE="github.com/HouByte/installer/cmd/installer@v0.0.7"
 INSTALLER_MODULE="github.com/HouByte/installer"
-INSTALLER_VERSION="v0.0.6"
+INSTALLER_VERSION="v0.0.7"
 
 if [ "$#" -ne 3 ]; then
   echo "usage: scripts/build-updater-helper.sh <goos> <goarch|universal> <output>" >&2

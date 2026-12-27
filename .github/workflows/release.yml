@@ -16,11 +16,11 @@ permissions:
 
 jobs:
   package:
-    uses: HouByte/installer/.github/workflows/reusable-release.yml@v0.0.6
+    uses: HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7
     secrets: inherit
     with:
       manifest: release/product.yaml
-      installer-ref: v0.0.6
+      installer-ref: v0.0.7
       version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
       dist: release-dist
 
@@ -35,20 +35,20 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_CHANNEL: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: product
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: HouByte/installer
-          ref: v0.0.6
+          ref: v0.0.7
           path: .installer
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: .installer/go.mod
           cache: true
           cache-dependency-path: .installer/go.sum
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-bundle
           path: release-dist
