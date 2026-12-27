@@ -49,4 +49,4 @@
 
 ## 当前首版不包含
 
-Eino、Agent Runtime、Agent Run、交给 Agent、结果验收、Agent Portal、知识库、连接器、例程和 Usage 仍是后续方向，不属于首版运行安全承诺。首版不得展示可操作的假控件或把静态演示数据写入真实领域状态。
+Eino、Agent Runtime、Agent Run、交给 Agent、结果验收、Agent Portal、资料库、连接器、例程和 Usage 仍是后续方向，不属于首版运行安全承诺。首版不得展示可操作的假控件或把静态演示数据写入真实领域状态。
