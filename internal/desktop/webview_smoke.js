@@ -540,9 +540,10 @@ void (async () => {
     const incrementalVisibility =
       visibleNav.length === 0 &&
       !document.querySelector(".global-rail") &&
-      visibleSettings.length === 2 &&
+      visibleSettings.length === 3 &&
       visibleSettings[0] === "常规" &&
-      visibleSettings[1] === "关于" &&
+      visibleSettings[1] === "模型" &&
+      visibleSettings[2] === "关于" &&
       mcpSwitch.getAttribute("aria-checked") === "false" &&
       !document.querySelector('input[id="settings-endpoint-mcp_server"]') &&
       !document.querySelector('input[id="settings-api-key-mcp_server"]') &&
