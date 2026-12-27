@@ -123,6 +123,44 @@ func TestRegistryRejectsInvalidOutputSchema(t *testing.T) {
 	}
 }
 
+func TestRegistryNormalizesCRLFLineEndings(t *testing.T) {
+	lf := []byte("line one\nline two\n")
+	sum := sha256.Sum256(lf)
+	manifest := `{
+		"key": "demo",
+		"description": "demo agent",
+		"active_version": 1,
+		"versions": [
+			{
+				"version": 1,
+				"system_prompt": "v1/system.md",
+				"output_schema": "v1/output.schema.json",
+				"prompt_sha256": "` + hex.EncodeToString(sum[:]) + `",
+				"model": {"slot": "quick"},
+				"tools": [],
+				"max_iterations": 4,
+				"timeout_ms": 1000
+			}
+		]
+	}`
+	fsys := fstest.MapFS{
+		"agents/demo/manifest.json":         &fstest.MapFile{Data: []byte(manifest)},
+		"agents/demo/v1/system.md":          &fstest.MapFile{Data: []byte("line one\r\nline two\r\n")},
+		"agents/demo/v1/output.schema.json": &fstest.MapFile{Data: []byte(`{"type":"object"}`)},
+	}
+	registry, err := prompt.Load(fsys, "agents")
+	if err != nil {
+		t.Fatalf("Load() must accept a CRLF checkout whose digest matches the LF prompt: %v", err)
+	}
+	bundle, ok := registry.Bundle("demo", 1)
+	if !ok {
+		t.Fatal("demo bundle is missing")
+	}
+	if bundle.SystemPrompt != string(lf) {
+		t.Fatalf("system prompt = %q, want LF-normalized content", bundle.SystemPrompt)
+	}
+}
+
 func TestEmbeddedOutputSchemaIsAJSONObject(t *testing.T) {
 	registry, err := prompt.Load(prompts.FS(), "agents")
 	if err != nil {

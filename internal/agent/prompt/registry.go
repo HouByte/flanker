@@ -7,6 +7,7 @@
 package prompt
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -154,6 +155,9 @@ func loadVersion(fsys fs.FS, dir, key, description string, version ManifestVersi
 	if err != nil {
 		return Bundle{}, fmt.Errorf("read system prompt %s: %w", promptPath, err)
 	}
+	// Line endings follow the checkout platform; the digest always covers the
+	// LF-normalized prompt so Windows and Unix produce the same bundle.
+	content = bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
 	sum := sha256.Sum256(content)
 	digest := hex.EncodeToString(sum[:])
 	if !strings.EqualFold(digest, version.PromptSHA256) {
