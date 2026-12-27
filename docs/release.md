@@ -95,18 +95,67 @@ Linux 上运行该门禁只验证独立服务和通用检查；桌面构建与�
 
 macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交互式 WebView，对应 job 会以可诊断日志和非零退出码失败。
 
-## GitHub Release
+## 安装器发布管线
 
-版本发布先将 `wails.json`、应用运行时、OpenAPI、npm 包与文档中的版本统一，再以 `release/*` PR 合入并创建 `v<version>` 标签。推送标签会触发 `.github/workflows/release.yml`，在原生 macOS/Windows runner 与 Ubuntu 上分别构建桌面和独立服务产物，校验归档与打包元数据，并创建 GitHub Release。
+正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.1`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。
+
+流水线分两个 job：
+
+1. `package`：共享工作流解析版本（标签或手动输入）、生成目标矩阵，在各平台 runner 上构建打包，写入 `RELEASE.json` 与 `SHA256SUMS`，并生成更新 feed。
+2. `publish`：Flanker 用仓库自己的 `GITHUB_TOKEN`（`contents: write`）创建 GitHub Release、上传附件，再用安装器自带的 `installer release verify` 复核发布树。
+
+发布目录布局：
+
+```text
+release-dist/
+  macos-universal/
+    flanker-<version>-macos-universal.dmg
+    RELEASE.json
+    SHA256SUMS
+  windows-amd64/
+    flanker-<version>-windows-amd64.msi
+    RELEASE.json
+    SHA256SUMS
+  linux-amd64/
+    flanker-server-<version>-linux-amd64.tar.gz
+    RELEASE.json
+    SHA256SUMS
+  update-stable.json
+  SHA256SUMS
+```
 
 Release 附件固定包含：
+
+- `flanker-<version>-macos-universal.dmg`、`flanker-<version>-windows-amd64.msi`、`flanker-server-<version>-linux-amd64.tar.gz`：各目标归档，文件名与清单的 `package.artifact` 一致，更新 feed 直接引用。
+- `update-stable.json`：stable 渠道更新源，安装器按它发现新版本并选择归档。
+- `RELEASE-<target-id>.json`、`SHA256SUMS-<target-id>`：每个目标的发布元数据与校验和。GitHub Release 附件名唯一，因此按目标 id 加前缀。
+
+发布约束：
+
+- 只发布 stable 渠道：预发布版本在 `publish` job 被直接拒绝，`beta` 渠道等有真实预发布节奏后再开放。
+- 附件名、目标、版本、SHA-256 与大小必须与 feed 一致，否则 `installer release verify` 失败，Release 不会被创建。
+- 同一标签只发布一次；重跑前先删除已创建的 Release。
+
+外部更新命令（用户退出应用后执行）：
+
+```sh
+installer update --manifest release/product.yaml --latest --channel stable
+```
+
+职责边界：安装器负责版本解析、构建矩阵、打包、校验、更新 feed 和安装/更新/回滚事务；Flanker 负责产品清单、构建与签名凭据、GitHub Release 权限、数据库迁移与产品冒烟测试。
+
+## 迁移期便携产物
+
+`make package-*` 与 `scripts/package-release.sh` 仍产出便携 ZIP，供 CI 桌面冒烟和本地验证使用：
 
 - `flanker-<version>-macos-<arch>.zip`：便携式 `.app` 及发布元数据。
 - `flanker-<version>-windows-amd64.zip`：便携式 `flanker.exe` 及发布元数据。
 - `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`。
 - `SHA256SUMS`：上述 Release ZIP 的 SHA-256。
 
-`workflow_dispatch` 会执行相同的构建、校验和附件汇总，但只有 `v*` 标签运行会发布 GitHub Release。
+版本发布先将 `wails.json`、应用运行时、OpenAPI、npm 包与文档中的版本统一，再以 `release/*` PR 合入并创建 `v<version>` 标签。推送标签触发安装器发布管线；`workflow_dispatch` 执行相同的构建与校验，并以输入版本创建标签与 Release。
+
+迁移期脚本的退役单列一轮评估：先让 CI 桌面冒烟切到安装器管线的 DMG/MSI 产物，再删除便携 ZIP 打包与相关校验。
 
 ## 秘密与日志边界
 

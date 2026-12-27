@@ -23,3 +23,104 @@ jobs:
       installer-ref: v0.0.1
       version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
       dist: release-dist
+
+  publish:
+    name: Publish GitHub release
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_CHANNEL: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: product
+      - uses: actions/checkout@v4
+        with:
+          repository: HouByte/installer
+          ref: v0.0.1
+          path: .installer
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .installer/go.mod
+          cache: true
+          cache-dependency-path: .installer/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: release-dist
+      - name: Resolve release version
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          args=(version --manifest "$GITHUB_WORKSPACE/product/release/product.yaml" --root "$GITHUB_WORKSPACE/product")
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            args+=(--version "$INPUT_VERSION")
+          else
+            args+=(--tag "$REF_NAME")
+          fi
+          cd "$GITHUB_WORKSPACE/.installer"
+          version="$(go run ./cmd/installer "${args[@]}")"
+          case "$version" in
+            *-*)
+              echo "prerelease version $version cannot be published to the $RELEASE_CHANNEL channel" >&2
+              exit 1
+              ;;
+          esac
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          echo "resolved version $version"
+      - name: Generate update feed
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/.installer"
+          go run ./cmd/installer release finalize \
+            --manifest "$GITHUB_WORKSPACE/product/release/product.yaml" \
+            --dist "$GITHUB_WORKSPACE/release-dist" \
+            --channel "$RELEASE_CHANNEL" \
+            --version "$VERSION"
+      - name: Verify release tree
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/.installer"
+          go run ./cmd/installer release verify \
+            --manifest "$GITHUB_WORKSPACE/product/release/product.yaml" \
+            --dist "$GITHUB_WORKSPACE/release-dist" \
+            --require-root
+      - name: Publish release assets
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          assets=()
+          for dir in release-dist/*/; do
+            [ -f "$dir/RELEASE.json" ] || continue
+            target="$(basename "$dir")"
+            name="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).package.name)' "$dir/RELEASE.json")"
+            assets+=("$dir$name")
+            cp "$dir/RELEASE.json" "$stage/RELEASE-$target.json"
+            cp "$dir/SHA256SUMS" "$stage/SHA256SUMS-$target"
+            assets+=("$stage/RELEASE-$target.json" "$stage/SHA256SUMS-$target")
+          done
+          assets+=("release-dist/update-$RELEASE_CHANNEL.json")
+          notes="Flanker $VERSION"$'\n'
+          for asset in "${assets[@]}"; do
+            notes+="- $(basename "$asset")"$'\n'
+          done
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            gh release create "v$VERSION" --target "$GITHUB_SHA" \
+              --title "Flanker $VERSION" --notes "$notes" "${assets[@]}"
+          else
+            gh release create "v$VERSION" --verify-tag \
+              --title "Flanker $VERSION" --notes "$notes" "${assets[@]}"
+          fi
