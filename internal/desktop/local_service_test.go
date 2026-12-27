@@ -14,7 +14,7 @@ import (
 	"github.com/HouByte/flanker/internal/settings"
 )
 
-func TestLocalMCPRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
+func TestLocalServiceRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Config{DataDir: filepath.Join(t.TempDir(), "data")}
 	service, err := settings.NewService(cfg.DataDir, nil)
@@ -34,14 +34,14 @@ func TestLocalMCPRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
 		t.Fatalf("core.Start(): %v", err)
 	}
 	principal := localCore.Principal()
-	if err := service.AttachRuntime(settings.FeatureMCPServer, newLocalMCPRuntime(localCore, "127.0.0.1:0", nil)); err != nil {
+	if err := service.AttachRuntime(settings.FeatureLocalService, newLocalServiceRuntime(localCore, "127.0.0.1:0", nil)); err != nil {
 		t.Fatalf("AttachRuntime(): %v", err)
 	}
 	if _, err := service.EnsureKey(); err != nil {
 		t.Fatalf("EnsureKey(): %v", err)
 	}
 
-	if err := service.SetFeatureEnabled(ctx, principal, settings.FeatureMCPServer, true); err != nil {
+	if err := service.SetFeatureEnabled(ctx, principal, settings.FeatureLocalService, true); err != nil {
 		t.Fatalf("SetFeatureEnabled(true): %v", err)
 	}
 	feature := service.Snapshot().Features[0]
@@ -92,7 +92,7 @@ func TestLocalMCPRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
 	}
 
 	oldKey := feature.APIKey
-	if err := service.RotateFeatureKey(ctx, principal, settings.FeatureMCPServer); err != nil {
+	if err := service.RotateFeatureKey(ctx, principal, settings.FeatureLocalService); err != nil {
 		t.Fatalf("RotateFeatureKey(): %v", err)
 	}
 	feature = service.Snapshot().Features[0]
@@ -102,7 +102,7 @@ func TestLocalMCPRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
 	assertStatus(oldKey, http.StatusUnauthorized)
 	assertStatus(feature.APIKey, http.StatusOK)
 
-	if err := service.SetFeatureEnabled(ctx, principal, settings.FeatureMCPServer, false); err != nil {
+	if err := service.SetFeatureEnabled(ctx, principal, settings.FeatureLocalService, false); err != nil {
 		t.Fatalf("SetFeatureEnabled(false): %v", err)
 	}
 	request, err = http.NewRequestWithContext(ctx, http.MethodGet, sessionURL, nil)

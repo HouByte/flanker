@@ -399,13 +399,13 @@ func Run(assets fs.FS) error {
 			return fault.Wrap(err, "initialize local API key")
 		}
 		if err := settingsService.AttachRuntime(
-			settings.FeatureMCPServer,
-			newLocalMCPRuntime(localCore, defaultMCPListenAddr, logger),
+			settings.FeatureLocalService,
+			newLocalServiceRuntime(localCore, defaultLocalServiceListenAddr, logger),
 		); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = localCore.Shutdown(closeCtx)
 			cancel()
-			return fault.Wrap(err, "attach local MCP runtime")
+			return fault.Wrap(err, "attach local service runtime")
 		}
 		app.core = localCore
 		app.settings = settingsService

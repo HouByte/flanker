@@ -68,7 +68,7 @@ make build
 make frontend-build
 go run ./cmd/flanker
 
-# 启动独立 HTTP/MCP 服务（需要先设置 FLANKER_API_KEY）
+# 启动独立 HTTP/SSE/MCP 服务（需要先设置 FLANKER_API_KEY）
 make server
 
 # 独立服务真实进程冒烟
@@ -144,7 +144,7 @@ Outbox 事件在全局 `sequence` 序列中从 1 单调递增，不共享全局 
 
 MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
 
-MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal 与 Scope 只存在服务端上下文。MCP 工具参数和资源 URI 不携带租户标识。桌面端设置中的「MCP 服务」开关默认关闭；开启后由 `internal/desktop` 启动本机服务，并跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户权限，但领域 Actor 固定为 `mcp_client`。服务端从 MCP 初始化握手的 `clientInfo` 提取可读客户端名称，并与 Grant 的稳定非秘密 SHA-256 指纹组合成 Actor ID；`todo_create` 的来源字段由服务端强制写入 `source_type=mcp` 与同一身份，工具参数不接受 `source_type` 或 `source_id`。MCP 可创建、重命名、合并和删除标签，也可在创建 Todo 时自动建标签，并通过 `todo_replace_tags` 替换 Todo 的标签集合。界面仅展示 Codex、Claude Code 等可读名称，不展示指纹；客户端名称为握手自报，不是强身份认证。拥有 `todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
+MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal 与 Scope 只存在服务端上下文。MCP 工具参数和资源 URI 不携带租户标识。桌面端设置中的「本地服务」开关默认关闭；开启后由 `internal/desktop` 启动一个监听 `127.0.0.1:8720` 的本地 HTTP 服务，同一 `httpapi.Server` 同时分发 `/flanker/api/v1`（REST/SSE）与 `/flanker/mcp`，后续 Agent Portal 复用同一监听和路由层，不另外启动服务；该服务跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户权限，但领域 Actor 固定为 `mcp_client`。服务端从 MCP 初始化握手的 `clientInfo` 提取可读客户端名称，并与 Grant 的稳定非秘密 SHA-256 指纹组合成 Actor ID；`todo_create` 的来源字段由服务端强制写入 `source_type=mcp` 与同一身份，工具参数不接受 `source_type` 或 `source_id`。MCP 可创建、重命名、合并和删除标签，也可在创建 Todo 时自动建标签，并通过 `todo_replace_tags` 替换 Todo 的标签集合。界面仅展示 Codex、Claude Code 等可读名称，不展示指纹；客户端名称为握手自报，不是强身份认证。拥有 `todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
 
 | MCP 工具 | 对应能力 | 必需 Scope | 幂等 |
 |---|---|---|---|
@@ -316,7 +316,7 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 | `FLANKER_LOG_LEVEL` | `info` | 结构化 JSON 日志级别：`debug`、`info`、`warn` 或 `error` |
 | `FLANKER_API_KEY` | 独立服务必填 | 静态 API Key；通过 `X-API-Key` 发送，仅保存哈希 |
 | `FLANKER_API_SCOPES` | 全部已定义 Scope | 逗号或空白分隔的 API Key Scope，未知 Scope 会使启动失败 |
-| `FLANKER_SERVER_ADDR` | `127.0.0.1:8720` | 独立 HTTP/MCP 服务监听地址 |
+| `FLANKER_SERVER_ADDR` | `127.0.0.1:8720` | 独立 HTTP/SSE/MCP 服务监听地址 |
 | `FLANKER_ALLOWED_ORIGINS` | 空 | 逗号分隔的精确浏览器来源白名单，禁止通配符和路径 |
 | `FLANKER_WEBVIEW_SMOKE` | 未设置 | 仅设为 `1` 时启用临时数据目录的 WebView 烟测 |
 | `FLANKER_WEBVIEW_SMOKE_TIMEOUT` | `90` 秒 | WebView 烟测超时，支持秒整数或 Go 时间长度 |
@@ -345,7 +345,7 @@ internal/gateway/        能力网关、幂等、审计、授权与事件同步
 internal/eventstream/    事件合并、批次类型与 Outbox Dispatcher
 internal/reminder/       提醒投影与定时扫描
 internal/core/           核心组合、生命周期与事件/提醒 worker
-internal/desktop/        Wails App、本地 MCP 运行时、Invoke/Cancel 桥接、事件转发与 WebView 烟测
+internal/desktop/        Wails App、本地服务运行时、Invoke/Cancel 桥接、事件转发与 WebView 烟测
 internal/settings/       通用本地功能设置、API Key 持久化与设置能力定义
 internal/releasecheck/   发布秘密扫描与敏感值边界集成测试
 internal/webui/          嵌入二进制的生产前端资源

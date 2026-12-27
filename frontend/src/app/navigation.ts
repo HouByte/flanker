@@ -88,7 +88,7 @@ export const SETTINGS_CATEGORIES = [
     label: "MCP 与连接器",
     group: "能力",
     icon: "link",
-    description: "MCP 服务、平台连接器与 Webhook 配置将在后续版本接入。",
+    description: "MCP、平台连接器与 Webhook 配置将在后续版本接入。",
     available: false,
   },
   {

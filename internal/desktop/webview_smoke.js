@@ -532,10 +532,10 @@ void (async () => {
     if (generalSettings) {
       generalSettings.click();
     }
-    const mcpSwitch = await waitFor(
-      () => document.querySelector('.settings-switch[aria-label="MCP 服务开关"]'),
+    const localServiceSwitch = await waitFor(
+      () => document.querySelector('.settings-switch[aria-label="本地服务开关"]'),
       5000,
-      "MCP feature switch",
+      "local service feature switch",
     );
     const incrementalVisibility =
       visibleNav.length === 0 &&
@@ -544,9 +544,9 @@ void (async () => {
       visibleSettings[0] === "常规" &&
       visibleSettings[1] === "模型" &&
       visibleSettings[2] === "关于" &&
-      mcpSwitch.getAttribute("aria-checked") === "false" &&
-      !document.querySelector('input[id="settings-endpoint-mcp_server"]') &&
-      !document.querySelector('input[id="settings-api-key-mcp_server"]') &&
+      localServiceSwitch.getAttribute("aria-checked") === "false" &&
+      !document.querySelector('input[id="settings-endpoint-local_service"]') &&
+      !document.querySelector('input[id="settings-api-key-local_service"]') &&
       !document.querySelector('button[aria-label*="接入提示词"]') &&
       !document.querySelector(".settings-card-grid") &&
       !buttonByLabel("收起设置分类栏") &&
