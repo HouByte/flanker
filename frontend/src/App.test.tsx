@@ -42,8 +42,8 @@ function createClient(options: ClientOptions = {}) {
     };
   });
   let settingsFeature = {
-    id: "mcp_server",
-    title: "MCP 服务",
+    id: "local_service",
+    title: "本地服务",
     description: "主窗口打开时自动启动，关闭时自动停止。",
     enabled: false,
     status: "stopped" as "stopped" | "running" | "error",
@@ -602,7 +602,7 @@ describe("App workbench shell", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "常规" })).toBeInTheDocument();
     expect(await screen.findByText("跟随系统")).toBeInTheDocument();
-    expect(await screen.findByRole("switch", { name: "MCP 服务开关" })).toHaveAttribute(
+    expect(await screen.findByRole("switch", { name: "本地服务开关" })).toHaveAttribute(
       "aria-checked",
       "false",
     );
@@ -702,53 +702,53 @@ describe("App workbench shell", () => {
     expect(screen.queryByText(/帮助中心尚未接入/)).not.toBeInTheDocument();
   });
 
-  it("reveals MCP connection actions only when enabled and copies a setup prompt", async () => {
+  it("reveals local service connection actions only when enabled and copies a setup prompt", async () => {
     const { client, settings, setFeatureEnabled, rotateFeatureKey, copyText } = createClient();
     render(<App client={client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
 
     await openSettingsFromAccountMenu();
-    const featureSwitch = await screen.findByRole("switch", { name: "MCP 服务开关" });
+    const featureSwitch = await screen.findByRole("switch", { name: "本地服务开关" });
     expect(featureSwitch).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByLabelText("服务地址")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /复制.*接入提示词/ })).not.toBeInTheDocument();
 
     fireEvent.click(featureSwitch);
     await waitFor(() =>
-      expect(setFeatureEnabled).toHaveBeenCalledWith({ feature_id: "mcp_server", enabled: true }),
+      expect(setFeatureEnabled).toHaveBeenCalledWith({ feature_id: "local_service", enabled: true }),
     );
     await waitFor(() => expect(featureSwitch).toHaveAttribute("aria-checked", "true"));
     expect(await screen.findByDisplayValue("http://127.0.0.1:8720/flanker/mcp")).toBeInTheDocument();
-    const addressCopy = screen.getByRole("button", { name: "复制 MCP 服务地址" });
+    const addressCopy = screen.getByRole("button", { name: "复制本地服务地址" });
     expect(addressCopy).toHaveAttribute("title", "复制服务地址");
     expect(addressCopy).toHaveTextContent("");
     const keyInput = screen.getByLabelText("API Key");
     expect(keyInput).toHaveAttribute("type", "password");
     expect(keyInput).toHaveValue("flk_test_key");
-    const revealKey = screen.getByRole("button", { name: "显示 MCP 服务 API Key" });
+    const revealKey = screen.getByRole("button", { name: "显示本地服务 API Key" });
     expect(revealKey).toHaveAttribute("title", "显示 API Key");
     expect(revealKey).toHaveTextContent("");
     fireEvent.click(revealKey);
     expect(keyInput).toHaveAttribute("type", "text");
-    const hideKey = screen.getByRole("button", { name: "隐藏 MCP 服务 API Key" });
+    const hideKey = screen.getByRole("button", { name: "隐藏本地服务 API Key" });
     expect(hideKey).toHaveAttribute("title", "隐藏 API Key");
     expect(hideKey).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(hideKey);
     expect(keyInput).toHaveAttribute("type", "password");
-    const keyCopy = screen.getByRole("button", { name: "复制 MCP 服务 API Key" });
+    const keyCopy = screen.getByRole("button", { name: "复制本地服务 API Key" });
     expect(keyCopy).toHaveAttribute("title", "复制 API Key");
     expect(keyCopy).toHaveTextContent("");
-    const resetKey = screen.getByRole("button", { name: "重置 MCP 服务 API Key" });
+    const resetKey = screen.getByRole("button", { name: "重置本地服务 API Key" });
     expect(resetKey).toHaveAttribute("title", "重置 API Key");
     expect(resetKey).toHaveTextContent("");
     expect(settings).toHaveBeenCalledTimes(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "复制 MCP 服务接入提示词" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制本地服务接入提示词" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     const prompt = copyText.mock.calls[0]?.[0] ?? "";
     expect(prompt).toBe(
       [
-        "请在当前 AI 客户端配置并连接 Flanker 的「MCP 服务」，连接后按服务端说明使用：",
+        "请在当前 AI 客户端配置并连接 Flanker 的「本地服务」，连接后按服务端说明使用：",
         "",
         "- Transport: Streamable HTTP",
         "- URL: http://127.0.0.1:8720/flanker/mcp",
@@ -758,18 +758,18 @@ describe("App workbench shell", () => {
     expect(prompt).not.toContain("workspace_id");
     expect(await screen.findByText("接入提示词已复制")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "复制 MCP 服务 API Key" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制本地服务 API Key" }));
     await waitFor(() => expect(copyText).toHaveBeenLastCalledWith("flk_test_key"));
     expect(await screen.findByText("API Key 已复制")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "重置 MCP 服务 API Key" }));
+    fireEvent.click(screen.getByRole("button", { name: "重置本地服务 API Key" }));
     expect(screen.getByText("重置后当前 Key 立即失效，客户端需要同步更新。")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
-    await waitFor(() => expect(rotateFeatureKey).toHaveBeenCalledWith({ feature_id: "mcp_server" }));
+    await waitFor(() => expect(rotateFeatureKey).toHaveBeenCalledWith({ feature_id: "local_service" }));
     await waitFor(() => expect(keyInput).toHaveValue("flk_rotated_key"));
     expect(await screen.findByText("API Key 已重置，请更新客户端配置")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "复制 MCP 服务接入提示词" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制本地服务接入提示词" }));
     await waitFor(() =>
       expect(copyText).toHaveBeenLastCalledWith(expect.stringContaining("flk_rotated_key")),
     );

@@ -106,14 +106,14 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 	}
 
 	firstRuntime := &fakeRuntime{}
-	if err := service.AttachRuntime(FeatureMCPServer, firstRuntime); err != nil {
+	if err := service.AttachRuntime(FeatureLocalService, firstRuntime); err != nil {
 		t.Fatalf("AttachRuntime(): %v", err)
 	}
 	if err := service.Initialize(ctx, principal); err != nil {
 		t.Fatalf("Initialize(): %v", err)
 	}
 	snapshot := service.Snapshot()
-	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureMCPServer {
+	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureLocalService {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 	if snapshot.Features[0].Enabled || snapshot.Features[0].Status != FeatureStopped ||
@@ -121,7 +121,7 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 		t.Fatalf("disabled feature = %+v", snapshot.Features[0])
 	}
 
-	if err := service.SetFeatureEnabled(ctx, principal, FeatureMCPServer, true); err != nil {
+	if err := service.SetFeatureEnabled(ctx, principal, FeatureLocalService, true); err != nil {
 		t.Fatalf("SetFeatureEnabled(true): %v", err)
 	}
 	snapshot = service.Snapshot()
@@ -135,7 +135,7 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 		t.Fatalf("reload NewService(): %v", err)
 	}
 	secondRuntime := &fakeRuntime{}
-	if err := reloaded.AttachRuntime(FeatureMCPServer, secondRuntime); err != nil {
+	if err := reloaded.AttachRuntime(FeatureLocalService, secondRuntime); err != nil {
 		t.Fatalf("reloaded AttachRuntime(): %v", err)
 	}
 	if err := reloaded.Initialize(ctx, principal); err != nil {
@@ -144,7 +144,7 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 	if secondRuntime.starts != 1 {
 		t.Fatalf("persisted enabled feature starts = %d, want 1", secondRuntime.starts)
 	}
-	if err := reloaded.RotateFeatureKey(ctx, principal, FeatureMCPServer); err != nil {
+	if err := reloaded.RotateFeatureKey(ctx, principal, FeatureLocalService); err != nil {
 		t.Fatalf("RotateFeatureKey(): %v", err)
 	}
 	rotated := reloaded.Snapshot().Features[0].APIKey
@@ -154,7 +154,7 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 	if len(secondRuntime.updates) != 1 || secondRuntime.updates[0][0] != key || secondRuntime.updates[0][1] != rotated {
 		t.Fatalf("runtime key updates = %+v", secondRuntime.updates)
 	}
-	if err := reloaded.SetFeatureEnabled(ctx, principal, FeatureMCPServer, false); err != nil {
+	if err := reloaded.SetFeatureEnabled(ctx, principal, FeatureLocalService, false); err != nil {
 		t.Fatalf("SetFeatureEnabled(false): %v", err)
 	}
 	disabled, err := NewService(dir, nil)
@@ -162,7 +162,7 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 		t.Fatalf("reload disabled service: %v", err)
 	}
 	thirdRuntime := &fakeRuntime{}
-	if err := disabled.AttachRuntime(FeatureMCPServer, thirdRuntime); err != nil {
+	if err := disabled.AttachRuntime(FeatureLocalService, thirdRuntime); err != nil {
 		t.Fatalf("disabled AttachRuntime(): %v", err)
 	}
 	if err := disabled.Initialize(ctx, principal); err != nil {
@@ -173,16 +173,53 @@ func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 	}
 }
 
+func TestServiceMigratesLegacyMCPFeatureToggle(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, settingsFile)
+	if err := saveState(path, persistedState{
+		Version:  stateVersion,
+		Features: map[string]bool{legacyFeatureMCPServer: true},
+	}); err != nil {
+		t.Fatalf("seed settings: %v", err)
+	}
+	service, err := NewService(dir, nil)
+	if err != nil {
+		t.Fatalf("NewService(): %v", err)
+	}
+	principal := testPrincipal(t)
+	runtime := &fakeRuntime{}
+	if err := service.AttachRuntime(FeatureLocalService, runtime); err != nil {
+		t.Fatalf("AttachRuntime(): %v", err)
+	}
+	if err := service.Initialize(context.Background(), principal); err != nil {
+		t.Fatalf("Initialize(): %v", err)
+	}
+	if runtime.starts != 1 {
+		t.Fatalf("migrated feature starts = %d, want 1", runtime.starts)
+	}
+	snapshot := service.Snapshot()
+	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureLocalService || !snapshot.Features[0].Enabled {
+		t.Fatalf("migrated snapshot = %+v", snapshot)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read migrated settings: %v", err)
+	}
+	if strings.Contains(string(raw), legacyFeatureMCPServer) {
+		t.Fatalf("legacy feature id remained persisted: %s", raw)
+	}
+}
+
 func TestServiceKeepsFeatureDisabledWhenRuntimeCannotStart(t *testing.T) {
 	service, err := NewService(t.TempDir(), nil)
 	if err != nil {
 		t.Fatalf("NewService(): %v", err)
 	}
 	principal := testPrincipal(t)
-	if err := service.AttachRuntime(FeatureMCPServer, &fakeRuntime{startErr: errors.New("address already in use")}); err != nil {
+	if err := service.AttachRuntime(FeatureLocalService, &fakeRuntime{startErr: errors.New("address already in use")}); err != nil {
 		t.Fatalf("AttachRuntime(): %v", err)
 	}
-	err = service.SetFeatureEnabled(context.Background(), principal, FeatureMCPServer, true)
+	err = service.SetFeatureEnabled(context.Background(), principal, FeatureLocalService, true)
 	if err == nil {
 		t.Fatal("SetFeatureEnabled(true) succeeded when runtime failed")
 	}

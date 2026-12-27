@@ -17,7 +17,7 @@ import (
 	"github.com/HouByte/flanker/internal/settings"
 )
 
-func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
+func TestDesktopSettingsCapabilitiesDriveLocalServiceLifecycle(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Config{DataDir: filepath.Join(t.TempDir(), "data")}
 	service, err := settings.NewService(cfg.DataDir, nil)
@@ -40,7 +40,7 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 	if _, err := service.EnsureKey(); err != nil {
 		t.Fatalf("EnsureKey(): %v", err)
 	}
-	if err := service.AttachRuntime(settings.FeatureMCPServer, newLocalMCPRuntime(localCore, "127.0.0.1:0", nil)); err != nil {
+	if err := service.AttachRuntime(settings.FeatureLocalService, newLocalServiceRuntime(localCore, "127.0.0.1:0", nil)); err != nil {
 		t.Fatalf("AttachRuntime(): %v", err)
 	}
 	app := newApp(localCore, nil)
@@ -81,7 +81,7 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 		t.Fatalf("initial settings = %+v", before)
 	}
 	invoke(settings.CapabilitySettingsSetFeatureEnabled, map[string]any{
-		"feature_id": settings.FeatureMCPServer,
+		"feature_id": settings.FeatureLocalService,
 		"enabled":    true,
 	})
 	enabled := readSettings()
@@ -109,14 +109,14 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 	}
 	oldKey := enabled.Features[0].APIKey
 	invoke(settings.CapabilitySettingsRotateFeatureKey, map[string]any{
-		"feature_id": settings.FeatureMCPServer,
+		"feature_id": settings.FeatureLocalService,
 	})
 	rotated := readSettings()
 	if rotated.Features[0].APIKey == oldKey || !rotated.Features[0].Enabled {
 		t.Fatalf("rotated settings = %+v", rotated)
 	}
 	invoke(settings.CapabilitySettingsSetFeatureEnabled, map[string]any{
-		"feature_id": settings.FeatureMCPServer,
+		"feature_id": settings.FeatureLocalService,
 		"enabled":    false,
 	})
 	disabled := readSettings()

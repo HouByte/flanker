@@ -20,8 +20,10 @@ import (
 )
 
 const (
-	// FeatureMCPServer is the local MCP service toggle.
-	FeatureMCPServer = "mcp_server"
+	// FeatureLocalService is the shared local HTTP service toggle.
+	FeatureLocalService = "local_service"
+
+	legacyFeatureMCPServer = "mcp_server"
 
 	stateVersion   = 2
 	settingsFile   = "settings.json"
@@ -91,8 +93,8 @@ type featureDefinition struct {
 
 var featureCatalog = []featureDefinition{
 	{
-		id:          FeatureMCPServer,
-		title:       "MCP 服务",
+		id:          FeatureLocalService,
+		title:       "本地服务",
 		description: "主窗口打开时自动启动，关闭时自动停止。",
 		managesKey:  true,
 	},
@@ -484,6 +486,12 @@ func loadState(path string) (persistedState, error) {
 	}
 	if decoded.Features == nil {
 		decoded.Features = make(map[string]bool)
+	}
+	if enabled, ok := decoded.Features[legacyFeatureMCPServer]; ok {
+		if _, exists := decoded.Features[FeatureLocalService]; !exists {
+			decoded.Features[FeatureLocalService] = enabled
+		}
+		delete(decoded.Features, legacyFeatureMCPServer)
 	}
 	if decoded.APIKey != "" && !validStoredKey(decoded.APIKey) {
 		return persistedState{}, errors.New("settings contain an invalid API key")

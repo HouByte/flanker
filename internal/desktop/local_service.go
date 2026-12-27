@@ -20,14 +20,14 @@ import (
 )
 
 const (
-	defaultMCPListenAddr      = "127.0.0.1:8720"
-	localMCPReadHeaderTimeout = 5 * time.Second
-	localMCPReadTimeout       = 5 * time.Second
-	localMCPIdleTimeout       = 75 * time.Second
-	localMCPShutdownTimeout   = 5 * time.Second
+	defaultLocalServiceListenAddr = "127.0.0.1:8720"
+	localServiceReadHeaderTimeout = 5 * time.Second
+	localServiceReadTimeout       = 5 * time.Second
+	localServiceIdleTimeout       = 75 * time.Second
+	localServiceShutdownTimeout   = 5 * time.Second
 )
 
-type localMCPRuntime struct {
+type localServiceRuntime struct {
 	mu         sync.Mutex
 	core       *core.Core
 	addr       string
@@ -43,28 +43,28 @@ type localMCPRuntime struct {
 	mcpDone    chan struct{}
 }
 
-func newLocalMCPRuntime(localCore *core.Core, addr string, logger *slog.Logger) *localMCPRuntime {
+func newLocalServiceRuntime(localCore *core.Core, addr string, logger *slog.Logger) *localServiceRuntime {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &localMCPRuntime{
+	return &localServiceRuntime{
 		core:   localCore,
 		addr:   addr,
 		logger: logger,
 	}
 }
 
-func (r *localMCPRuntime) Start(
+func (r *localServiceRuntime) Start(
 	_ context.Context,
 	principal identity.Principal,
 	featureID string,
 	apiKey string,
 ) (settings.RuntimeInfo, error) {
 	if r == nil || r.core == nil {
-		return settings.RuntimeInfo{Status: settings.FeatureError, Error: "本地 MCP 运行时不可用"}, errors.New("local MCP runtime is unavailable")
+		return settings.RuntimeInfo{Status: settings.FeatureError, Error: "本地服务运行时不可用"}, errors.New("local service runtime is unavailable")
 	}
-	if featureID != settings.FeatureMCPServer {
-		return settings.RuntimeInfo{Status: settings.FeatureError, Error: "当前离线服务未注册"}, errors.New("feature is not supported by MCP runtime")
+	if featureID != settings.FeatureLocalService {
+		return settings.RuntimeInfo{Status: settings.FeatureError, Error: "当前本地服务未注册"}, errors.New("feature is not supported by local service runtime")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -74,7 +74,7 @@ func (r *localMCPRuntime) Start(
 
 	listener, err := net.Listen("tcp", r.addr)
 	if err != nil {
-		message := "无法启动 MCP 服务，请检查端口是否已被占用"
+		message := "无法启动本地服务，请检查端口是否已被占用"
 		r.lastError = message
 		return settings.RuntimeInfo{Status: settings.FeatureError, Error: message}, err
 	}
@@ -84,7 +84,7 @@ func (r *localMCPRuntime) Start(
 		Scopes:    capability.AllScopes(),
 	}); err != nil {
 		_ = listener.Close()
-		message := "无法配置 MCP 服务 API Key"
+		message := "无法配置本地服务 API Key"
 		r.lastError = message
 		return settings.RuntimeInfo{Status: settings.FeatureError, Error: message}, err
 	}
@@ -98,7 +98,7 @@ func (r *localMCPRuntime) Start(
 	})
 	if err != nil {
 		_ = listener.Close()
-		message := "无法启动 MCP 服务"
+		message := "无法启动本地服务"
 		r.lastError = message
 		return settings.RuntimeInfo{Status: settings.FeatureError, Error: message}, err
 	}
@@ -119,9 +119,9 @@ func (r *localMCPRuntime) Start(
 	runCtx, cancel := context.WithCancel(context.Background())
 	server := &http.Server{
 		Handler:           handler,
-		ReadHeaderTimeout: localMCPReadHeaderTimeout,
-		ReadTimeout:       localMCPReadTimeout,
-		IdleTimeout:       localMCPIdleTimeout,
+		ReadHeaderTimeout: localServiceReadHeaderTimeout,
+		ReadTimeout:       localServiceReadTimeout,
+		IdleTimeout:       localServiceIdleTimeout,
 		BaseContext: func(net.Listener) context.Context {
 			return runCtx
 		},
@@ -145,10 +145,10 @@ func (r *localMCPRuntime) Start(
 			r.mu.Lock()
 			if r.server == server {
 				r.running = false
-				r.lastError = "MCP 服务已停止"
+				r.lastError = "本地服务已停止"
 			}
 			r.mu.Unlock()
-			r.logger.Error("local MCP HTTP server stopped unexpectedly", "error", serveErr)
+			r.logger.Error("local service HTTP server stopped unexpectedly", "error", serveErr)
 		}
 	}()
 	go func() {
@@ -157,18 +157,18 @@ func (r *localMCPRuntime) Start(
 			r.mu.Lock()
 			if r.server == server {
 				r.running = false
-				r.lastError = "MCP 通知服务已停止"
+				r.lastError = "本地服务通知已停止"
 			}
 			r.mu.Unlock()
-			r.logger.Error("local MCP notification worker stopped unexpectedly", "error", runErr)
+			r.logger.Error("local service notification worker stopped unexpectedly", "error", runErr)
 		}
 	}()
-	r.logger.Info("local MCP service started", "addr", listener.Addr().String())
+	r.logger.Info("local service started", "addr", listener.Addr().String())
 	return settings.RuntimeInfo{Status: settings.FeatureRunning, Endpoint: r.endpoint}, nil
 }
 
-func (r *localMCPRuntime) Stop(ctx context.Context, featureID string) error {
-	if r == nil || featureID != settings.FeatureMCPServer {
+func (r *localServiceRuntime) Stop(ctx context.Context, featureID string) error {
+	if r == nil || featureID != settings.FeatureLocalService {
 		return nil
 	}
 	if ctx == nil {
@@ -189,15 +189,15 @@ func (r *localMCPRuntime) Stop(ctx context.Context, featureID string) error {
 		cancel()
 	}
 	if server != nil {
-		shutdownCtx, shutdownCancel := context.WithTimeout(ctx, localMCPShutdownTimeout)
+		shutdownCtx, shutdownCancel := context.WithTimeout(ctx, localServiceShutdownTimeout)
 		shutdownErr := server.Shutdown(shutdownCtx)
 		shutdownCancel()
 		if shutdownErr != nil {
 			_ = server.Close()
 		}
 	}
-	waitChannel(serveDone, localMCPShutdownTimeout)
-	waitChannel(mcpDone, localMCPShutdownTimeout)
+	waitChannel(serveDone, localServiceShutdownTimeout)
+	waitChannel(mcpDone, localServiceShutdownTimeout)
 
 	r.mu.Lock()
 	r.running = false
@@ -210,13 +210,13 @@ func (r *localMCPRuntime) Stop(ctx context.Context, featureID string) error {
 	r.serveDone = nil
 	r.mcpDone = nil
 	r.mu.Unlock()
-	r.logger.Info("local MCP service stopped")
+	r.logger.Info("local service stopped")
 	return nil
 }
 
-func (r *localMCPRuntime) UpdateKey(_ context.Context, featureID, oldKey, newKey string) error {
-	if r == nil || featureID != settings.FeatureMCPServer {
-		return errors.New("feature is not supported by MCP runtime")
+func (r *localServiceRuntime) UpdateKey(_ context.Context, featureID, oldKey, newKey string) error {
+	if r == nil || featureID != settings.FeatureLocalService {
+		return errors.New("feature is not supported by local service runtime")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -233,8 +233,8 @@ func (r *localMCPRuntime) UpdateKey(_ context.Context, featureID, oldKey, newKey
 	return nil
 }
 
-func (r *localMCPRuntime) Endpoint(featureID string) string {
-	if r == nil || featureID != settings.FeatureMCPServer || r.addr == "" {
+func (r *localServiceRuntime) Endpoint(featureID string) string {
+	if r == nil || featureID != settings.FeatureLocalService || r.addr == "" {
 		return ""
 	}
 	r.mu.Lock()
@@ -245,8 +245,8 @@ func (r *localMCPRuntime) Endpoint(featureID string) string {
 	return "http://" + r.addr + "/flanker/mcp"
 }
 
-func (r *localMCPRuntime) Status(featureID string) settings.RuntimeInfo {
-	if r == nil || r.core == nil || featureID != settings.FeatureMCPServer {
+func (r *localServiceRuntime) Status(featureID string) settings.RuntimeInfo {
+	if r == nil || r.core == nil || featureID != settings.FeatureLocalService {
 		return settings.RuntimeInfo{Status: settings.FeatureStopped}
 	}
 	r.mu.Lock()

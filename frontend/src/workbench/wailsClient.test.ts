@@ -1038,8 +1038,8 @@ describe("WailsWorkbenchClient", () => {
 
   it("uses global settings capabilities and the bridge clipboard", async () => {
     const feature = {
-      id: "mcp_server",
-      title: "MCP 服务",
+      id: "local_service",
+      title: "本地服务",
       description: "主窗口打开时自动启动，关闭时自动停止。",
       enabled: false,
       status: "stopped",
@@ -1057,7 +1057,7 @@ describe("WailsWorkbenchClient", () => {
         request.capability === "settings.set_feature_enabled" ||
         request.capability === "settings.rotate_feature_key"
       ) {
-        return envelope(request.request_id, { ok: true, feature_id: "mcp_server" });
+        return envelope(request.request_id, { ok: true, feature_id: "local_service" });
       }
       return envelope(request.request_id, {});
     });
@@ -1070,11 +1070,11 @@ describe("WailsWorkbenchClient", () => {
     await client.session();
     expect(await client.settings()).toEqual({ features: [feature] });
     expect(
-      await client.setFeatureEnabled({ feature_id: "mcp_server", enabled: true }),
-    ).toEqual({ ok: true, feature_id: "mcp_server" });
-    expect(await client.rotateFeatureKey({ feature_id: "mcp_server" })).toEqual({
+      await client.setFeatureEnabled({ feature_id: "local_service", enabled: true }),
+    ).toEqual({ ok: true, feature_id: "local_service" });
+    expect(await client.rotateFeatureKey({ feature_id: "local_service" })).toEqual({
       ok: true,
-      feature_id: "mcp_server",
+      feature_id: "local_service",
     });
     await client.copyText("flk_test_key");
     await client.openExternalURL("https://example.com/docs");
@@ -1086,7 +1086,7 @@ describe("WailsWorkbenchClient", () => {
     const toggleRequest = harness.requests.find(
       (request) => request.capability === "settings.set_feature_enabled",
     );
-    expect(toggleRequest?.input).toEqual({ feature_id: "mcp_server", enabled: true });
+    expect(toggleRequest?.input).toEqual({ feature_id: "local_service", enabled: true });
     expect(toggleRequest?.idempotency_key).toBeUndefined();
     expect(copyText).toHaveBeenCalledWith("flk_test_key");
     expect(openExternalURL).toHaveBeenCalledWith("https://example.com/docs");

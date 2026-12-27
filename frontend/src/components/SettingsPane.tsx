@@ -340,7 +340,7 @@ function FeatureRow({
                   <button
                     className="settings-input-action"
                     type="button"
-                    aria-label={`复制 ${feature.title}地址`}
+                    aria-label={`复制${feature.title}地址`}
                     title="复制服务地址"
                     onClick={() => onCopyEndpoint(feature)}
                   >
@@ -369,7 +369,7 @@ function FeatureRow({
                     <button
                       className="settings-input-action"
                       type="button"
-                      aria-label={`${keyVisible ? "隐藏" : "显示"} ${feature.title} API Key`}
+                      aria-label={`${keyVisible ? "隐藏" : "显示"}${feature.title} API Key`}
                       title={keyVisible ? "隐藏 API Key" : "显示 API Key"}
                       aria-pressed={keyVisible}
                       onClick={onToggleKeyVisibility}
@@ -379,7 +379,7 @@ function FeatureRow({
                     <button
                       className="settings-input-action"
                       type="button"
-                      aria-label={`复制 ${feature.title} API Key`}
+                      aria-label={`复制${feature.title} API Key`}
                       title="复制 API Key"
                       onClick={() => onCopyKey(feature)}
                     >
@@ -388,7 +388,7 @@ function FeatureRow({
                     <button
                       className="settings-input-action is-danger"
                       type="button"
-                      aria-label={`重置 ${feature.title} API Key`}
+                      aria-label={`重置${feature.title} API Key`}
                       title="重置 API Key"
                       disabled={pending || rotating || confirmingReset}
                       onClick={() => onRequestReset(feature)}
@@ -405,7 +405,7 @@ function FeatureRow({
                 <button
                   className="settings-button settings-button-primary"
                   type="button"
-                  aria-label={`复制 ${feature.title}接入提示词`}
+                  aria-label={`复制${feature.title}接入提示词`}
                   disabled={!canCopyPrompt}
                   onClick={() => onCopyPrompt(feature)}
                 >
