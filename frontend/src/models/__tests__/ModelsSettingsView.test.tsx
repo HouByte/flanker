@@ -232,7 +232,7 @@ function createClient(options: FakeClientOptions = {}) {
     updateModelConnectionModels,
     setModelSlot,
     syncModelCatalog,
-    info: vi.fn(async () => ({ name: "Flanker", version: "0.0.2" })),
+    info: vi.fn(async () => ({ name: "Flanker", version: "0.0.3" })),
   } as unknown as WorkbenchClient;
 
   return {
