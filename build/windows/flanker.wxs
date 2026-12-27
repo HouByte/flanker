@@ -30,6 +30,8 @@
               <Component Id="FlankerUpdaterResources" Guid="7E7B7607-98AF-4B36-86EC-4D0CE2542D1A" Win64="yes">
                 <File Id="FlankerUpdaterHelper" Name="installer.exe" Source="$(var.HelperPath)" />
                 <File Id="FlankerUpdaterManifest" Name="product.yaml" Source="$(var.ManifestPath)" />
+                <RemoveFolder Id="RemoveUpdaterFolder" Directory="UpdaterFolder" On="uninstall" />
+                <RemoveFolder Id="RemoveResourcesFolder" Directory="ResourcesFolder" On="uninstall" />
                 <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="UpdaterResources" Type="integer" Value="1" KeyPath="yes" />
               </Component>
             </Directory>
