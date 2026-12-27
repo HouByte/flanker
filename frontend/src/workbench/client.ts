@@ -6,6 +6,65 @@ export interface AppInfo {
   version: string;
 }
 
+export interface UpdateFailure {
+  code: string;
+  message: string;
+}
+
+export interface UpdateResult {
+  schema_version: number;
+  version: string;
+  status: "updated" | "failed" | "relaunch_failed";
+  previous_version: string;
+  error?: UpdateFailure;
+  relaunch_error?: UpdateFailure;
+}
+
+export type UpdatePhase = "waiting" | "downloading" | "verifying" | "installing";
+
+export type UpdateEvent =
+  | {
+      event: "update.available" | "update.complete";
+      version?: string;
+      current_version?: string;
+      channel?: string;
+    }
+  | {
+      event: "update.not_available";
+      version?: string;
+      current_version?: string;
+      channel?: string;
+    }
+  | {
+      event: "update.progress";
+      phase: UpdatePhase;
+      downloaded?: number;
+      total?: number;
+    }
+  | {
+      event: "update.ready";
+      version?: string;
+      release?: string;
+      sha256?: string;
+    }
+  | {
+      event: "update.error";
+      code?: string;
+      message?: string;
+    };
+
+export interface UpdateSnapshot {
+  state: string;
+  version?: string;
+  current_version?: string;
+  channel?: string;
+  phase?: UpdatePhase | string;
+  downloaded?: number;
+  total?: number;
+  error?: UpdateFailure;
+  result?: UpdateResult;
+}
+
 export type DesktopCommand =
   | { type: "open-settings"; category?: string }
   | { type: "open-todos" }
@@ -685,6 +744,10 @@ export interface WorkbenchClient {
   readonly connectionState: ConnectionState;
 
   info(): Promise<AppInfo>;
+  updateStatus?(): Promise<UpdateSnapshot>;
+  checkForUpdate?(): Promise<void>;
+  restartForUpdate?(): Promise<void>;
+  subscribeUpdate?(listener: (event: UpdateEvent) => void): () => void;
   subscribeDesktopCommand?(listener: (command: DesktopCommand) => void): () => void;
   session(): Promise<Session>;
   capabilities(): Promise<CapabilityDescriptor[]>;

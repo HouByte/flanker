@@ -25,6 +25,15 @@
             <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
             <Shortcut Id="StartMenuShortcut" Directory="FlankerMenuFolder" Name="Flanker" Description="Flanker personal Agent workbench" Target="[#FlankerExe]" WorkingDirectory="INSTALLDIR" />
           </Component>
+          <Directory Id="ResourcesFolder" Name="resources">
+            <Directory Id="UpdaterFolder" Name="updater">
+              <Component Id="FlankerUpdaterResources" Guid="7E7B7607-98AF-4B36-86EC-4D0CE2542D1A" Win64="yes">
+                <File Id="FlankerUpdaterHelper" Name="installer.exe" Source="$(var.HelperPath)" />
+                <File Id="FlankerUpdaterManifest" Name="product.yaml" Source="$(var.ManifestPath)" />
+                <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="UpdaterResources" Type="integer" Value="1" KeyPath="yes" />
+              </Component>
+            </Directory>
+          </Directory>
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder">
@@ -39,6 +48,7 @@
 
     <Feature Id="FlankerFeature" Title="Flanker" Level="1">
       <ComponentRef Id="FlankerExecutable" />
+      <ComponentRef Id="FlankerUpdaterResources" />
       <ComponentRef Id="FlankerStartMenu" />
     </Feature>
   </Product>

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	stdruntime "runtime"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/HouByte/flanker/internal/logging"
 	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/settings"
+	"github.com/HouByte/flanker/internal/updater"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -49,6 +51,12 @@ type desktopTray interface {
 	Stop()
 }
 
+type updateController interface {
+	Snapshot() updater.Snapshot
+	Prepare(context.Context) error
+	StartUpdate(int) error
+}
+
 // AppInfo describes the running desktop application shell.
 type AppInfo struct {
 	Name    string `json:"name"`
@@ -62,6 +70,8 @@ type App struct {
 	settings *settings.Service
 	smoke    *webViewSmoke
 	tray     desktopTray
+	updates  updateController
+	quit     func()
 
 	mu       sync.Mutex
 	ctx      context.Context
@@ -85,6 +95,63 @@ func newApp(localCore desktopCore, logger *slog.Logger) *App {
 // Info returns static application metadata without exposing host details.
 func (a *App) Info() AppInfo {
 	return AppInfo{Name: appName, Version: appVersion}
+}
+
+// UpdateStatus returns the current update presentation state and last consumed result.
+func (a *App) UpdateStatus() updater.Snapshot {
+	if a == nil || a.updates == nil {
+		return updater.Snapshot{
+			State: "unavailable",
+			Error: &updater.Failure{Code: "updater_unavailable", Message: updater.ErrUnavailable.Error()},
+		}
+	}
+	return a.updates.Snapshot()
+}
+
+// CheckForUpdate asks the installer helper to discover, download, and verify an update.
+func (a *App) CheckForUpdate() error {
+	if a == nil || a.updates == nil {
+		return updater.ErrUnavailable
+	}
+	if err := a.updates.Prepare(a.baseContext()); err != nil {
+		a.logError("check for update failed", "error", err)
+		return err
+	}
+	return nil
+}
+
+// RestartForUpdate starts the apply helper, then asks Wails to run its normal shutdown.
+func (a *App) RestartForUpdate() error {
+	if a == nil || a.updates == nil {
+		return updater.ErrUnavailable
+	}
+	if err := a.updates.StartUpdate(os.Getpid()); err != nil {
+		a.logError("start update helper failed", "error", err)
+		return err
+	}
+	if a.quit == nil {
+		return errors.New("desktop quit is unavailable")
+	}
+	a.quit()
+	return nil
+}
+
+func (a *App) emitUpdate(event updater.Event) {
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx != nil {
+		runtime.EventsEmit(ctx, updater.EventName, event)
+	}
+	if event.Event == "update.error" {
+		a.logError("updater helper reported failure", "code", event.Code, "error", event.Message)
+	}
+}
+
+func (a *App) logError(message string, args ...any) {
+	if a != nil && a.logger != nil {
+		a.logger.Error(message, args...)
+	}
 }
 
 // Invoke executes one JSON capability request and always returns a structured JSON envelope.
@@ -362,6 +429,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 // Run starts the Wails desktop shell with the supplied frontend assets.
 func Run(assets fs.FS) error {
 	app := newApp(nil, nil)
+	app.quit = func() { runtime.Quit(app.baseContext()) }
 	app.smoke = newWebViewSmokeFromEnv(nil)
 	var localCore *core.Core
 
@@ -383,6 +451,13 @@ func Run(assets fs.FS) error {
 			}
 		}
 		logger.Info("starting desktop application", "version", appVersion, "data_dir", cfg.DataDir)
+		if executable, executableErr := os.Executable(); executableErr == nil {
+			if err := configureUpdater(app, executable, cfg.DataDir, appVersion, logger); err != nil {
+				logger.Warn("desktop updater unavailable", "error", err)
+			}
+		} else {
+			logger.Warn("desktop updater unavailable", "error", executableErr)
+		}
 
 		settingsService, err := settings.NewService(cfg.DataDir, logger)
 		if err != nil {
@@ -445,4 +520,44 @@ func Run(assets fs.FS) error {
 		return profileErr
 	}
 	return nil
+}
+
+func configureUpdater(app *App, executable, dataDir, currentVersion string, logger *slog.Logger) error {
+	helper, manifest, err := updater.PackagedResources(executable)
+	if err != nil {
+		return err
+	}
+	relaunch, err := updater.ApplicationPath(executable)
+	if err != nil {
+		return err
+	}
+	manager, err := updater.New(updater.Options{
+		PackagedHelper:   helper,
+		PackagedManifest: manifest,
+		StableDir:        filepath.Join(dataDir, "updater"),
+		RelaunchPath:     relaunch,
+		CurrentVersion:   currentVersion,
+		Channel:          updater.DefaultChannel,
+		Emit:             app.emitUpdate,
+	})
+	if err != nil {
+		return err
+	}
+	result, resultErr := manager.ConsumeResult()
+	if result != nil && logger != nil {
+		if result.Status == "updated" {
+			logger.Info("consumed update result", "version", result.Version, "previous_version", result.PreviousVersion, "status", result.Status)
+		} else {
+			args := []any{"version", result.Version, "previous_version", result.PreviousVersion, "status", result.Status}
+			if result.Error != nil {
+				args = append(args, "error_code", result.Error.Code, "error", result.Error.Message)
+			}
+			if result.RelaunchError != nil {
+				args = append(args, "relaunch_error_code", result.RelaunchError.Code, "relaunch_error", result.RelaunchError.Message)
+			}
+			logger.Error("previous update did not complete", args...)
+		}
+	}
+	app.updates = manager
+	return resultErr
 }

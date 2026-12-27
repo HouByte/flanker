@@ -36,6 +36,7 @@ import { TodoInspector } from "./todo/TodoInspector";
 import { TodoWorkbench } from "./todo/TodoWorkbench";
 import { useTodoController } from "./todo/useTodoController";
 import { TranslationWorkbench } from "./translation/TranslationWorkbench";
+import { updateResultNotice } from "./updater/state";
 import { isWorkbenchError, WorkbenchError } from "./workbench/errors";
 import type {
   ConnectionState,
@@ -88,6 +89,7 @@ export function App({
   const isWide = useMediaQuery("(min-width: 1341px)");
 
   const toastSequenceRef = useRef(0);
+  const updateResultShownRef = useRef(false);
   const toastTimersRef = useRef<number[]>([]);
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null);
   const overlayReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -224,15 +226,35 @@ export function App({
     [],
   );
 
-  const showToast = useCallback((message: string) => {
+  const showToast = useCallback((message: string, durationMs = 4000) => {
     toastSequenceRef.current += 1;
     const id = toastSequenceRef.current;
     setToasts((current) => [...current.slice(-2), { id, message }]);
     const timer = window.setTimeout(() => {
       setToasts((current) => current.filter((toast) => toast.id !== id));
-    }, 4000);
+    }, durationMs);
     toastTimersRef.current.push(timer);
   }, []);
+
+  useEffect(() => {
+    if (!client.updateStatus) {
+      return;
+    }
+    let active = true;
+    client.updateStatus().then(
+      (snapshot) => {
+        const notice = snapshot.result ? updateResultNotice(snapshot.result) : null;
+        if (active && notice && !updateResultShownRef.current) {
+          updateResultShownRef.current = true;
+          showToast(notice, 10000);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [client, showToast]);
 
   const todo = useTodoController({
     client,

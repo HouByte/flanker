@@ -1,4 +1,11 @@
-import { Cancel, Info, Invoke } from "../../wailsjs/go/desktop/App";
+import {
+  Cancel,
+  CheckForUpdate,
+  Info,
+  Invoke,
+  RestartForUpdate,
+  UpdateStatus,
+} from "../../wailsjs/go/desktop/App";
 import { BrowserOpenURL, ClipboardSetText, EventsOn } from "../../wailsjs/runtime/runtime";
 import type {
   AddActivityInput,
@@ -65,6 +72,9 @@ import type {
   UnlinkResult,
   UnlinkTodoInput,
   UpdateTodoInput,
+  UpdateEvent,
+  UpdatePhase,
+  UpdateSnapshot,
   VerifyModelBindingInput,
   VerifyModelBindingResult,
   WorkbenchClient,
@@ -85,12 +95,16 @@ import {
 import { createRequestId } from "./ids";
 
 export const DESKTOP_COMMAND_EVENT_NAME = "flanker:desktop-command";
+export const UPDATE_EVENT_NAME = "flanker:update";
 
 export interface WailsBridge {
   info(): Promise<AppInfo> | AppInfo;
   invoke(requestJSON: string): Promise<string> | string;
   cancel(requestID: string): Promise<void> | void;
   subscribe(eventName: string, listener: (payload: unknown) => void): () => void;
+  updateStatus?(): Promise<UpdateSnapshot> | UpdateSnapshot;
+  checkForUpdate?(): Promise<void> | void;
+  restartForUpdate?(): Promise<void> | void;
   copyText?(text: string): Promise<void> | void;
   openExternalURL?(url: string): Promise<void> | void;
 }
@@ -114,6 +128,15 @@ export const defaultWailsBridge: WailsBridge = {
   },
   subscribe(eventName: string, listener: (payload: unknown) => void) {
     return EventsOn(eventName, listener);
+  },
+  async updateStatus() {
+    return (await UpdateStatus()) as unknown as UpdateSnapshot;
+  },
+  async checkForUpdate() {
+    await CheckForUpdate();
+  },
+  async restartForUpdate() {
+    await RestartForUpdate();
   },
   async copyText(text: string) {
     const copied = await ClipboardSetText(text);
@@ -181,6 +204,127 @@ function parseDesktopCommand(payload: unknown): DesktopCommand | null {
     return { type: "open-todo", todoId: payload.todo_id };
   }
   return null;
+}
+
+function optionalString(record: Record<string, unknown>, key: string): string | undefined {
+  return typeof record[key] === "string" ? record[key] : undefined;
+}
+
+function optionalNumber(record: Record<string, unknown>, key: string): number | undefined {
+  return typeof record[key] === "number" && Number.isFinite(record[key]) ? record[key] : undefined;
+}
+
+function parseUpdateEvent(payload: unknown): UpdateEvent | null {
+  if (!isRecord(payload) || typeof payload.event !== "string") {
+    return null;
+  }
+  const version = optionalString(payload, "version");
+  const currentVersion = optionalString(payload, "current_version");
+  const channel = optionalString(payload, "channel");
+  const common = {
+    ...(version ? { version } : {}),
+    ...(currentVersion ? { current_version: currentVersion } : {}),
+    ...(channel ? { channel } : {}),
+  };
+  switch (payload.event) {
+    case "update.available":
+    case "update.complete":
+    case "update.not_available":
+      return { event: payload.event, ...common };
+    case "update.progress": {
+      const phase = payload.phase;
+      if (
+        phase !== "waiting" &&
+        phase !== "downloading" &&
+        phase !== "verifying" &&
+        phase !== "installing"
+      ) {
+        return null;
+      }
+      const downloaded = optionalNumber(payload, "downloaded");
+      const total = optionalNumber(payload, "total");
+      return {
+        event: "update.progress",
+        phase: phase as UpdatePhase,
+        ...(downloaded !== undefined ? { downloaded } : {}),
+        ...(total !== undefined ? { total } : {}),
+      };
+    }
+    case "update.ready": {
+      const release = optionalString(payload, "release");
+      const sha256 = optionalString(payload, "sha256");
+      return {
+        event: "update.ready",
+        ...common,
+        ...(release ? { release } : {}),
+        ...(sha256 ? { sha256 } : {}),
+      };
+    }
+    case "update.error": {
+      const code = optionalString(payload, "code");
+      const message = optionalString(payload, "message");
+      return {
+        event: "update.error",
+        ...(code ? { code } : {}),
+        ...(message ? { message } : {}),
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+function parseUpdateSnapshot(value: unknown): UpdateSnapshot {
+  if (!isRecord(value) || typeof value.state !== "string") {
+    throw invalidResponseError("update status was malformed");
+  }
+  const snapshot: UpdateSnapshot = { state: value.state };
+  for (const key of ["version", "current_version", "channel", "phase"] as const) {
+    const text = optionalString(value, key);
+    if (text !== undefined) {
+      snapshot[key] = text;
+    }
+  }
+  for (const key of ["downloaded", "total"] as const) {
+    const number = optionalNumber(value, key);
+    if (number !== undefined) {
+      snapshot[key] = number;
+    }
+  }
+  if (isRecord(value.error)) {
+    snapshot.error = {
+      code: optionalString(value.error, "code") ?? "update_failed",
+      message: optionalString(value.error, "message") ?? "更新失败",
+    };
+  }
+  if (isRecord(value.result)) {
+    const status = value.result.status;
+    if (
+      typeof value.result.version === "string" &&
+      typeof value.result.previous_version === "string" &&
+      (status === "updated" || status === "failed" || status === "relaunch_failed")
+    ) {
+      snapshot.result = {
+        schema_version: optionalNumber(value.result, "schema_version") ?? 1,
+        version: value.result.version,
+        previous_version: value.result.previous_version,
+        status,
+      };
+      if (isRecord(value.result.error)) {
+        snapshot.result.error = {
+          code: optionalString(value.result.error, "code") ?? "update_failed",
+          message: optionalString(value.result.error, "message") ?? "更新失败",
+        };
+      }
+      if (isRecord(value.result.relaunch_error)) {
+        snapshot.result.relaunch_error = {
+          code: optionalString(value.result.relaunch_error, "code") ?? "relaunch_failed",
+          message: optionalString(value.result.relaunch_error, "message") ?? "无法重新启动 Flanker",
+        };
+      }
+    }
+  }
+  return snapshot;
 }
 
 function parseFieldErrors(value: unknown): WorkbenchFieldError[] {
@@ -340,6 +484,57 @@ export class WailsWorkbenchClient implements WorkbenchClient {
     } catch {
       throw bridgeFailureError("bridge_unavailable");
     }
+  }
+
+  async updateStatus(): Promise<UpdateSnapshot> {
+    if (!this.bridge.updateStatus) {
+      throw new WorkbenchError("bridge_unavailable", "当前环境不支持应用更新");
+    }
+    try {
+      return parseUpdateSnapshot(await this.bridge.updateStatus());
+    } catch (error) {
+      if (error instanceof WorkbenchError) {
+        throw error;
+      }
+      throw invalidResponseError("无法读取更新状态");
+    }
+  }
+
+  async checkForUpdate(): Promise<void> {
+    if (!this.bridge.checkForUpdate) {
+      throw new WorkbenchError("bridge_unavailable", "当前环境不支持应用更新");
+    }
+    try {
+      await this.bridge.checkForUpdate();
+    } catch (error) {
+      throw new WorkbenchError(
+        "bridge_unavailable",
+        error instanceof Error && error.message ? error.message : "无法启动更新程序",
+      );
+    }
+  }
+
+  async restartForUpdate(): Promise<void> {
+    if (!this.bridge.restartForUpdate) {
+      throw new WorkbenchError("bridge_unavailable", "当前环境不支持应用更新");
+    }
+    try {
+      await this.bridge.restartForUpdate();
+    } catch (error) {
+      throw new WorkbenchError(
+        "bridge_unavailable",
+        error instanceof Error && error.message ? error.message : "无法启动更新程序",
+      );
+    }
+  }
+
+  subscribeUpdate(listener: (event: UpdateEvent) => void): () => void {
+    return this.bridge.subscribe(UPDATE_EVENT_NAME, (payload) => {
+      const event = parseUpdateEvent(payload);
+      if (event) {
+        listener(event);
+      }
+    });
   }
 
   async session(): Promise<Session> {
