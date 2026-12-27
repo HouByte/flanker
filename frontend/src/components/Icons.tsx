@@ -49,6 +49,10 @@ export type IconName =
   | "refresh"
   | "flag"
   | "info"
+  | "translate"
+  | "swap"
+  | "volume"
+  | "stop"
   | "arrow-up-right";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
@@ -308,6 +312,31 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M5 5h11l-1.5 3.5L16 12H5" />
     </>
   ),
+  translate: (
+    <>
+      <path d="M4 6h8" />
+      <path d="M8 4v2c0 3.2-1.8 5.8-4 7" />
+      <path d="M6 9.5c1 1.8 2.6 3.2 4.6 3.9" />
+      <path d="M13 19l3.6-8 3.6 8" />
+      <path d="M14.4 16.2h4.4" />
+    </>
+  ),
+  swap: (
+    <>
+      <path d="M5 8h14" />
+      <path d="M15.5 4.5 19 8l-3.5 3.5" />
+      <path d="M19 16H5" />
+      <path d="M8.5 12.5 5 16l3.5 3.5" />
+    </>
+  ),
+  volume: (
+    <>
+      <path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5z" />
+      <path d="M15.5 9.2a4 4 0 0 1 0 5.6" />
+      <path d="M18 6.6a7.6 7.6 0 0 1 0 10.8" />
+    </>
+  ),
+  stop: <rect x="6.5" y="6.5" width="11" height="11" rx="2" />,
 };
 
 interface IconProps {

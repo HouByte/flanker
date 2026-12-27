@@ -21,17 +21,19 @@ const (
 	SlotQuick SlotKey = "quick"
 	// SlotComplex is the slot for long reasoning tasks.
 	SlotComplex SlotKey = "complex"
+	// SlotTranslation is the slot for the built-in translation agent.
+	SlotTranslation SlotKey = "translation"
 )
 
 // SlotKeys returns every usage slot in display order.
 func SlotKeys() []SlotKey {
-	return []SlotKey{SlotAssistant, SlotQuick, SlotComplex}
+	return []SlotKey{SlotAssistant, SlotQuick, SlotComplex, SlotTranslation}
 }
 
 // Valid reports whether s is a supported usage slot.
 func (s SlotKey) Valid() bool {
 	switch s {
-	case SlotAssistant, SlotQuick, SlotComplex:
+	case SlotAssistant, SlotQuick, SlotComplex, SlotTranslation:
 		return true
 	default:
 		return false
@@ -47,6 +49,8 @@ func (s SlotKey) Label() string {
 		return "快速任务"
 	case SlotComplex:
 		return "复杂任务"
+	case SlotTranslation:
+		return "翻译"
 	default:
 		return string(s)
 	}
@@ -54,7 +58,7 @@ func (s SlotKey) Label() string {
 
 // FollowsAssistant reports whether the slot falls back to the assistant slot.
 func (s SlotKey) FollowsAssistant() bool {
-	return s == SlotQuick || s == SlotComplex
+	return s == SlotQuick || s == SlotComplex || s == SlotTranslation
 }
 
 // VerifyStatus records whether a connection or binding was checked upstream.
@@ -222,6 +226,7 @@ type ModelUsage struct {
 	ID               platform.ID
 	ConnectionID     platform.ID
 	BindingID        platform.ID
+	AgentRunID       *platform.ID
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
@@ -266,7 +271,7 @@ func (s Settings) ResolvedSlot(key SlotKey) (SlotAssignment, bool) {
 
 // EffectiveSlot returns the binding that a usage slot actually resolves to.
 //
-// A quick or complex slot without its own assignment follows the assistant slot.
+// A quick, complex, or translation slot without its own assignment follows the assistant slot.
 func (s Settings) EffectiveSlot(key SlotKey) (SlotAssignment, bool) {
 	slot, ok := s.ResolvedSlot(key)
 	if ok && slot.ModelBindingID != nil {

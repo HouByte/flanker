@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  isDeveloperMode,
-  toggleDeveloperMode,
-} from "./app/developerMode";
-import {
   AVAILABLE_WORKBENCH_VIEWS,
   DEFAULT_SETTINGS_CATEGORY_ID,
   DEFAULT_WORKBENCH_VIEW_ID,
@@ -39,6 +35,7 @@ import { WindowControls } from "./components/WindowControls";
 import { TodoInspector } from "./todo/TodoInspector";
 import { TodoWorkbench } from "./todo/TodoWorkbench";
 import { useTodoController } from "./todo/useTodoController";
+import { TranslationWorkbench } from "./translation/TranslationWorkbench";
 import { isWorkbenchError, WorkbenchError } from "./workbench/errors";
 import type {
   ConnectionState,
@@ -86,7 +83,6 @@ export function App({
     initialPlatform ?? null,
   );
   const [windowMaximised, setWindowMaximised] = useState(false);
-  const [, setDeveloperModeState] = useState(() => isDeveloperMode());
 
   const isNarrow = useMediaQuery("(max-width: 720px)");
   const isWide = useMediaQuery("(min-width: 1341px)");
@@ -144,31 +140,6 @@ export function App({
   useEffect(() => {
     savePreferences(preferences);
   }, [preferences]);
-
-  useEffect(() => {
-    const handleDeveloperShortcut = (event: KeyboardEvent) => {
-      if (
-        event.code !== "KeyD" ||
-        !event.altKey ||
-        !event.shiftKey ||
-        !(event.metaKey || event.ctrlKey)
-      ) {
-        return;
-      }
-      event.preventDefault();
-      const enabled = toggleDeveloperMode();
-      setDeveloperModeState(enabled);
-      if (!enabled) {
-        setPreferences((current) =>
-          current.selectedSettingsCategory === "models"
-            ? { ...current, selectedSettingsCategory: DEFAULT_SETTINGS_CATEGORY_ID }
-            : current,
-        );
-      }
-    };
-    window.addEventListener("keydown", handleDeveloperShortcut);
-    return () => window.removeEventListener("keydown", handleDeveloperShortcut);
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -320,6 +291,17 @@ export function App({
     setSettingsOpen(false);
     setPreferences((current) => ({ ...current, activeView: view }));
   }, []);
+
+  const openModelSettings = useCallback(() => {
+    setAccountMenuOpen(false);
+    setPaletteOpen(false);
+    setPreferences((current) => ({
+      ...current,
+      previousWorkbenchView: settingsOpen ? current.previousWorkbenchView : current.activeView,
+      selectedSettingsCategory: "models",
+    }));
+    setSettingsOpen(true);
+  }, [settingsOpen]);
 
   const returnToWorkbench = useCallback(() => {
     setSettingsOpen(false);
@@ -641,6 +623,13 @@ export function App({
               notify={showToast}
               theme={preferences.theme}
               onThemeChange={changeTheme}
+            />
+          ) : activeView === "translate" ? (
+            <TranslationWorkbench
+              client={client}
+              connection={connection}
+              notify={showToast}
+              onOpenModelSettings={openModelSettings}
             />
           ) : (
             <TodoWorkbench

@@ -89,13 +89,17 @@ func (m *recordingModel) record(ctx context.Context, message *schema.Message) bo
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	_, _ = m.recorder.RecordUsage(recordCtx, model.ModelUsage{
+	record := model.ModelUsage{
 		ConnectionID:     m.connection,
 		BindingID:        m.binding,
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
 		TotalTokens:      total,
 		RecordedAt:       time.Now(),
-	})
+	}
+	if runID, ok := model.AgentRunIDFromContext(ctx); ok {
+		record.AgentRunID = &runID
+	}
+	_, _ = m.recorder.RecordUsage(recordCtx, record)
 	return true
 }

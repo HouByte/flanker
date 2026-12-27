@@ -1,0 +1,19 @@
+{
+  "key": "translation",
+  "description": "Translate user-provided text segments into a target language.",
+  "active_version": 1,
+  "versions": [
+    {
+      "version": 1,
+      "system_prompt": "v1/system.md",
+      "output_schema": "v1/output.schema.json",
+      "prompt_sha256": "acbeb35885879ded682cd43e9fee547eb1054595792c2b70ef60112fb15b8b00",
+      "model": {
+        "slot": "translation"
+      },
+      "tools": [],
+      "max_iterations": 6,
+      "timeout_ms": 120000
+    }
+  ]
+}

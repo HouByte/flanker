@@ -24,6 +24,8 @@ const expected = {
   "/tag-merges": ["post"],
   "/todo-statuses": ["get", "post"],
   "/todo-statuses/{status_label_id}": ["patch", "delete"],
+  "/translations": ["post"],
+  "/agent-runs/{run_id}": ["get"],
 };
 const methods = new Set(["get", "post", "put", "patch", "delete", "options", "head", "trace"]);
 const scopes = new Set([
@@ -33,6 +35,8 @@ const scopes = new Set([
   "todo.complete",
   "tag.read",
   "tag.write",
+  "agent.read",
+  "agent.run",
 ]);
 
 function fail(message) {
@@ -91,6 +95,7 @@ for (const [apiPath, pathItem] of Object.entries(paths)) {
 for (const [apiPath, method] of [
   ["/todos", "post"],
   ["/todos/{todo_id}/activities", "post"],
+  ["/translations", "post"],
 ]) {
   const params = paths[apiPath][method].parameters ?? [];
   if (!params.some((param) => param.$ref === "#/components/parameters/IdempotencyKeyRequired")) {

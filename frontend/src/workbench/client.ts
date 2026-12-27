@@ -332,7 +332,7 @@ export interface ArchiveStatusLabelResult {
   archived: boolean;
 }
 
-export type ModelSlotKey = "assistant" | "quick" | "complex";
+export type ModelSlotKey = "assistant" | "quick" | "complex" | "translation";
 
 export interface ModelConnection {
   id: string;
@@ -558,6 +558,91 @@ export interface RemoveModelConnectionResult {
   removed: boolean;
 }
 
+export type TranslationPhonetic = "none" | "source" | "target" | "both";
+export type TranslationPreserve = "markdown" | "code" | "plain";
+
+export interface LexiconLookupInput {
+  term: string;
+  source_lang: string;
+  target_lang: string;
+}
+
+export interface LexiconLookupResult {
+  found: boolean;
+  term: string;
+  translation?: string;
+  source_lang: string;
+  target_lang: string;
+  note?: string;
+}
+
+export interface TranslateSegment {
+  id: string;
+  text: string;
+}
+
+export interface TranslationGlossaryEntry {
+  source: string;
+  target: string;
+}
+
+export interface TranslateInput {
+  segments: TranslateSegment[];
+  source_lang: string;
+  target_lang: string;
+  domain?: string;
+  glossary?: TranslationGlossaryEntry[];
+  phonetic?: TranslationPhonetic;
+  preserve?: TranslationPreserve[];
+}
+
+export interface TranslationPhoneticValue {
+  scheme: string;
+  value: string;
+}
+
+export interface TranslationSegmentResult {
+  id: string;
+  source_text: string;
+  translated_text: string;
+  target_phonetic?: TranslationPhoneticValue | null;
+}
+
+export interface TranslationResult {
+  source_lang: string;
+  target_lang: string;
+  segments: TranslationSegmentResult[];
+}
+
+export type AgentRunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
+
+export interface AgentRunUsage {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface AgentRun {
+  id: string;
+  agent_key: string;
+  agent_version: number;
+  prompt_version: number;
+  status: AgentRunStatus;
+  input?: unknown;
+  output?: TranslationResult | null;
+  error_code?: string | null;
+  usage: AgentRunUsage;
+  model_binding_id?: string | null;
+  created_at_ms: number;
+  started_at_ms?: number | null;
+  ended_at_ms?: number | null;
+  revision: number;
+}
+
+export interface AgentRunIDInput {
+  run_id: string;
+}
+
 export type SettingsFeatureStatus = "stopped" | "running" | "error";
 
 export interface SettingsFeature {
@@ -669,4 +754,11 @@ export interface WorkbenchClient {
     options?: RequestOptions,
   ): Promise<{ items: ModelBinding[] }>;
   setModelSlot(input: SetModelSlotInput, options?: RequestOptions): Promise<ModelSlot>;
+
+  lookupTranslation(
+    input: LexiconLookupInput,
+    options?: RequestOptions,
+  ): Promise<LexiconLookupResult>;
+  translate(input: TranslateInput, options: IdempotentRequestOptions): Promise<AgentRun>;
+  getAgentRun(input: AgentRunIDInput, options?: RequestOptions): Promise<AgentRun>;
 }
