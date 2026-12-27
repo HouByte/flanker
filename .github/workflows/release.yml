@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           stage="$(mktemp -d)"
           assets=()
-          for dir in release-dist/*/; do
+          for dir in "$GITHUB_WORKSPACE"/release-dist/*/; do
             [ -f "$dir/RELEASE.json" ] || continue
             target="$(basename "$dir")"
             name="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).package.name)' "$dir/RELEASE.json")"
@@ -112,11 +112,12 @@ jobs:
             cp "$dir/SHA256SUMS" "$stage/SHA256SUMS-$target"
             assets+=("$stage/RELEASE-$target.json" "$stage/SHA256SUMS-$target")
           done
-          assets+=("release-dist/update-$RELEASE_CHANNEL.json")
+          assets+=("$GITHUB_WORKSPACE/release-dist/update-$RELEASE_CHANNEL.json")
           notes="Flanker $VERSION"$'\n'
           for asset in "${assets[@]}"; do
             notes+="- $(basename "$asset")"$'\n'
           done
+          cd "$GITHUB_WORKSPACE/product"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             gh release create "v$VERSION" --target "$GITHUB_SHA" \
               --title "Flanker $VERSION" --notes "$notes" "${assets[@]}"
