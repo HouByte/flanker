@@ -30,13 +30,16 @@ const (
 	pathTagMerges
 	pathTodoStatuses
 	pathTodoStatus
+	pathTranslations
+	pathAgentRun
 )
 
 type apiPath struct {
-	kind      apiPathKind
-	todoRaw   string
-	tagRaw    string
-	statusRaw string
+	kind        apiPathKind
+	todoRaw     string
+	tagRaw      string
+	statusRaw   string
+	agentRunRaw string
 }
 
 type routeContext struct {
@@ -45,6 +48,7 @@ type routeContext struct {
 	todoID        platform.ID
 	tagID         platform.ID
 	statusLabelID platform.ID
+	agentRunID    platform.ID
 	req           *http.Request
 	resp          http.ResponseWriter
 }
@@ -93,6 +97,10 @@ func parseAPIPath(path string) (apiPath, bool) {
 		return apiPath{kind: pathTodoStatuses}, true
 	case len(parts) == 2 && parts[0] == "todo-statuses":
 		return apiPath{kind: pathTodoStatus, statusRaw: parts[1]}, true
+	case len(parts) == 1 && parts[0] == "translations":
+		return apiPath{kind: pathTranslations}, true
+	case len(parts) == 2 && parts[0] == "agent-runs":
+		return apiPath{kind: pathAgentRun, agentRunRaw: parts[1]}, true
 	default:
 		return apiPath{}, false
 	}
@@ -132,6 +140,10 @@ func allowedMethods(kind apiPathKind) []string {
 		return []string{http.MethodGet, http.MethodPost}
 	case pathTodoStatus:
 		return []string{http.MethodDelete, http.MethodPatch}
+	case pathTranslations:
+		return []string{http.MethodPost}
+	case pathAgentRun:
+		return []string{http.MethodGet}
 	default:
 		return nil
 	}
@@ -183,6 +195,10 @@ func routeRequiredScope(kind apiPathKind, method string) capability.Scope {
 		return capability.ScopeTodoWrite
 	case pathTodoStatus:
 		return capability.ScopeTodoWrite
+	case pathTranslations:
+		return capability.ScopeAgentRun
+	case pathAgentRun:
+		return capability.ScopeAgentRead
 	default:
 		return ""
 	}
@@ -233,6 +249,17 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 			return
 		}
 		route.tagID = parsed
+	}
+	if path.agentRunRaw != "" {
+		parsed, err := platform.ParseID(path.agentRunRaw)
+		if err != nil {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusBadRequest, code: gateway.CodeInvalidRequest,
+				title: "Invalid request", detail: "run_id must be a canonical ULID", field: "run_id", fieldCode: "invalid_id",
+			})
+			return
+		}
+		route.agentRunID = parsed
 	}
 	if path.statusRaw != "" {
 		parsed, err := platform.ParseID(path.statusRaw)
@@ -323,6 +350,10 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 		} else {
 			s.handleDeleteStatusLabel(route)
 		}
+	case pathTranslations:
+		s.handleCreateTranslation(route)
+	case pathAgentRun:
+		s.handleGetAgentRun(route)
 	}
 }
 

@@ -95,8 +95,8 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	if len(settings.Connections) != 1 || settings.Connections[0].ID != created.ID {
 		t.Fatalf("settings connections = %+v, want the created connection", settings.Connections)
 	}
-	if len(settings.Slots) != 3 {
-		t.Fatalf("settings slots = %+v, want three usage slots", settings.Slots)
+	if len(settings.Slots) != 4 {
+		t.Fatalf("settings slots = %+v, want four usage slots", settings.Slots)
 	}
 
 	modelsResponse := invokeRaw(t, local, gateway.Request{

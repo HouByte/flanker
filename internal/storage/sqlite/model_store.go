@@ -779,12 +779,13 @@ func (s *ModelStore) RecordUsage(ctx context.Context, usage model.ModelUsage) (m
 		_, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO model_usage_records
-			 (id, connection_id, binding_id, prompt_tokens, completion_tokens,
+			 (id, connection_id, binding_id, agent_run_id, prompt_tokens, completion_tokens,
 			  total_tokens, recorded_at_ms, revision)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			usage.ID.String(),
 			usage.ConnectionID.String(),
 			usage.BindingID.String(),
+			idArg(usage.AgentRunID),
 			usage.PromptTokens,
 			usage.CompletionTokens,
 			usage.TotalTokens,

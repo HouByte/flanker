@@ -653,7 +653,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 			Descriptor: capability.Descriptor{
 				Name:        CapabilityModelSlotSet,
 				Title:       "Set Model Slot",
-				Description: "Assign one model to a usage slot. Quick and complex slots follow the assistant slot when unset.",
+				Description: "Assign one model to a usage slot. Quick, complex, and translation slots follow the assistant slot when unset.",
 				TargetType:  "model_slot",
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"slot_key":         capability.StringSchema(),

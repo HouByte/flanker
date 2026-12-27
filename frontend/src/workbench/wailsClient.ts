@@ -2,6 +2,8 @@ import { Cancel, Info, Invoke } from "../../wailsjs/go/desktop/App";
 import { BrowserOpenURL, ClipboardSetText, EventsOn } from "../../wailsjs/runtime/runtime";
 import type {
   AddActivityInput,
+  AgentRun,
+  AgentRunIDInput,
   AppInfo,
   ArchiveStatusLabelInput,
   ArchiveStatusLabelResult,
@@ -20,6 +22,8 @@ import type {
   LinkTodoInput,
   ListTodoActivitiesInput,
   ListTodosInput,
+  LexiconLookupInput,
+  LexiconLookupResult,
   MergeTagsInput,
   MergeTagsResult,
   CreateModelConnectionInput,
@@ -52,6 +56,7 @@ import type {
   Tag,
   TagList,
   Todo,
+  TranslateInput,
   TodoActivity,
   TodoDetail,
   TodoIDInput,
@@ -464,6 +469,27 @@ export class WailsWorkbenchClient implements WorkbenchClient {
 
   setModelSlot(input: SetModelSlotInput, options?: RequestOptions): Promise<ModelSlot> {
     return this.mutation("model.slot.set", input, options);
+  }
+
+  lookupTranslation(
+    input: LexiconLookupInput,
+    options?: RequestOptions,
+  ): Promise<LexiconLookupResult> {
+    return this.invokeCapability<LexiconLookupResult>("translation.lexicon.lookup", input, {
+      ...(options ?? {}),
+      retryable: true,
+    });
+  }
+
+  translate(input: TranslateInput, options: IdempotentRequestOptions): Promise<AgentRun> {
+    return this.mutation("translation.translate", input, options);
+  }
+
+  getAgentRun(input: AgentRunIDInput, options?: RequestOptions): Promise<AgentRun> {
+    return this.invokeCapability<AgentRun>("agent.run.get", input, {
+      ...(options ?? {}),
+      retryable: true,
+    });
   }
 
   async copyText(text: string): Promise<void> {

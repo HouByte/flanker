@@ -26,6 +26,7 @@ type Target struct {
 	ExtraHeaders       map[string]string
 	BindingRevision    platform.Revision
 	ConnectionRevision platform.Revision
+	SupportsTools      bool
 }
 
 // ConnectionTarget is the catalog-access view of one provider connection.
@@ -165,6 +166,7 @@ func (r *Resolver) resolveBinding(ctx context.Context, bindingID platform.ID, re
 		ExtraHeaders:       cloneHeaders(connection.ExtraHeaders),
 		BindingRevision:    binding.Revision,
 		ConnectionRevision: connection.Revision,
+		SupportsTools:      binding.SupportsTools,
 	}, nil
 }
 

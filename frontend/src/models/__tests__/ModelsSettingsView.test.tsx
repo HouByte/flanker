@@ -146,6 +146,18 @@ function snapshot(overrides: Partial<ModelSettingsSnapshot> = {}): ModelSettings
         revision: 0,
         updated_at_ms: 0,
       },
+      {
+        slot_key: "translation",
+        label: "翻译",
+        connection_id: null,
+        model_binding_id: null,
+        display_name: null,
+        supports_tools: null,
+        verify_status: null,
+        follows_assistant: true,
+        revision: 0,
+        updated_at_ms: 0,
+      },
     ],
     verification_runs: [],
     catalog_caches: [],
@@ -244,6 +256,7 @@ describe("ModelsSettingsView", () => {
     expect(screen.getByText("默认助手")).toBeInTheDocument();
     expect(screen.getByText("快速任务")).toBeInTheDocument();
     expect(screen.getByText("复杂任务")).toBeInTheDocument();
+    expect(screen.getByText("翻译")).toBeInTheDocument();
     expect(screen.getByText("模型提供方连接")).toBeInTheDocument();
     expect(screen.getByText(/还没有模型提供方/)).toBeInTheDocument();
     expect(screen.queryAllByText("未验证").length).toBe(0);

@@ -1,7 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { setDeveloperMode } from "./app/developerMode";
 import { PREFERENCES_STORAGE_KEY } from "./app/preferences";
 import type {
   WindowChrome,
@@ -76,6 +75,32 @@ function createClient(options: ClientOptions = {}) {
   const copyText = vi.fn(async (_text: string) => undefined);
   const info = vi.fn(async () => ({ name: "Flanker", version: "0.0.2" }));
   const openExternalURL = vi.fn(async (_url: string) => undefined);
+  const modelSettings = vi.fn(async () => ({
+    connections: [],
+    bindings: [],
+    slots: [],
+    verification_runs: [],
+    catalog_caches: [],
+  }));
+  const modelCatalog = vi.fn(async () => ({ groups: [], providers: [] }));
+  const lookupTranslation = vi.fn(async (input: { term: string; source_lang: string; target_lang: string }) => ({
+    found: false,
+    term: input.term,
+    source_lang: input.source_lang,
+    target_lang: input.target_lang,
+  }));
+  const translate = vi.fn(async () => ({
+    id: "run_model_missing",
+    agent_key: "translation",
+    agent_version: 1,
+    prompt_version: 1,
+    status: "failed" as const,
+    error_code: "agent_model_unconfigured",
+    usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    created_at_ms: 1,
+    revision: 2,
+  }));
+  const getAgentRun = vi.fn(async () => translate());
   const getTodo = vi.fn(async () => {
     throw new WorkbenchError("not_found", "Todo not found");
   });
@@ -99,6 +124,11 @@ function createClient(options: ClientOptions = {}) {
     copyText,
     info,
     openExternalURL,
+    modelSettings,
+    modelCatalog,
+    lookupTranslation,
+    translate,
+    getAgentRun,
     listTodos: vi.fn(async () => ({ items: [], next_cursor: null, has_more: false })),
     listTags: vi.fn(async () => ({ items: [], revision: 1 })),
     searchTags: vi.fn(async () => []),
@@ -116,6 +146,8 @@ function createClient(options: ClientOptions = {}) {
     info,
     openExternalURL,
     getTodo,
+    lookupTranslation,
+    translate,
     emitDesktopCommand(command: DesktopCommand) {
       act(() => {
         desktopCommandListeners.forEach((listener) => listener(command));
@@ -297,7 +329,6 @@ async function openSettingsFromAccountMenu() {
 }
 
 afterEach(() => {
-  setDeveloperMode(false);
 });
 
 describe("App workbench shell", () => {
@@ -321,8 +352,9 @@ describe("App workbench shell", () => {
     expect(railHeader?.firstElementChild).toHaveClass("rail-brand");
     expect(railHeader?.lastElementChild).toHaveClass("rail-collapse");
     const navButtons = Array.from(rail.querySelectorAll(".rail-nav-item"));
-    expect(navButtons).toHaveLength(1);
+    expect(navButtons).toHaveLength(2);
     expect(navButtons[0]).toHaveAttribute("aria-label", "待办");
+    expect(navButtons[1]).toHaveAttribute("aria-label", "翻译");
     expect(screen.queryByRole("button", { name: "主控台" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "对话" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "资料库" })).not.toBeInTheDocument();
@@ -524,23 +556,23 @@ describe("App workbench shell", () => {
       const stored = readStoredPreferences();
       expect(stored.activeView).toBe("todos");
       expect(stored.previousWorkbenchView).toBe("todos");
-      expect(stored.selectedSettingsCategory).toBe("general");
+      expect(stored.selectedSettingsCategory).toBe("models");
       expect(stored.navCollapsed).toBe(true);
       expect(stored.conversationCollapsed).toBe(true);
       expect(stored.settingsCollapsed).toBeUndefined();
     });
 
     fireEvent.keyDown(window, { key: ",", metaKey: true });
-    expect(screen.getByRole("heading", { level: 1, name: "常规" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "模型" })).toBeInTheDocument();
     const settingsPane = document.getElementById("settings-pane") as HTMLElement;
     expect(settingsPane).not.toHaveAttribute("hidden");
-    expect(within(settingsPane).getByRole("button", { name: "常规" })).toHaveAttribute(
+    expect(within(settingsPane).getByRole("button", { name: "模型" })).toHaveAttribute(
       "aria-current",
       "page",
     );
   });
 
-  it("opens settings with only General and About visible", async () => {
+  it("opens settings with General, Models and About visible", async () => {
     render(<App client={createClient().client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
 
@@ -552,7 +584,7 @@ describe("App workbench shell", () => {
     const visibleCategories = Array.from(
       settingsPane.querySelectorAll(".settings-nav-item"),
     ).map((item) => (item.textContent ?? "").trim());
-    expect(visibleCategories).toEqual(["常规", "关于"]);
+    expect(visibleCategories).toEqual(["常规", "模型", "关于"]);
     expect(within(settingsPane).queryByText("开发者模式")).not.toBeInTheDocument();
 
     [
@@ -764,33 +796,33 @@ describe("App workbench shell", () => {
     expect(readStoredPreferences().theme).toBe("system");
   });
 
-  it("reveals unreleased settings only through the hidden runtime shortcut", async () => {
+  it("opens model settings from the settings navigation", async () => {
     render(<App client={createClient().client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
     const settingsPane = await openSettingsFromAccountMenu();
 
-    expect(within(settingsPane).queryByRole("button", { name: "模型" })).not.toBeInTheDocument();
-    fireEvent.keyDown(window, {
-      key: "d",
-      code: "KeyD",
-      metaKey: true,
-      altKey: true,
-      shiftKey: true,
-    });
-    await waitFor(() => {
-      expect(within(settingsPane).getByRole("button", { name: "模型" })).toBeInTheDocument();
-    });
+    fireEvent.click(within(settingsPane).getByRole("button", { name: "模型" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "模型" })).toBeInTheDocument();
+  });
 
-    fireEvent.keyDown(window, {
-      key: "d",
-      code: "KeyD",
-      ctrlKey: true,
-      altKey: true,
-      shiftKey: true,
-    });
-    await waitFor(() => {
-      expect(within(settingsPane).queryByRole("button", { name: "模型" })).not.toBeInTheDocument();
-    });
+  it("opens the translation workbench from the rail and links a missing model to settings", async () => {
+    const harness = createClient();
+    render(<App client={harness.client} />);
+    await screen.findByRole("heading", { level: 1, name: "待办" });
+
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "翻译" })).toBeInTheDocument();
+    const rail = screen.getByRole("complementary", { name: "全局导航" });
+    expect(within(rail).getByRole("button", { name: "翻译" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.change(screen.getByLabelText("原文"), { target: { value: "Install the driver." } });
+    const panels = screen.getByRole("region", { name: "翻译面板" });
+    fireEvent.click(within(panels).getByRole("button", { name: "翻译" }));
+    expect(await screen.findByText("翻译失败")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "去配置模型" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "模型" })).toBeInTheDocument();
+    expect(document.getElementById("settings-pane")).not.toHaveAttribute("hidden");
   });
 
   it("limits the command palette to released pages, settings and layout controls", async () => {
@@ -801,11 +833,13 @@ describe("App workbench shell", () => {
     const dialog = await screen.findByRole("dialog", { name: "命令面板" });
     const input = within(dialog).getByRole("combobox");
     expect(input).toHaveFocus();
-    expect(within(dialog).getAllByRole("option")).toHaveLength(5);
+    expect(within(dialog).getAllByRole("option")).toHaveLength(7);
     expect(within(dialog).getByRole("option", { name: /待办/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    expect(within(dialog).getByRole("option", { name: /翻译/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("option", { name: /设置：模型/ })).toBeInTheDocument();
     expect(within(dialog).getByRole("option", { name: /设置：关于/ })).toBeInTheDocument();
     [
       "主控台",

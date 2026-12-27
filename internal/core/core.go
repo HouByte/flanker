@@ -10,6 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HouByte/flanker/internal/agent"
+	"github.com/HouByte/flanker/internal/agent/prompt"
+	"github.com/HouByte/flanker/internal/agent/runtime"
+	"github.com/HouByte/flanker/internal/agent/worker"
 	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/config"
 	"github.com/HouByte/flanker/internal/eventstream"
@@ -23,6 +27,8 @@ import (
 	"github.com/HouByte/flanker/internal/secret"
 	"github.com/HouByte/flanker/internal/storage/sqlite"
 	"github.com/HouByte/flanker/internal/todo"
+	"github.com/HouByte/flanker/internal/translation"
+	"github.com/HouByte/flanker/prompts"
 )
 
 const (
@@ -75,6 +81,8 @@ type Core struct {
 	logger        *slog.Logger
 	clock         platform.Clock
 	modelProvider *provider.Service
+	agentService  *agent.Service
+	agentWorker   *worker.Worker
 
 	pollInterval     time.Duration
 	outboxBatchSize  int
@@ -171,8 +179,39 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	}
 	modelProvider := provider.NewService(modelStore, secrets, options.IDs, options.Clock, options.ModelProviderOptions...)
 	modelService := model.NewService(modelStore, secrets, options.IDs, options.Clock, model.WithProviderOperations(modelProvider, modelProvider))
+	promptRegistry, err := prompt.Load(prompts.FS(), "agents")
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "load built-in prompt assets")
+	}
+	translationBundle, ok := promptRegistry.ActiveBundle(translation.AgentKey)
+	if !ok {
+		_ = db.Close()
+		return nil, errors.New("the translation prompt bundle is missing")
+	}
+	translationDefinition, err := translation.Definition(translationBundle)
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "build translation agent definition")
+	}
+	agentRegistry, err := agent.NewRegistry(translationDefinition)
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "build agent registry")
+	}
+	agentStore := sqlite.NewAgentStore(db, options.IDs)
+	agentService := agent.NewService(agentStore, agentRegistry, options.IDs, options.Clock)
+	lexicon, err := translation.DefaultLexicon()
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "load translation lexicon")
+	}
+	translationService := translation.NewService(agentService, lexicon)
+
 	definitions := todo.CapabilityDefinitions(todoService, tagService, linkService, statusLabelService)
 	definitions = append(definitions, model.CapabilityDefinitions(modelService)...)
+	definitions = append(definitions, agent.CapabilityDefinitions(agentService)...)
+	definitions = append(definitions, translation.CapabilityDefinitions(translationService)...)
 	definitions = append(definitions, options.ExtraDefinitions...)
 	capsGateway, err := gateway.New(definitions, gatewayStore, gateway.Options{
 		Clock:  options.Clock,
@@ -185,6 +224,24 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		_ = db.Close()
 		return nil, fault.Wrap(err, "build capability gateway")
 	}
+	executor := runtime.NewEinoExecutor(
+		runtime.NewProviderModelResolver(modelProvider),
+		runtime.NewGatewayToolBridge(capsGateway.Registry(), capsGateway),
+		options.Logger,
+	)
+	agentWorker, err := worker.New(worker.Options{
+		Agents:    agentService,
+		Executor:  executor,
+		Principal: localPrincipalResolver{principal: principal},
+		Scopes:    options.Scopes,
+		Clock:     options.Clock,
+		IDs:       options.IDs,
+		Logger:    options.Logger,
+	})
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "build agent worker")
+	}
 
 	return &Core{
 		db:               db,
@@ -196,10 +253,20 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		logger:           options.Logger,
 		clock:            options.Clock,
 		modelProvider:    modelProvider,
+		agentService:     agentService,
+		agentWorker:      agentWorker,
 		pollInterval:     options.OutboxPollInterval,
 		outboxBatchSize:  options.OutboxBatchSize,
 		reminderInterval: options.ReminderInterval,
 	}, nil
+}
+
+// AgentService exposes the agent service used by the translation capabilities.
+func (c *Core) AgentService() *agent.Service {
+	if c == nil {
+		return nil
+	}
+	return c.agentService
 }
 
 // ModelRuntime exposes the internal model runtime bridge for Agent integration.
@@ -304,6 +371,13 @@ func (c *Core) Start(ctx context.Context, sink eventstream.Sink) error {
 		defer c.wg.Done()
 		if err := scheduler.Loop(workerCtx); err != nil && workerCtx.Err() == nil {
 			c.logger.Error("reminder scheduler stopped", "error", err)
+		}
+	}()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		if err := c.agentWorker.Run(workerCtx); err != nil && workerCtx.Err() == nil {
+			c.logger.Error("agent worker stopped", "error", err)
 		}
 	}()
 	c.state = lifecycleRunning

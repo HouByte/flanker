@@ -116,6 +116,22 @@ func (s *Service) ChatModelForBinding(ctx context.Context, bindingID platform.ID
 	return s.factory.ChatModel(ctx, target)
 }
 
+// ResolveSlotTarget resolves a usage slot into a runtime target.
+func (s *Service) ResolveSlotTarget(ctx context.Context, slotKey model.SlotKey) (einoruntime.Target, error) {
+	if s == nil || s.resolver == nil {
+		return einoruntime.Target{}, platform.NewValidation("model_runtime", "unconfigured", "model runtime is not configured")
+	}
+	return s.resolver.ResolveSlot(ctx, slotKey)
+}
+
+// ResolveBindingTarget resolves one model binding into a runtime target.
+func (s *Service) ResolveBindingTarget(ctx context.Context, bindingID platform.ID) (einoruntime.Target, error) {
+	if s == nil || s.resolver == nil {
+		return einoruntime.Target{}, platform.NewValidation("model_runtime", "unconfigured", "model runtime is not configured")
+	}
+	return s.resolver.ResolveBinding(ctx, bindingID)
+}
+
 // SyncCatalog fetches and caches the remote catalog for one connection.
 func (s *Service) SyncCatalog(ctx context.Context, connectionID platform.ID, upstreamFormat string) (model.ProviderCatalogCache, error) {
 	if s == nil || s.repo == nil {

@@ -20,6 +20,10 @@ const (
 	ScopeModelRead Scope = "model.read"
 	// ScopeModelWrite permits creating and mutating model connections, bindings, and slots.
 	ScopeModelWrite Scope = "model.write"
+	// ScopeAgentRead permits reading agent runs and their results.
+	ScopeAgentRead Scope = "agent.read"
+	// ScopeAgentRun permits submitting agent runs.
+	ScopeAgentRun Scope = "agent.run"
 )
 
 // AllScopes returns every scope defined for the first release.
@@ -33,6 +37,8 @@ func AllScopes() []Scope {
 		ScopeTagWrite,
 		ScopeModelRead,
 		ScopeModelWrite,
+		ScopeAgentRead,
+		ScopeAgentRun,
 	}
 }
 
@@ -40,7 +46,7 @@ func AllScopes() []Scope {
 func (s Scope) Valid() bool {
 	switch s {
 	case ScopeSystemRead, ScopeTodoRead, ScopeTodoWrite, ScopeTodoComplete, ScopeTagRead, ScopeTagWrite,
-		ScopeModelRead, ScopeModelWrite:
+		ScopeModelRead, ScopeModelWrite, ScopeAgentRead, ScopeAgentRun:
 		return true
 	default:
 		return false

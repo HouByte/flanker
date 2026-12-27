@@ -26,15 +26,17 @@ export const SLOT_LABELS: Record<ModelSlotKey, string> = {
   assistant: "默认助手",
   quick: "快速任务",
   complex: "复杂任务",
+  translation: "翻译",
 };
 
 export const SLOT_HINTS: Record<ModelSlotKey, string> = {
   assistant: "所有对话默认使用的模型。",
   quick: "后台短任务的默认模型，未设置时跟随默认助手。",
   complex: "长时间推理任务的默认模型，未设置时跟随默认助手。",
+  translation: "翻译 Agent 使用的模型，未设置时跟随默认助手。",
 };
 
-export const SLOT_ORDER: ModelSlotKey[] = ["assistant", "quick", "complex"];
+export const SLOT_ORDER: ModelSlotKey[] = ["assistant", "quick", "complex", "translation"];
 
 export function formatLabel(format: string | null | undefined): string {
   if (!format) {

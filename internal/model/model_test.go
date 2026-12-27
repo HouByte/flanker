@@ -31,17 +31,20 @@ func TestDefaultConnectionNameFallsBackToVariantThenSequence(t *testing.T) {
 }
 
 func TestSlotLabelsAndValidity(t *testing.T) {
-	if !SlotAssistant.Valid() || !SlotQuick.Valid() || !SlotComplex.Valid() {
+	if !SlotAssistant.Valid() || !SlotQuick.Valid() || !SlotComplex.Valid() || !SlotTranslation.Valid() {
 		t.Fatal("documented slots must be valid")
 	}
-	if SlotKey("translation").Valid() {
+	if SlotKey("embedding").Valid() {
 		t.Fatal("unknown slot must not be valid")
 	}
-	if SlotAssistant.Label() != "默认助手" || SlotQuick.Label() != "快速任务" || SlotComplex.Label() != "复杂任务" {
+	if SlotAssistant.Label() != "默认助手" || SlotQuick.Label() != "快速任务" || SlotComplex.Label() != "复杂任务" || SlotTranslation.Label() != "翻译" {
 		t.Fatal("slot labels must match the documented wording")
 	}
-	if !SlotQuick.FollowsAssistant() || !SlotComplex.FollowsAssistant() || SlotAssistant.FollowsAssistant() {
-		t.Fatal("only quick and complex slots may follow the assistant slot")
+	if !SlotQuick.FollowsAssistant() || !SlotComplex.FollowsAssistant() || !SlotTranslation.FollowsAssistant() || SlotAssistant.FollowsAssistant() {
+		t.Fatal("only quick, complex, and translation slots may follow the assistant slot")
+	}
+	if len(SlotKeys()) != 4 {
+		t.Fatalf("slot keys = %v, want 4 slots", SlotKeys())
 	}
 }
 

@@ -21,9 +21,10 @@ describe("workbench preferences", () => {
   });
 
   it("exposes only implemented views and settings", () => {
-    expect(AVAILABLE_WORKBENCH_VIEWS.map((view) => view.id)).toEqual(["todos"]);
+    expect(AVAILABLE_WORKBENCH_VIEWS.map((view) => view.id)).toEqual(["todos", "translate"]);
     expect(AVAILABLE_SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "general",
+      "models",
       "about",
     ]);
   });
@@ -37,7 +38,7 @@ describe("workbench preferences", () => {
         conversationCollapsed: true,
         settingsCollapsed: 1,
         activeView: "unknown",
-        selectedSettingsCategory: "models",
+        selectedSettingsCategory: "skills",
         previousWorkbenchView: "todos",
       }),
     );
@@ -71,7 +72,7 @@ describe("workbench preferences", () => {
       navCollapsed: true,
       conversationCollapsed: true,
       activeView: "todos",
-      selectedSettingsCategory: "general",
+      selectedSettingsCategory: "models",
       previousWorkbenchView: "todos",
     });
   });

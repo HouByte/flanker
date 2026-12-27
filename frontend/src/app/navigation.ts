@@ -1,5 +1,4 @@
 import type { IconName } from "../components/Icons";
-import { isDeveloperMode } from "./developerMode";
 
 export const WORKBENCH_VIEWS = [
   {
@@ -14,6 +13,13 @@ export const WORKBENCH_VIEWS = [
     label: "待办",
     description: "管理需要完成和验收的事项",
     icon: "todo",
+    available: true,
+  },
+  {
+    id: "translate",
+    label: "翻译",
+    description: "高频词查本地词表，整句由模型翻译",
+    icon: "translate",
     available: true,
   },
   {
@@ -67,7 +73,7 @@ export const SETTINGS_CATEGORIES = [
     group: "本地",
     icon: "cpu",
     description: "模型连接、可用模型与用途槽位",
-    available: false,
+    available: true,
   },
   {
     id: "skills",
@@ -136,10 +142,7 @@ export const AVAILABLE_SETTINGS_CATEGORIES = SETTINGS_CATEGORIES.filter(
 export function isSettingsCategoryVisible(
   category: SettingsCategoryMeta,
 ): boolean {
-  if (category.available) {
-    return true;
-  }
-  return category.id === "models" && isDeveloperMode();
+  return category.available;
 }
 
 export function visibleSettingsCategories(): SettingsCategoryMeta[] {

@@ -33,6 +33,10 @@ const VIEW_EMPTY_COPY: Record<
     title: "例程尚未接入",
     body: "按计划运行的本地任务将在后续阶段接入；当前版本不提供演示例程或假开关。",
   },
+  translate: {
+    title: "翻译工作台",
+    body: "高频词与计算机术语直接查本地词表，整句由翻译 Agent 完成。",
+  },
 };
 
 function ConsoleView({

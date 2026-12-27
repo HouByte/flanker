@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TranslationResult",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source_lang", "target_lang", "segments"],
+  "properties": {
+    "source_lang": {
+      "type": "string",
+      "description": "Detected or requested source language code."
+    },
+    "target_lang": {
+      "type": "string",
+      "description": "Target language code of the translated text."
+    },
+    "segments": {
+      "type": "array",
+      "description": "One translated result per input segment.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source_text", "translated_text"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identifier of the source segment."
+          },
+          "source_text": {
+            "type": "string",
+            "description": "Original segment text."
+          },
+          "translated_text": {
+            "type": "string",
+            "description": "Translated segment text."
+          },
+          "target_phonetic": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scheme", "value"],
+            "description": "Optional phonetic transcription of the translated text.",
+            "properties": {
+              "scheme": {
+                "type": "string",
+                "description": "Phonetic scheme, for example pinyin or romaji."
+              },
+              "value": {
+                "type": "string",
+                "description": "Phonetic transcription of the translated text."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

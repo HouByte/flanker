@@ -4,6 +4,30 @@
  */
 
 export interface paths {
+    "/agent-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of an agent run. */
+                run_id: components["parameters"]["AgentRunID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read an agent run
+         * @description Returns one agent run with its status, structured output, stable error code,
+         *     and token usage. Failed runs expose a stable error code only.
+         */
+        get: operations["getAgentRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/session": {
         parameters: {
             query?: never;
@@ -342,6 +366,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a translation run
+         * @description Submits one translation run to the built-in translation agent and returns the
+         *     queued run. Idempotency-Key is required. Replaying the same key and input
+         *     returns the same run without a second model call.
+         */
+        post: operations["createTranslation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -350,6 +396,32 @@ export interface components {
         ActorType: "user" | "agent" | "routine" | "mcp_client" | "system";
         AddActivityRequest: {
             body: string;
+        };
+        AgentRun: {
+            agent_key: string;
+            agent_version: number;
+            created_at_ms: number;
+            ended_at_ms?: number;
+            error_code?: string;
+            id: string;
+            input?: unknown;
+            model_binding_id?: string;
+            output?: unknown;
+            prompt_version: number;
+            revision: number;
+            started_at_ms?: number;
+            /** @enum {string} */
+            status: "queued" | "running" | "succeeded" | "failed" | "canceled";
+            usage: components["schemas"]["AgentRunUsage"];
+        };
+        AgentRunEnvelope: {
+            data: components["schemas"]["AgentRun"];
+            request_id: string;
+        };
+        AgentRunUsage: {
+            input_tokens: number;
+            output_tokens: number;
+            total_tokens: number;
         };
         CreateStatusLabelRequest: {
             /** @enum {string} */
@@ -377,6 +449,18 @@ export interface components {
             status_reason?: string | null;
             tag_names?: string[];
             title: string;
+        };
+        CreateTranslationRequest: {
+            domain?: string;
+            glossary?: components["schemas"]["TranslationGlossaryEntry"][];
+            /** @enum {string} */
+            phonetic?: "none" | "source" | "target" | "both";
+            preserve?: ("markdown" | "code" | "plain")[];
+            segments: components["schemas"]["TranslationSegment"][];
+            /** @description Source language code or auto. */
+            source_lang: string;
+            /** @description Target language code. */
+            target_lang: string;
         };
         /** @enum {string} */
         DueKind: "none" | "date" | "datetime";
@@ -586,6 +670,14 @@ export interface components {
             data: components["schemas"]["TodoStatusLabelList"];
             request_id: string;
         };
+        TranslationGlossaryEntry: {
+            source: string;
+            target: string;
+        };
+        TranslationSegment: {
+            id: string;
+            text: string;
+        };
         UpdateTodoRequest: {
             acceptance_criteria?: string | null;
             due_at_ms?: number | null;
@@ -695,6 +787,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Canonical ULID of an agent run. */
+        AgentRunID: string;
         /** @description Opaque cursor bound to the filter set and sort. */
         Cursor: string;
         /** @description Inclusive UTC Unix millisecond lower bound. */
@@ -758,6 +852,34 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAgentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of an agent run. */
+                run_id: components["parameters"]["AgentRunID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One agent run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getSession: {
         parameters: {
             query?: never;
@@ -1641,6 +1763,42 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    createTranslation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required opaque idempotency key for replay-safe creation. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyRequired"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTranslationRequest"];
+            };
+        };
+        responses: {
+            /** @description Translation run queued or idempotently replayed. */
+            202: {
+                headers: {
+                    Location: components["headers"]["Location"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            500: components["responses"]["InternalError"];
         };
     };
 }

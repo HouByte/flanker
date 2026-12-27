@@ -29,6 +29,9 @@ const (
 	TopicTodoStatusLabelRenamed  = "todo.status-label-renamed"
 	TopicTodoStatusLabelArchived = "todo.status-label-archived"
 	TopicReminderDue             = "reminder-due"
+	TopicAgentRunQueued          = "agent.run.queued"
+	TopicAgentRunSucceeded       = "agent.run.succeeded"
+	TopicAgentRunFailed          = "agent.run.failed"
 )
 
 // Stable aggregate type names.
@@ -36,6 +39,7 @@ const (
 	AggregateTodo     = "todo"
 	AggregateTag      = "tag"
 	AggregateReminder = "todo_reminder"
+	AggregateAgentRun = "agent_run"
 )
 
 // Status is the delivery state of an outbox event.
@@ -153,6 +157,23 @@ type ReminderDuePayload struct {
 	RemindAtMs   int64             `json:"remind_at_ms"`
 	FiredAtMs    int64             `json:"fired_at_ms"`
 	TodoRevision platform.Revision `json:"todo_revision"`
+}
+
+// AgentRunEventPayload is the stable payload for agent run lifecycle events.
+type AgentRunEventPayload struct {
+	RunID     string            `json:"run_id"`
+	AgentKey  string            `json:"agent_key"`
+	Status    string            `json:"status"`
+	ErrorCode *string           `json:"error_code,omitempty"`
+	Usage     *AgentRunUsage    `json:"usage,omitempty"`
+	Revision  platform.Revision `json:"revision"`
+}
+
+// AgentRunUsage is the aggregated token usage carried by agent run events.
+type AgentRunUsage struct {
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+	TotalTokens  int `json:"total_tokens"`
 }
 
 // NewEvent constructs a pending outbox event and encodes its payload.
