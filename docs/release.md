@@ -55,6 +55,9 @@ dist/
     flanker-<version>-macos-<arch>.zip   # 存在 ditto 时生成
   flanker-<version>-windows-<arch>/
     flanker.exe
+    resources/updater/
+      installer.exe
+      product.yaml
     RELEASE.json
     SHA256SUMS
 ```
@@ -97,7 +100,7 @@ macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交�
 
 ## 安装器发布管线
 
-正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.1`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。
+正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.5`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。桌面和 Linux 发布脚本都会通过 `go install github.com/HouByte/installer/cmd/installer@v0.0.5` 构建固定版本的 updater helper，并把 helper 与离线 `release/product.yaml` 放入产品包。
 
 流水线分两个 job：
 
@@ -148,9 +151,9 @@ installer update --manifest release/product.yaml --latest --channel stable
 
 `make package-*` 与 `scripts/package-release.sh` 仍产出便携 ZIP，供 CI 桌面冒烟和本地验证使用：
 
-- `flanker-<version>-macos-<arch>.zip`：便携式 `.app` 及发布元数据。
-- `flanker-<version>-windows-amd64.zip`：便携式 `flanker.exe` 及发布元数据。
-- `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`。
+- `flanker-<version>-macos-<arch>.zip`：便携式 `.app`、包内的 `Contents/Resources/updater/`（universal installer helper 与离线 `product.yaml`）及发布元数据。
+- `flanker-<version>-windows-amd64.zip`：便携式 `flanker.exe`、`resources/updater/installer.exe`、离线 `product.yaml` 及发布元数据。
+- `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`；Linux 目标同时携带 `resources/updater/`。
 - `SHA256SUMS`：上述 Release ZIP 的 SHA-256。
 
 版本发布先将 `wails.json`、应用运行时、OpenAPI、npm 包与文档中的版本统一，再以 `release/*` PR 合入并创建 `v<version>` 标签。推送标签触发安装器发布管线；`workflow_dispatch` 执行相同的构建与校验，并以输入版本创建标签与 Release。

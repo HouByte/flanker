@@ -8,6 +8,7 @@ import {
 } from "./events";
 import {
   DESKTOP_COMMAND_EVENT_NAME,
+  UPDATE_EVENT_NAME,
   WailsWorkbenchClient,
   type WailsBridge,
 } from "./wailsClient";
@@ -205,6 +206,44 @@ function createHarness(
 }
 
 describe("WailsWorkbenchClient", () => {
+  it("forwards update RPCs and validated installer helper events", async () => {
+    let listener: ((payload: unknown) => void) | undefined;
+    const bridge: WailsBridge = {
+      info: vi.fn(async () => ({ name: "Flanker", version: "1.2.3" })),
+      invoke: vi.fn(async () => envelope("req_unused", {})),
+      cancel: vi.fn(async () => undefined),
+      subscribe: vi.fn((eventName: string, callback: (payload: unknown) => void) => {
+        if (eventName === UPDATE_EVENT_NAME) {
+          listener = callback;
+        }
+        return () => {
+          listener = undefined;
+        };
+      }),
+      updateStatus: vi.fn(async () => ({ state: "current", version: "1.2.3" })),
+      checkForUpdate: vi.fn(async () => undefined),
+      restartForUpdate: vi.fn(async () => undefined),
+    };
+    const client = new WailsWorkbenchClient({ bridge });
+    const received: unknown[] = [];
+    const unsubscribe = client.subscribeUpdate?.((event) => received.push(event));
+
+    expect(await client.updateStatus?.()).toMatchObject({ state: "current", version: "1.2.3" });
+    await client.checkForUpdate?.();
+    await client.restartForUpdate?.();
+    listener?.({ event: "update.progress", phase: "downloading", downloaded: 5, total: 10 });
+    listener?.({ event: "update.error", code: "process_timeout", message: "timed out" });
+    listener?.({ event: "update.progress", phase: "invented" });
+
+    expect(received).toEqual([
+      { event: "update.progress", phase: "downloading", downloaded: 5, total: 10 },
+      { event: "update.error", code: "process_timeout", message: "timed out" },
+    ]);
+    expect(bridge.checkForUpdate).toHaveBeenCalledTimes(1);
+    expect(bridge.restartForUpdate).toHaveBeenCalledTimes(1);
+    unsubscribe?.();
+  });
+
   it("forwards validated native desktop menu commands", () => {
     const harness = createHarness(() => envelope("req_unused", {}));
     const client = new WailsWorkbenchClient({ bridge: harness.bridge });

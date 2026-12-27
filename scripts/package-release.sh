@@ -137,6 +137,12 @@ package_server() {
       echo "standalone server artifact is missing or empty: $output" >&2
       exit 1
     fi
+    if [ "$target_os" = "linux" ]; then
+      updater_dir="$target_dir/resources/updater"
+      mkdir -p "$updater_dir"
+      ./scripts/build-updater-helper.sh "$target_os" "$target_arch" "$updater_dir/installer"
+      cp release/product.yaml "$updater_dir/product.yaml"
+    fi
     if ! go version -m "$(native_path "$output")" | grep -q 'path[[:space:]]*github.com/HouByte/flanker/cmd/flanker-server'; then
       echo "standalone server artifact is missing expected module metadata: $output" >&2
       exit 1
@@ -176,6 +182,14 @@ package_macos() {
   if [ ! -x "$binary" ]; then
     echo "macOS app binary is missing: $binary" >&2
     exit 1
+  fi
+  updater_dir="$app_bundle/Contents/Resources/updater"
+  mkdir -p "$updater_dir"
+  ./scripts/build-updater-helper.sh darwin universal "$updater_dir/installer"
+  cp release/product.yaml "$updater_dir/product.yaml"
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$app_bundle"
+    codesign --verify --deep --strict "$app_bundle"
   fi
   if command -v plutil >/dev/null 2>&1; then
     plutil -lint "$app_bundle/Contents/Info.plist" >/dev/null
@@ -247,6 +261,10 @@ package_windows() {
   mkdir -p "$target_dir"
   chmod 700 "$target_dir"
   cp "$source_exe" "$target_dir/flanker.exe"
+  updater_dir="$target_dir/resources/updater"
+  mkdir -p "$updater_dir"
+  ./scripts/build-updater-helper.sh windows "$target_arch" "$updater_dir/installer.exe"
+  cp release/product.yaml "$updater_dir/product.yaml"
   write_metadata "$target_dir" "flanker-desktop" "windows" "$target_arch" "flanker.exe" "$target_dir/flanker.exe"
   echo "packaged Windows desktop app: $target_dir"
 }

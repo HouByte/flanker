@@ -6,10 +6,22 @@ export function Cancel(arg1) {
   return window['go']['desktop']['App']['Cancel'](arg1);
 }
 
+export function CheckForUpdate() {
+  return window['go']['desktop']['App']['CheckForUpdate']();
+}
+
 export function Info() {
   return window['go']['desktop']['App']['Info']();
 }
 
 export function Invoke(arg1) {
   return window['go']['desktop']['App']['Invoke'](arg1);
+}
+
+export function RestartForUpdate() {
+  return window['go']['desktop']['App']['RestartForUpdate']();
+}
+
+export function UpdateStatus() {
+  return window['go']['desktop']['App']['UpdateStatus']();
 }

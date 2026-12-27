@@ -23,6 +23,7 @@ import {
 import { ModelsSettingsView } from "../models/ModelsSettingsView";
 import { trapFocusInContainer } from "../app/focus";
 import { Icon } from "./Icons";
+import { UpdateSettings } from "./UpdateSettings";
 
 interface SettingsPaneProps {
   id?: string;
@@ -738,6 +739,8 @@ function AboutSettings({
           <p>围绕任务、知识与执行构建的个人工作台。</p>
         </div>
       </section>
+
+      <UpdateSettings client={client} />
 
       <section className="settings-panel" aria-label="应用信息">
         <dl className="about-facts">

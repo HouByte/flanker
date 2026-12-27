@@ -22,8 +22,16 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
+UPDATER_DIR="$APP/Contents/Resources/updater"
+mkdir -p "$UPDATER_DIR"
+./scripts/build-updater-helper.sh darwin universal "$UPDATER_DIR/installer"
+cp release/product.yaml "$UPDATER_DIR/product.yaml"
+
 if [ -n "${APPLE_CERTIFICATE:-}" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$APP"
+  codesign --verify --deep --strict --verbose=2 "$APP"
+else
+  codesign --force --deep --sign - "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
 fi
 
