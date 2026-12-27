@@ -14,7 +14,7 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 - MCP 是全工作台共享的能力边界，不是单个功能模块的私有接口。
 - 其他工作台模块暂不预设领域职责。
 
-当前第一版只实现交互骨架和 Todo，不实现 Eino、Agent Runtime、Agent Run、交给 Agent、Agent 结果验收、Agent 管理设置或 Agent Portal。上述方向属于后续架构，不得作为第一版开发前置。
+当前第一版已实现交互骨架、Todo、模型设置与 Eino Agent 运行时（Agent Run、提示词注册表、内置翻译 Agent）；尚未实现交给 Agent、Agent 结果验收、Agent 管理设置与 Agent Portal。上述方向属于后续架构，不得作为当前开发前置。
 
 ## 文档边界
 
