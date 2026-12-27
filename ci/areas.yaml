@@ -1,0 +1,30 @@
+areas:
+  backend:
+    - "internal/**"
+    - "cmd/**"
+    - "prompts/**"
+    - "third_party/**"
+    - "scripts/**"
+    - "main.go"
+    - "go.mod"
+    - "go.sum"
+    - "Makefile"
+  frontend:
+    - "frontend/**"
+  openapi:
+    - "api/**"
+    - "frontend/src/generated/**"
+    - "package.json"
+    - "package-lock.json"
+    - "redocly.yaml"
+    - "scripts/check-openapi-contract.mjs"
+  docs:
+    - "docs/**"
+    - "*.md"
+    - "LICENSE"
+  desktop:
+    - "@backend"
+    - "@frontend"
+    - "build/**"
+    - "wails.json"
+    - ".skills/**"
