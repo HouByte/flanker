@@ -100,7 +100,7 @@ macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交�
 
 ## 安装器发布管线
 
-正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.6`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。桌面和 Linux 发布脚本都会通过 `go install github.com/HouByte/installer/cmd/installer@v0.0.5` 构建固定版本的 updater helper，并把 helper 与离线 `release/product.yaml` 放入产品包。
+正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.6`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。桌面和 Linux 发布脚本都会通过 `go install github.com/HouByte/installer/cmd/installer@v0.0.6` 构建固定版本的 updater helper，并把 helper 与离线 `release/product.yaml` 放入产品包。
 
 流水线分两个 job：
 
