@@ -34,7 +34,7 @@ type Options struct {
 	IdempotencyRetention time.Duration
 }
 
-// Gateway enforces identity, workspace, Scope, actor, idempotency, transaction, and audit rules.
+// Gateway enforces identity, Scope, actor, idempotency, transaction, and audit rules.
 type Gateway struct {
 	store     Store
 	registry  *capability.Registry
@@ -102,9 +102,8 @@ func (g *Gateway) InvokeJSON(ctx context.Context, principal identity.Principal, 
 	fallback := g.requestIDOrGenerate(fallbackRequestID)
 
 	var hint struct {
-		RequestID   string `json:"request_id"`
-		WorkspaceID string `json:"workspace_id"`
-		Capability  string `json:"capability"`
+		RequestID  string `json:"request_id"`
+		Capability string `json:"capability"`
 	}
 	_ = json.Unmarshal(raw, &hint)
 	requestID := fallback
@@ -112,10 +111,9 @@ func (g *Gateway) InvokeJSON(ctx context.Context, principal identity.Principal, 
 		requestID = hint.RequestID
 	}
 	req := Request{
-		RequestID:   requestID,
-		WorkspaceID: hint.WorkspaceID,
-		Capability:  hint.Capability,
-		Input:       json.RawMessage(`{}`),
+		RequestID:  requestID,
+		Capability: hint.Capability,
+		Input:      json.RawMessage(`{}`),
 	}
 	if err := decodeRequestJSON(raw, &req); err != nil {
 		apiErr := newError(CodeInvalidRequest, "request envelope is invalid")
@@ -198,7 +196,6 @@ func (g *Gateway) invoke(
 		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeDenied,
 			newError(CodeUnauthenticated, "principal is not active"))
 	}
-	workspaceID := principal.WorkspaceID()
 	var scopes []capability.Scope
 	if scopesSupplied {
 		scopes = normalizeScopes(suppliedScopes)
@@ -217,10 +214,6 @@ func (g *Gateway) invoke(
 		}
 	}
 
-	if req.WorkspaceID != "" && req.WorkspaceID != workspaceID.String() {
-		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeDenied,
-			newError(CodeWorkspaceNotFound, "workspace was not found"))
-	}
 	if strings.TrimSpace(req.Capability) == "" || len(req.Capability) > maxOpaqueTokenLength {
 		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeFailed,
 			&Error{Code: CodeInvalidRequest, Message: "capability is required", Field: "capability"})
@@ -233,13 +226,9 @@ func (g *Gateway) invoke(
 	}
 	descriptor := definition.Descriptor
 
-	if descriptor.WorkspaceScoped && req.WorkspaceID == "" {
-		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeFailed,
-			&Error{Code: CodeInvalidRequest, Message: "workspace_id is required", Field: "workspace_id"})
-	}
 	if descriptor.RequiredScope != "" && !hasScope(scopes, descriptor.RequiredScope) {
 		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeDenied,
-			newError(CodePermissionDenied, "the principal lacks the required workspace scope"))
+			newError(CodePermissionDenied, "the principal lacks the required scope"))
 	}
 	if !descriptor.AllowsActor(principal.Actor.Type) {
 		return g.reject(ctx, principal, req, req.RequestID, start, OutcomeDenied,
@@ -342,12 +331,11 @@ func (g *Gateway) invokeMutation(
 	var requestDigest string
 	if key != "" {
 		recordKey = IdempotencyKey{
-			WorkspaceID:   principal.WorkspaceID(),
 			PrincipalHash: principalHash(principal.Actor),
 			Capability:    req.Capability,
 			KeyHash:       idempotencyKeyHash(key),
 		}
-		requestDigest = requestHash(req.Capability, principal.WorkspaceID(), call.Input)
+		requestDigest = requestHash(req.Capability, call.Input)
 	}
 
 	var resultData json.RawMessage
@@ -509,27 +497,21 @@ func (g *Gateway) newAuditEntry(principal identity.Principal, req Request, targe
 	if err != nil {
 		return AuditEntry{}, false
 	}
-	var workspaceID *platform.ID
-	if principal.Workspace.ID.Valid() {
-		value := principal.Workspace.ID
-		workspaceID = &value
-	}
 	duration := time.Since(start).Milliseconds()
 	if duration < 0 {
 		duration = 0
 	}
 	return AuditEntry{
-		ID:          id,
-		WorkspaceID: workspaceID,
-		RequestID:   req.RequestID,
-		Capability:  req.Capability,
-		TargetType:  targetType,
-		TargetID:    targetID,
-		ActorType:   string(principal.Actor.Type),
-		ActorID:     principal.Actor.ID,
-		Outcome:     OutcomeFailed,
-		DurationMS:  duration,
-		CreatedAt:   platform.NormalizeTime(g.clock.Now()),
+		ID:         id,
+		RequestID:  req.RequestID,
+		Capability: req.Capability,
+		TargetType: targetType,
+		TargetID:   targetID,
+		ActorType:  string(principal.Actor.Type),
+		ActorID:    principal.Actor.ID,
+		Outcome:    OutcomeFailed,
+		DurationMS: duration,
+		CreatedAt:  platform.NormalizeTime(g.clock.Now()),
 	}, true
 }
 
@@ -573,7 +555,7 @@ func outcomeForError(apiErr *Error) Outcome {
 		return OutcomeFailed
 	}
 	switch apiErr.Code {
-	case CodeUnauthenticated, CodePermissionDenied, CodeWorkspaceNotFound, CodeCapabilityNotFound, CodeActorNotAllowed, CodeApprovalRequired:
+	case CodeUnauthenticated, CodePermissionDenied, CodeCapabilityNotFound, CodeActorNotAllowed, CodeApprovalRequired:
 		return OutcomeDenied
 	default:
 		return OutcomeFailed

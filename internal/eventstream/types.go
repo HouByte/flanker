@@ -14,9 +14,8 @@ type ReminderDueNotice struct {
 	TodoRevision platform.Revision `json:"todo_revision"`
 }
 
-// Batch is a compact UI refresh instruction for one workspace aggregate.
+// Batch is a compact UI refresh instruction for one aggregate.
 type Batch struct {
-	WorkspaceID     string              `json:"workspace_id"`
 	AggregateType   string              `json:"aggregate_type"`
 	AggregateID     string              `json:"aggregate_id"`
 	TodoID          string              `json:"todo_id,omitempty"`

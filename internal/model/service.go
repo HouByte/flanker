@@ -15,12 +15,12 @@ import (
 
 // CatalogSyncer reads and caches a provider's remote model catalog.
 type CatalogSyncer interface {
-	SyncCatalog(ctx context.Context, workspaceID, connectionID platform.ID, upstreamFormat string) (ProviderCatalogCache, error)
+	SyncCatalog(ctx context.Context, connectionID platform.ID, upstreamFormat string) (ProviderCatalogCache, error)
 }
 
 // BindingVerifier validates one binding through the runtime adapter path.
 type BindingVerifier interface {
-	VerifyBinding(ctx context.Context, workspaceID, connectionID, bindingID platform.ID) (VerificationOutcome, error)
+	VerifyBinding(ctx context.Context, connectionID, bindingID platform.ID) (VerificationOutcome, error)
 }
 
 // VerificationOutcome is the persisted result of one explicit verification.
@@ -41,7 +41,7 @@ func WithProviderOperations(catalogSyncer CatalogSyncer, verifier BindingVerifie
 	}
 }
 
-// Service owns the local model configuration of one workspace.
+// Service owns the local model configuration for this deployment.
 type Service struct {
 	repo          Repository
 	secrets       secret.Store
@@ -124,31 +124,28 @@ type SetSlotInput struct {
 	ModelBindingID *platform.ID
 }
 
-// Settings returns the complete local model configuration of a workspace.
-func (s *Service) Settings(ctx context.Context, workspaceID platform.ID) (Settings, error) {
+// Settings returns the complete local model configuration for this deployment.
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	if s == nil || s.repo == nil {
 		return Settings{}, platform.NewValidation("model_service", "unconfigured", "model repository is required")
 	}
-	if !workspaceID.Valid() {
-		return Settings{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
-	connections, err := s.repo.ListConnections(ctx, workspaceID)
+	connections, err := s.repo.ListConnections(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
-	bindings, err := s.repo.ListBindings(ctx, workspaceID)
+	bindings, err := s.repo.ListBindings(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
-	slots, err := s.repo.ListSlots(ctx, workspaceID)
+	slots, err := s.repo.ListSlots(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
-	runs, err := s.repo.ListVerificationRuns(ctx, workspaceID)
+	runs, err := s.repo.ListVerificationRuns(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
-	caches, err := s.repo.ListProviderCatalogCaches(ctx, workspaceID)
+	caches, err := s.repo.ListProviderCatalogCaches(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -162,12 +159,9 @@ func (s *Service) Settings(ctx context.Context, workspaceID platform.ID) (Settin
 }
 
 // CreateConnection stores one provider connection without contacting the provider.
-func (s *Service) CreateConnection(ctx context.Context, workspaceID platform.ID, input CreateConnectionInput) (Connection, error) {
+func (s *Service) CreateConnection(ctx context.Context, input CreateConnectionInput) (Connection, error) {
 	if s == nil || s.repo == nil {
 		return Connection{}, platform.NewValidation("model_service", "unconfigured", "model repository is required")
-	}
-	if !workspaceID.Valid() {
-		return Connection{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	provider, ok := catalog.FindProvider(strings.TrimSpace(input.ProviderKey))
 	if !ok {
@@ -206,7 +200,7 @@ func (s *Service) CreateConnection(ctx context.Context, workspaceID platform.ID,
 		return Connection{}, platform.NewValidation("api_key", "forbidden", "api_key cannot be stored when auth_type is none")
 	}
 
-	existing, err := s.repo.ListConnections(ctx, workspaceID)
+	existing, err := s.repo.ListConnections(ctx)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -231,7 +225,7 @@ func (s *Service) CreateConnection(ctx context.Context, workspaceID platform.ID,
 		if s.secrets == nil {
 			return Connection{}, platform.NewValidation("credential", "unavailable", "credential storage is not configured")
 		}
-		ref, err := s.secrets.Put(ctx, workspaceID, apiKey)
+		ref, err := s.secrets.Put(ctx, apiKey)
 		if err != nil {
 			return Connection{}, err
 		}
@@ -249,7 +243,6 @@ func (s *Service) CreateConnection(ctx context.Context, workspaceID platform.ID,
 	}
 	connection := Connection{
 		ID:            id,
-		WorkspaceID:   workspaceID,
 		ProviderKey:   provider.Key,
 		VariantKey:    variant.Key,
 		Name:          name,
@@ -273,14 +266,11 @@ func (s *Service) CreateConnection(ctx context.Context, workspaceID platform.ID,
 }
 
 // UpdateConnection changes one provider connection with optimistic locking.
-func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID, input UpdateConnectionInput) (Connection, error) {
+func (s *Service) UpdateConnection(ctx context.Context, input UpdateConnectionInput) (Connection, error) {
 	if s == nil || s.repo == nil {
 		return Connection{}, platform.NewValidation("model_service", "unconfigured", "model repository is required")
 	}
-	if !workspaceID.Valid() {
-		return Connection{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
-	connection, err := s.repo.GetConnection(ctx, workspaceID, input.ConnectionID)
+	connection, err := s.repo.GetConnection(ctx, input.ConnectionID)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -291,7 +281,7 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 		return Connection{}, platform.NewRevisionConflict(input.ExpectedRevision, connection.Revision)
 	}
 	originalConnection := connection
-	originalBindings, err := s.connectionBindings(ctx, workspaceID, connection.ID)
+	originalBindings, err := s.connectionBindings(ctx, connection.ID)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -305,7 +295,7 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 			return Connection{}, platform.NewValidation("name", "required", "connection name is required")
 		}
 		if NormalizeNameKey(name) != connection.NameKey {
-			others, err := s.repo.ListConnections(ctx, workspaceID)
+			others, err := s.repo.ListConnections(ctx)
 			if err != nil {
 				return Connection{}, err
 			}
@@ -356,7 +346,7 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 		if s.secrets == nil {
 			return Connection{}, platform.NewValidation("credential", "unavailable", "credential storage is not configured")
 		}
-		ref, err := s.secrets.Put(ctx, workspaceID, apiKey)
+		ref, err := s.secrets.Put(ctx, apiKey)
 		if err != nil {
 			return Connection{}, err
 		}
@@ -367,7 +357,7 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 	}
 	if input.Enabled != nil {
 		if !*input.Enabled {
-			if err := s.assertConnectionUnreferenced(ctx, workspaceID, connection.ID); err != nil {
+			if err := s.assertConnectionUnreferenced(ctx, connection.ID); err != nil {
 				return Connection{}, err
 			}
 		}
@@ -382,7 +372,6 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 	connection.Revision = connection.Revision.Next()
 
 	updated, err := s.repo.UpdateConnection(ctx, UpdateConnectionParams{
-		WorkspaceID:              workspaceID,
 		ConnectionID:             connection.ID,
 		ExpectedRevision:         input.ExpectedRevision,
 		Connection:               connection,
@@ -399,7 +388,7 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 		failure := ""
 		if len(originalBindings) > 0 {
 			for _, binding := range originalBindings {
-				outcome, verifyErr := s.verifier.VerifyBinding(ctx, workspaceID, connection.ID, binding.ID)
+				outcome, verifyErr := s.verifier.VerifyBinding(ctx, connection.ID, binding.ID)
 				if verifyErr != nil {
 					failure = fmt.Sprintf("连接配置验证失败：%v", verifyErr)
 					break
@@ -410,17 +399,17 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 				}
 			}
 		} else if s.catalogSyncer != nil {
-			if _, syncErr := s.catalogSyncer.SyncCatalog(ctx, workspaceID, connection.ID, ""); syncErr != nil {
+			if _, syncErr := s.catalogSyncer.SyncCatalog(ctx, connection.ID, ""); syncErr != nil {
 				failure = fmt.Sprintf("连接配置验证失败：%v", syncErr)
 			}
 		}
 		if failure != "" {
 			rollbackAt := platform.NormalizeTime(s.clock.Now())
-			if restoreErr := s.restoreConnection(ctx, workspaceID, originalConnection, rollbackAt); restoreErr != nil {
+			if restoreErr := s.restoreConnection(ctx, originalConnection, rollbackAt); restoreErr != nil {
 				return Connection{}, fmt.Errorf("restore model connection after verification failure: %w", restoreErr)
 			}
 			if len(originalBindings) > 0 {
-				if restoreErr := s.restoreBindings(ctx, workspaceID, connection.ID, originalBindings, rollbackAt); restoreErr != nil {
+				if restoreErr := s.restoreBindings(ctx, connection.ID, originalBindings, rollbackAt); restoreErr != nil {
 					return Connection{}, fmt.Errorf("restore model bindings after verification failure: %w", restoreErr)
 				}
 			}
@@ -429,7 +418,7 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 			}
 			return Connection{}, platform.NewValidation("connection_id", "verification_failed", failure)
 		}
-		current, loadErr := s.repo.GetConnection(ctx, workspaceID, connection.ID)
+		current, loadErr := s.repo.GetConnection(ctx, connection.ID)
 		if loadErr != nil {
 			return Connection{}, loadErr
 		}
@@ -444,14 +433,11 @@ func (s *Service) UpdateConnection(ctx context.Context, workspaceID platform.ID,
 }
 
 // RemoveConnection tombstones one connection and its model bindings.
-func (s *Service) RemoveConnection(ctx context.Context, workspaceID platform.ID, input RemoveConnectionInput) error {
+func (s *Service) RemoveConnection(ctx context.Context, input RemoveConnectionInput) error {
 	if s == nil || s.repo == nil {
 		return platform.NewValidation("model_service", "unconfigured", "model repository is required")
 	}
-	if !workspaceID.Valid() {
-		return platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
-	connection, err := s.repo.GetConnection(ctx, workspaceID, input.ConnectionID)
+	connection, err := s.repo.GetConnection(ctx, input.ConnectionID)
 	if err != nil {
 		return err
 	}
@@ -461,11 +447,10 @@ func (s *Service) RemoveConnection(ctx context.Context, workspaceID platform.ID,
 	if connection.Revision != input.ExpectedRevision {
 		return platform.NewRevisionConflict(input.ExpectedRevision, connection.Revision)
 	}
-	if err := s.assertConnectionUnreferenced(ctx, workspaceID, connection.ID); err != nil {
+	if err := s.assertConnectionUnreferenced(ctx, connection.ID); err != nil {
 		return err
 	}
 	if err := s.repo.DeleteConnection(ctx, DeleteConnectionParams{
-		WorkspaceID:      workspaceID,
 		ConnectionID:     connection.ID,
 		ExpectedRevision: input.ExpectedRevision,
 		Now:              platform.NormalizeTime(s.clock.Now()),
@@ -483,14 +468,11 @@ func (s *Service) RemoveConnection(ctx context.Context, workspaceID platform.ID,
 // When provider verification is configured, newly selected or changed bindings
 // are verified before the change is accepted. Any failure restores the previous
 // model set and returns a validation error.
-func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, input UpdateModelsInput) ([]Binding, error) {
+func (s *Service) UpdateModels(ctx context.Context, input UpdateModelsInput) ([]Binding, error) {
 	if s == nil || s.repo == nil {
 		return nil, platform.NewValidation("model_service", "unconfigured", "model repository is required")
 	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
-	connection, err := s.repo.GetConnection(ctx, workspaceID, input.ConnectionID)
+	connection, err := s.repo.GetConnection(ctx, input.ConnectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +484,7 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 	}
 	originalConnection := connection
 
-	all, err := s.repo.ListBindings(ctx, workspaceID)
+	all, err := s.repo.ListBindings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -528,14 +510,14 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 		}
 		kept[remoteID] = true
 
-		binding, err := s.buildBinding(workspaceID, connection, item, existing[remoteID], now)
+		binding, err := s.buildBinding(connection, item, existing[remoteID], now)
 		if err != nil {
 			return nil, err
 		}
 		bindings = append(bindings, binding)
 	}
 
-	references, err := s.repo.ReferencedBindings(ctx, workspaceID)
+	references, err := s.repo.ReferencedBindings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -553,7 +535,6 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 	}
 
 	saved, err := s.repo.ReplaceBindings(ctx, ReplaceBindingsParams{
-		WorkspaceID:  workspaceID,
 		ConnectionID: connection.ID,
 		Bindings:     bindings,
 		Now:          now,
@@ -572,7 +553,7 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 			EffectiveVerifyStatus(previous, connection) == VerifyStatusVerified && previous.SupportsTools {
 			continue
 		}
-		outcome, verifyErr := s.verifier.VerifyBinding(ctx, workspaceID, connection.ID, binding.ID)
+		outcome, verifyErr := s.verifier.VerifyBinding(ctx, connection.ID, binding.ID)
 		if verifyErr != nil {
 			failures = append(failures, fmt.Sprintf("%s（验证失败）", binding.DisplayName))
 			continue
@@ -583,10 +564,10 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 	}
 	if len(failures) > 0 {
 		rollbackAt := platform.NormalizeTime(s.clock.Now())
-		if restoreErr := s.restoreBindings(ctx, workspaceID, connection.ID, previousBindings, rollbackAt); restoreErr != nil {
+		if restoreErr := s.restoreBindings(ctx, connection.ID, previousBindings, rollbackAt); restoreErr != nil {
 			return nil, fmt.Errorf("restore model bindings after verification failure: %w", restoreErr)
 		}
-		if restoreErr := s.restoreConnection(ctx, workspaceID, originalConnection, rollbackAt); restoreErr != nil {
+		if restoreErr := s.restoreConnection(ctx, originalConnection, rollbackAt); restoreErr != nil {
 			return nil, fmt.Errorf("restore model connection after verification failure: %w", restoreErr)
 		}
 		return nil, platform.NewValidation(
@@ -596,7 +577,7 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 		)
 	}
 
-	current, err := s.connectionBindings(ctx, workspaceID, connection.ID)
+	current, err := s.connectionBindings(ctx, connection.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -604,12 +585,9 @@ func (s *Service) UpdateModels(ctx context.Context, workspaceID platform.ID, inp
 }
 
 // SetSlot assigns one verified tool-capable model to a usage slot.
-func (s *Service) SetSlot(ctx context.Context, workspaceID platform.ID, input SetSlotInput) (SlotAssignment, error) {
+func (s *Service) SetSlot(ctx context.Context, input SetSlotInput) (SlotAssignment, error) {
 	if s == nil || s.repo == nil {
 		return SlotAssignment{}, platform.NewValidation("model_service", "unconfigured", "model repository is required")
-	}
-	if !workspaceID.Valid() {
-		return SlotAssignment{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if !input.SlotKey.Valid() {
 		return SlotAssignment{}, platform.NewValidation("slot_key", "unsupported", "slot_key is not supported")
@@ -618,13 +596,12 @@ func (s *Service) SetSlot(ctx context.Context, workspaceID platform.ID, input Se
 	now := platform.NormalizeTime(s.clock.Now())
 	if input.ModelBindingID == nil {
 		return s.repo.SetSlot(ctx, SetSlotParams{
-			WorkspaceID: workspaceID,
-			SlotKey:     input.SlotKey,
-			Now:         now,
+			SlotKey: input.SlotKey,
+			Now:     now,
 		})
 	}
 
-	bindings, err := s.repo.ListBindings(ctx, workspaceID)
+	bindings, err := s.repo.ListBindings(ctx)
 	if err != nil {
 		return SlotAssignment{}, err
 	}
@@ -647,7 +624,7 @@ func (s *Service) SetSlot(ctx context.Context, workspaceID platform.ID, input Se
 			"model_binding_id does not belong to the selected connection",
 		)
 	}
-	connection, err := s.repo.GetConnection(ctx, workspaceID, selected.ConnectionID)
+	connection, err := s.repo.GetConnection(ctx, selected.ConnectionID)
 	if err != nil {
 		return SlotAssignment{}, err
 	}
@@ -674,7 +651,6 @@ func (s *Service) SetSlot(ctx context.Context, workspaceID platform.ID, input Se
 	}
 
 	return s.repo.SetSlot(ctx, SetSlotParams{
-		WorkspaceID:    workspaceID,
 		SlotKey:        input.SlotKey,
 		ConnectionID:   &selected.ConnectionID,
 		ModelBindingID: &selected.ID,
@@ -683,17 +659,17 @@ func (s *Service) SetSlot(ctx context.Context, workspaceID platform.ID, input Se
 }
 
 // SyncCatalog fetches and caches the remote model list for one connection.
-func (s *Service) SyncCatalog(ctx context.Context, workspaceID, connectionID platform.ID, upstreamFormat string) (ProviderCatalogCache, error) {
+func (s *Service) SyncCatalog(ctx context.Context, connectionID platform.ID, upstreamFormat string) (ProviderCatalogCache, error) {
 	if s == nil || s.repo == nil {
 		return ProviderCatalogCache{}, platform.NewValidation("model_service", "unconfigured", "model repository is required")
 	}
 	if s.catalogSyncer == nil {
 		return ProviderCatalogCache{}, platform.NewValidation("provider", "unavailable", "provider catalog service is not configured")
 	}
-	if !workspaceID.Valid() || !connectionID.Valid() {
-		return ProviderCatalogCache{}, platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !connectionID.Valid() {
+		return ProviderCatalogCache{}, platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
-	connection, err := s.repo.GetConnection(ctx, workspaceID, connectionID)
+	connection, err := s.repo.GetConnection(ctx, connectionID)
 	if err != nil {
 		return ProviderCatalogCache{}, err
 	}
@@ -708,28 +684,28 @@ func (s *Service) SyncCatalog(ctx context.Context, workspaceID, connectionID pla
 	default:
 		return ProviderCatalogCache{}, platform.NewValidation("upstream_format", "unsupported", "upstream_format is not supported")
 	}
-	return s.catalogSyncer.SyncCatalog(ctx, workspaceID, connectionID, upstreamFormat)
+	return s.catalogSyncer.SyncCatalog(ctx, connectionID, upstreamFormat)
 }
 
 // VerifyBinding validates one model through the same adapter used at runtime.
-func (s *Service) VerifyBinding(ctx context.Context, workspaceID, connectionID, bindingID platform.ID) (VerificationOutcome, error) {
+func (s *Service) VerifyBinding(ctx context.Context, connectionID, bindingID platform.ID) (VerificationOutcome, error) {
 	if s == nil || s.repo == nil {
 		return VerificationOutcome{}, platform.NewValidation("model_service", "unconfigured", "model repository is required")
 	}
 	if s.verifier == nil {
 		return VerificationOutcome{}, platform.NewValidation("provider", "unavailable", "provider verification service is not configured")
 	}
-	if !workspaceID.Valid() || !connectionID.Valid() || !bindingID.Valid() {
-		return VerificationOutcome{}, platform.NewValidation("model_binding_id", "invalid", "workspace, connection, and binding IDs must be canonical ULIDs")
+	if !connectionID.Valid() || !bindingID.Valid() {
+		return VerificationOutcome{}, platform.NewValidation("model_binding_id", "invalid", "connection and binding IDs must be canonical ULIDs")
 	}
-	binding, err := s.repo.GetBinding(ctx, workspaceID, bindingID)
+	binding, err := s.repo.GetBinding(ctx, bindingID)
 	if err != nil {
 		return VerificationOutcome{}, err
 	}
 	if binding.ConnectionID != connectionID {
 		return VerificationOutcome{}, platform.NewValidation("model_binding_id", "mismatch", "model_binding_id does not belong to the connection")
 	}
-	return s.verifier.VerifyBinding(ctx, workspaceID, connectionID, bindingID)
+	return s.verifier.VerifyBinding(ctx, connectionID, bindingID)
 }
 
 // EffectiveVerifyStatus reports whether a binding is verified for the current connection revision.
@@ -741,7 +717,6 @@ func EffectiveVerifyStatus(binding Binding, _ Connection) VerifyStatus {
 }
 
 func (s *Service) buildBinding(
-	workspaceID platform.ID,
 	connection Connection,
 	item BindingInput,
 	previous Binding,
@@ -833,7 +808,6 @@ func (s *Service) buildBinding(
 	}
 
 	binding := Binding{
-		WorkspaceID:       workspaceID,
 		ConnectionID:      connection.ID,
 		RemoteModelID:     remoteID,
 		DisplayName:       displayName,
@@ -889,12 +863,12 @@ func sameStringPointer(a, b *string) bool {
 	return *a == *b
 }
 
-func (s *Service) assertConnectionUnreferenced(ctx context.Context, workspaceID, connectionID platform.ID) error {
-	references, err := s.repo.ReferencedBindings(ctx, workspaceID)
+func (s *Service) assertConnectionUnreferenced(ctx context.Context, connectionID platform.ID) error {
+	references, err := s.repo.ReferencedBindings(ctx)
 	if err != nil {
 		return err
 	}
-	bindings, err := s.repo.ListBindings(ctx, workspaceID)
+	bindings, err := s.repo.ListBindings(ctx)
 	if err != nil {
 		return err
 	}
@@ -913,8 +887,8 @@ func (s *Service) assertConnectionUnreferenced(ctx context.Context, workspaceID,
 	return nil
 }
 
-func (s *Service) connectionBindings(ctx context.Context, workspaceID, connectionID platform.ID) ([]Binding, error) {
-	bindings, err := s.repo.ListBindings(ctx, workspaceID)
+func (s *Service) connectionBindings(ctx context.Context, connectionID platform.ID) ([]Binding, error) {
+	bindings, err := s.repo.ListBindings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -927,8 +901,8 @@ func (s *Service) connectionBindings(ctx context.Context, workspaceID, connectio
 	return items, nil
 }
 
-func (s *Service) restoreBindings(ctx context.Context, workspaceID, connectionID platform.ID, desired []Binding, now time.Time) error {
-	current, err := s.connectionBindings(ctx, workspaceID, connectionID)
+func (s *Service) restoreBindings(ctx context.Context, connectionID platform.ID, desired []Binding, now time.Time) error {
+	current, err := s.connectionBindings(ctx, connectionID)
 	if err != nil {
 		return err
 	}
@@ -955,7 +929,6 @@ func (s *Service) restoreBindings(ctx context.Context, workspaceID, connectionID
 		restored = append(restored, binding)
 	}
 	_, err = s.repo.ReplaceBindings(ctx, ReplaceBindingsParams{
-		WorkspaceID:  workspaceID,
 		ConnectionID: connectionID,
 		Bindings:     restored,
 		Now:          now,
@@ -963,8 +936,8 @@ func (s *Service) restoreBindings(ctx context.Context, workspaceID, connectionID
 	return err
 }
 
-func (s *Service) restoreConnection(ctx context.Context, workspaceID platform.ID, original Connection, now time.Time) error {
-	current, err := s.repo.GetConnection(ctx, workspaceID, original.ID)
+func (s *Service) restoreConnection(ctx context.Context, original Connection, now time.Time) error {
+	current, err := s.repo.GetConnection(ctx, original.ID)
 	if err != nil {
 		return err
 	}
@@ -972,7 +945,6 @@ func (s *Service) restoreConnection(ctx context.Context, workspaceID platform.ID
 	restored.Revision = current.Revision.Next()
 	restored.UpdatedAt = now
 	_, err = s.repo.UpdateConnection(ctx, UpdateConnectionParams{
-		WorkspaceID:      workspaceID,
 		ConnectionID:     original.ID,
 		ExpectedRevision: current.Revision,
 		Connection:       restored,

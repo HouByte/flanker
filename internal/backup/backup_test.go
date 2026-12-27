@@ -41,7 +41,6 @@ func TestBackupRestoreRoundTripIncludesWALAndRebuildsProjections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("core.Open() error = %v", err)
 	}
-	workspaceID := local.Principal().WorkspaceID().String()
 
 	remindAt := fixedNow.Add(2 * time.Hour).UnixMilli()
 	createdJSON := invokeCapability(t, local, todo.CapabilityTodoCreate, "backup-create", map[string]any{
@@ -54,7 +53,7 @@ func TestBackupRestoreRoundTripIncludesWALAndRebuildsProjections(t *testing.T) {
 		"source_type":  "manual",
 	})
 	created := decodeDTO[todo.TodoDTO](t, createdJSON)
-	if created.Revision != 1 || created.ID == "" || created.WorkspaceID != workspaceID {
+	if created.Revision != 1 || created.ID == "" {
 		t.Fatalf("created Todo = %+v", created)
 	}
 	importantTagID := tagIDByName(t, created.Tags, "重要")
@@ -281,108 +280,50 @@ func TestBackupRestoreRoundTripIncludesWALAndRebuildsProjections(t *testing.T) {
 	}
 }
 
-func TestRestoreFromPreviousSchemaMigratesAndPreservesData(t *testing.T) {
+func TestRestoreRejectsBackupFromRetiredSchema(t *testing.T) {
 	ctx := context.Background()
 	clock := fixedClock{now: time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)}
-	dataDir := filepath.Join(t.TempDir(), "old-data")
-	local, err := core.Open(ctx, config.Config{DataDir: dataDir}, core.Options{Clock: clock})
+	dbPath := filepath.Join(t.TempDir(), "flanker.db")
+	db, err := sqlite.Open(ctx, dbPath)
 	if err != nil {
-		t.Fatalf("core.Open() error = %v", err)
+		t.Fatalf("open database: %v", err)
 	}
-	created := decodeDTO[todo.TodoDTO](t, invokeCapability(t, local, todo.CapabilityTodoCreate, "old-schema-create", map[string]any{
-		"title": "旧版本备份迁移",
-	}))
-	shutdownCore(t, local)
-
-	dbPath := filepath.Join(dataDir, "flanker.db")
-	oldDB, err := sqlite.Open(ctx, dbPath)
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate database: %v", err)
+	}
+	snapshotPath := filepath.Join(t.TempDir(), "snapshot.sqlite")
+	if err := sqlite.VacuumInto(ctx, db, snapshotPath); err != nil {
+		t.Fatalf("snapshot database: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+	snapshotInfo, err := os.Stat(snapshotPath)
 	if err != nil {
-		t.Fatalf("open database for downgrade: %v", err)
+		t.Fatalf("stat snapshot: %v", err)
 	}
-	if err := oldDB.WriteTx(ctx, func(tx *sql.Tx) error {
-		for _, statement := range []string{
-			`DROP INDEX IF EXISTS ux_outbox_workspace_sequence`,
-			`DROP INDEX IF EXISTS ux_outbox_global_sequence`,
-			`DROP INDEX IF EXISTS ix_outbox_pending_workspace_sequence`,
-			`ALTER TABLE outbox_events DROP COLUMN sequence`,
-			`DROP INDEX IF EXISTS ix_todos_status_label`,
-			`DROP INDEX IF EXISTS ix_todo_statuses_bucket`,
-			`DROP INDEX IF EXISTS ix_tags_workspace_category`,
-			`DROP INDEX IF EXISTS ix_tags_workspace_order`,
-			`DROP TABLE IF EXISTS tag_order_state`,
-			`ALTER TABLE tags DROP COLUMN sort_order`,
-			`ALTER TABLE todos DROP COLUMN status_label_id`,
-			`DROP TABLE IF EXISTS todo_statuses`,
-			`DROP TABLE IF EXISTS model_usage_records`,
-			`DROP TABLE IF EXISTS model_provider_catalog_cache`,
-			`DROP TABLE IF EXISTS model_verification_runs`,
-			`DROP TABLE IF EXISTS model_slot_assignments`,
-			`DROP TABLE IF EXISTS model_bindings`,
-			`DROP TABLE IF EXISTS model_connections`,
-			`ALTER TABLE tags DROP COLUMN category_name`,
-			`ALTER TABLE tags DROP COLUMN category_key`,
-			`ALTER TABLE tags DROP COLUMN color`,
-			`DELETE FROM schema_migrations WHERE version >= 5`,
-		} {
-			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("downgrade schema to version 4: %v", err)
+	checksum, err := hashFile(snapshotPath)
+	if err != nil {
+		t.Fatalf("hash snapshot: %v", err)
 	}
-	if err := sqlite.Checkpoint(ctx, oldDB); err != nil {
-		t.Fatalf("checkpoint old schema: %v", err)
-	}
-	if err := oldDB.Close(); err != nil {
-		t.Fatalf("close old schema database: %v", err)
+	backupPath := filepath.Join(t.TempDir(), "old-schema.flanker-backup")
+	if err := writeContainer(backupPath, Metadata{
+		FormatVersion:  FormatVersion,
+		SchemaVersion:  0,
+		SnapshotSize:   snapshotInfo.Size(),
+		SnapshotSHA256: checksum,
+		CreatedAtMs:    platform.UnixMillis(clock.Now()),
+		Producer:       "flanker-backup/1",
+	}, snapshotPath); err != nil {
+		t.Fatalf("write container: %v", err)
 	}
 
-	backupPath := filepath.Join(t.TempDir(), "v4.flanker-backup")
-	oldBackup, err := Create(ctx, dbPath, backupPath, CreateOptions{Clock: clock})
-	if err != nil {
-		t.Fatalf("Create(v4) error = %v", err)
+	restoredPath := filepath.Join(t.TempDir(), "restored", "flanker.db")
+	if _, err := Restore(ctx, backupPath, restoredPath, RestoreOptions{Clock: clock}); !errors.Is(err, ErrInvalidBackup) {
+		t.Fatalf("Restore() error = %v, want ErrInvalidBackup", err)
 	}
-	if oldBackup.Metadata.SchemaVersion != 4 {
-		t.Fatalf("v4 backup schema = %d, want 4", oldBackup.Metadata.SchemaVersion)
-	}
-	latestVersion, err := sqlite.LatestMigrationVersion()
-	if err != nil {
-		t.Fatalf("LatestMigrationVersion() error = %v", err)
-	}
-
-	restoredDir := filepath.Join(t.TempDir(), "restored-data")
-	restoredPath := filepath.Join(restoredDir, "flanker.db")
-	result, err := Restore(ctx, backupPath, restoredPath, RestoreOptions{Clock: clock})
-	if err != nil {
-		t.Fatalf("Restore(v4) error = %v", err)
-	}
-	if !result.Migrated || result.SchemaVersion != latestVersion {
-		t.Fatalf("Restore(v4) result = %+v, want migrated to %d", result, latestVersion)
-	}
-	restoredCore, err := core.Open(ctx, config.Config{DataDir: restoredDir}, core.Options{Clock: clock})
-	if err != nil {
-		t.Fatalf("open migrated core: %v", err)
-	}
-	defer shutdownCore(t, restoredCore)
-	found := decodeDTO[todo.TodoDTO](t, invokeCapability(t, restoredCore, todo.CapabilityTodoGet, "", map[string]any{"todo_id": created.ID}))
-	if found.Title != "旧版本备份迁移" || found.Revision != 1 {
-		t.Fatalf("migrated Todo = %+v", found)
-	}
-	shutdownCore(t, restoredCore)
-
-	verified, err := sqlite.Open(ctx, restoredPath)
-	if err != nil {
-		t.Fatalf("open migrated database: %v", err)
-	}
-	defer verified.Close()
-	var firstSequence, lastSequence, count int
-	if err := verified.Reader().QueryRowContext(ctx, `SELECT min(sequence), max(sequence), count(*) FROM outbox_events`).Scan(&firstSequence, &lastSequence, &count); err != nil {
-		t.Fatalf("query backfilled outbox sequences: %v", err)
-	}
-	if count == 0 || firstSequence != 1 || lastSequence != count {
-		t.Fatalf("outbox sequences = %d..%d count=%d, want contiguous from 1", firstSequence, lastSequence, count)
+	if _, err := os.Stat(restoredPath); !os.IsNotExist(err) {
+		t.Fatalf("restored database exists after rejected restore: %v", err)
 	}
 }
 
@@ -467,7 +408,6 @@ func invokeCapability(t *testing.T, local *core.Core, capabilityName, idempotenc
 	requestID := fmt.Sprintf("req-backup-%s-%d", strings.ReplaceAll(capabilityName, ".", "-"), time.Now().UnixNano())
 	envelope := local.InvokeJSON(context.Background(), mustMarshalJSON(t, gateway.Request{
 		RequestID:      requestID,
-		WorkspaceID:    local.Principal().WorkspaceID().String(),
 		Capability:     capabilityName,
 		IdempotencyKey: idempotencyKey,
 		Input:          encodedInput,
@@ -643,7 +583,7 @@ func assertRestoredFacts(t *testing.T, ctx context.Context, db *sqlite.DB, todoI
 	var tagNames []string
 	rows, err := db.Reader().QueryContext(
 		ctx,
-		`SELECT tg.name FROM todo_tags tt JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id WHERE tt.todo_id = ? ORDER BY tg.name`,
+		`SELECT tg.name FROM todo_tags tt JOIN tags tg ON tg.id = tt.tag_id WHERE tt.todo_id = ? ORDER BY tg.name`,
 		todoID,
 	)
 	if err != nil {

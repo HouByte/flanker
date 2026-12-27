@@ -317,6 +317,9 @@ func restore(
 	if metadata.SchemaVersion > latestVersion {
 		return RestoreResult{}, fmt.Errorf("%w: backup schema %d, binary supports up to %d", platform.ErrDatabaseNewer, metadata.SchemaVersion, latestVersion)
 	}
+	if metadata.SchemaVersion < latestVersion {
+		return RestoreResult{}, fmt.Errorf("%w: backup schema %d is no longer supported by this build (schema %d)", ErrInvalidBackup, metadata.SchemaVersion, latestVersion)
+	}
 
 	stageDB, err := sqlite.Open(ctx, stagePath)
 	if err != nil {
@@ -491,7 +494,7 @@ func preflightRestoredDatabase(
 			return databasePreflight{}, fmt.Errorf("%w: %v", ErrInvalidBackup, err)
 		}
 	}
-	if err := sqlite.NewTodoStore(db, ids).RebuildSearch(ctx, nil); err != nil {
+	if err := sqlite.NewTodoStore(db, ids).RebuildSearch(ctx); err != nil {
 		return databasePreflight{}, fmt.Errorf("%w: rebuild search projection: %v", ErrInvalidBackup, err)
 	}
 	if _, err := sqlite.NewReminderStore(db, ids).Rebuild(ctx, now); err != nil {
@@ -583,6 +586,9 @@ func validateSnapshot(ctx context.Context, snapshotPath string) (int, error) {
 	}
 	if version > latest {
 		return 0, fmt.Errorf("%w: database schema %d is newer than binary %d", platform.ErrDatabaseNewer, version, latest)
+	}
+	if version < latest {
+		return 0, fmt.Errorf("%w: database schema %d is no longer supported by this build (schema %d)", ErrInvalidBackup, version, latest)
 	}
 	if err := sqlite.ValidateRequiredSchema(ctx, db, version); err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrInvalidBackup, err)

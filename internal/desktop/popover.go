@@ -36,12 +36,8 @@ type popoverTodo struct {
 }
 
 type popoverSession struct {
-	Workspace struct {
-		ID              string `json:"id"`
-		Name            string `json:"name"`
-		DefaultTimezone string `json:"default_timezone"`
-	} `json:"workspace"`
 	User struct {
+		ID       string  `json:"id"`
 		Timezone *string `json:"timezone"`
 	} `json:"user"`
 }
@@ -92,12 +88,12 @@ func (a *App) loadPopoverSnapshot() popoverSnapshot {
 		return popoverSnapshot{Error: "本地核心不可用"}
 	}
 
-	sessionData, err := a.invokeDesktopCapability("session.get", map[string]any{}, "", "", false)
+	sessionData, err := a.invokeDesktopCapability("session.get", map[string]any{}, "")
 	if err != nil {
 		return popoverSnapshot{Error: "无法连接本地核心"}
 	}
 	var session popoverSession
-	if err := json.Unmarshal(sessionData, &session); err != nil || session.Workspace.ID == "" {
+	if err := json.Unmarshal(sessionData, &session); err != nil || session.User.ID == "" {
 		return popoverSnapshot{Error: "无法读取本地会话"}
 	}
 
@@ -113,7 +109,7 @@ func (a *App) loadPopoverSnapshot() popoverSnapshot {
 		if cursor != "" {
 			input["cursor"] = cursor
 		}
-		pageData, err := a.invokeDesktopCapability("todo.list", input, session.Workspace.ID, "", true)
+		pageData, err := a.invokeDesktopCapability("todo.list", input, "")
 		if err != nil {
 			return popoverSnapshot{Connected: true, Items: []popoverTodo{}, Error: "读取待办失败，请稍后重试"}
 		}
@@ -142,11 +138,10 @@ func (a *App) loadPopoverSnapshot() popoverSnapshot {
 
 func resolvePopoverLocation(session *popoverSession) *time.Location {
 	if session != nil {
-		candidates := make([]string, 0, 2)
+		candidates := make([]string, 0, 1)
 		if session.User.Timezone != nil {
 			candidates = append(candidates, *session.User.Timezone)
 		}
-		candidates = append(candidates, session.Workspace.DefaultTimezone)
 		for _, name := range candidates {
 			name = strings.TrimSpace(name)
 			if name == "" {
@@ -301,16 +296,10 @@ func (a *App) quickAddPopoverTodo(title string) error {
 	if a == nil || a.core == nil {
 		return errors.New("本地核心不可用")
 	}
-	workspaceID := a.core.Principal().WorkspaceID().String()
-	if workspaceID == "" {
-		return errors.New("无法读取当前工作空间")
-	}
 	_, err := a.invokeDesktopCapability(
 		"todo.create",
 		map[string]any{"title": title},
-		workspaceID,
 		a.nextRequestID(),
-		true,
 	)
 	if err != nil {
 		return errors.New("创建待办失败，请稍后重试")
@@ -318,7 +307,7 @@ func (a *App) quickAddPopoverTodo(title string) error {
 	return nil
 }
 
-func (a *App) invokeDesktopCapability(capabilityName string, input any, workspaceID, idempotencyKey string, workspaceScoped bool) (json.RawMessage, error) {
+func (a *App) invokeDesktopCapability(capabilityName string, input any, idempotencyKey string) (json.RawMessage, error) {
 	if a == nil || a.core == nil {
 		return nil, errors.New("local core is unavailable")
 	}
@@ -331,9 +320,6 @@ func (a *App) invokeDesktopCapability(capabilityName string, input any, workspac
 		Capability:     capabilityName,
 		Input:          inputJSON,
 		IdempotencyKey: idempotencyKey,
-	}
-	if workspaceScoped {
-		request.WorkspaceID = workspaceID
 	}
 	requestJSON, err := json.Marshal(request)
 	if err != nil {

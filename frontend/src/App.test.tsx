@@ -17,21 +17,13 @@ import type {
 import { WorkbenchError } from "./workbench/errors";
 
 const session: Session = {
-  workspace: {
-    id: "ws_studio",
-    name: "Studio",
-    slug: "studio",
-    status: "active",
-    default_timezone: "Asia/Shanghai",
-  },
   user: {
     id: "user_lin",
     display_name: "Lin Chen",
     locale: "zh-CN",
     timezone: "Asia/Shanghai",
   },
-  role: "owner",
-  scopes: ["workspace.todo.read", "workspace.todo.write"],
+  scopes: ["todo.read", "todo.write"],
 };
 
 interface ClientOptions {
@@ -69,7 +61,7 @@ function createClient(options: ClientOptions = {}) {
       enabled: input.enabled,
       status: input.enabled ? "running" : "stopped",
       endpoint: input.enabled ? "http://127.0.0.1:8720/flanker/mcp" : undefined,
-      api_key: input.enabled ? "flk_test_workspace_key" : undefined,
+      api_key: input.enabled ? "flk_test_key" : undefined,
       can_rotate_key: input.enabled,
     };
     return { ok: true, feature_id: input.feature_id };
@@ -77,7 +69,7 @@ function createClient(options: ClientOptions = {}) {
   const rotateFeatureKey = vi.fn(async (input: { feature_id: string }) => {
     settingsFeature = {
       ...settingsFeature,
-      api_key: "flk_rotated_workspace_key",
+      api_key: "flk_rotated_key",
     };
     return { ok: true, feature_id: input.feature_id };
   });
@@ -320,9 +312,9 @@ describe("App workbench shell", () => {
       await screen.findByRole("status", { name: "连接状态：已连接" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "待办" })).toBeInTheDocument();
-    expect(screen.getAllByText(/Studio/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Lin Chen/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Studio / 工作台")).toBeInTheDocument();
+    expect(screen.getAllByText(/Lin Chen/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Flanker / 工作台")).toBeInTheDocument();
 
     const rail = screen.getByRole("complementary", { name: "全局导航" });
     const railHeader = rail.querySelector(".rail-header");
@@ -653,7 +645,7 @@ describe("App workbench shell", () => {
     expect(within(menu).getAllByRole("menuitem")).toHaveLength(1);
     expect(within(menu).getByRole("menuitem", { name: /设置/ })).toBeInTheDocument();
     expect(within(menu).queryByText(/帮助/)).not.toBeInTheDocument();
-    expect(within(menu).getByText("所有者 · Studio")).toBeInTheDocument();
+    expect(within(menu).getByText("zh-CN")).toBeInTheDocument();
 
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("menu", { name: "账户菜单" })).not.toBeInTheDocument();
@@ -700,7 +692,7 @@ describe("App workbench shell", () => {
     expect(addressCopy).toHaveTextContent("");
     const keyInput = screen.getByLabelText("API Key");
     expect(keyInput).toHaveAttribute("type", "password");
-    expect(keyInput).toHaveValue("flk_test_workspace_key");
+    expect(keyInput).toHaveValue("flk_test_key");
     const revealKey = screen.getByRole("button", { name: "显示 MCP 服务 API Key" });
     expect(revealKey).toHaveAttribute("title", "显示 API Key");
     expect(revealKey).toHaveTextContent("");
@@ -728,26 +720,26 @@ describe("App workbench shell", () => {
         "",
         "- Transport: Streamable HTTP",
         "- URL: http://127.0.0.1:8720/flanker/mcp",
-        "- Header: X-API-Key: flk_test_workspace_key",
+        "- Header: X-API-Key: flk_test_key",
       ].join("\n"),
     );
     expect(prompt).not.toContain("workspace_id");
     expect(await screen.findByText("接入提示词已复制")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "复制 MCP 服务 API Key" }));
-    await waitFor(() => expect(copyText).toHaveBeenLastCalledWith("flk_test_workspace_key"));
+    await waitFor(() => expect(copyText).toHaveBeenLastCalledWith("flk_test_key"));
     expect(await screen.findByText("API Key 已复制")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "重置 MCP 服务 API Key" }));
     expect(screen.getByText("重置后当前 Key 立即失效，客户端需要同步更新。")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
     await waitFor(() => expect(rotateFeatureKey).toHaveBeenCalledWith({ feature_id: "mcp_server" }));
-    await waitFor(() => expect(keyInput).toHaveValue("flk_rotated_workspace_key"));
+    await waitFor(() => expect(keyInput).toHaveValue("flk_rotated_key"));
     expect(await screen.findByText("API Key 已重置，请更新客户端配置")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "复制 MCP 服务接入提示词" }));
     await waitFor(() =>
-      expect(copyText).toHaveBeenLastCalledWith(expect.stringContaining("flk_rotated_workspace_key")),
+      expect(copyText).toHaveBeenLastCalledWith(expect.stringContaining("flk_rotated_key")),
     );
   });
 

@@ -52,8 +52,8 @@ func TestReminderScanOnceRebuildAndRestart(t *testing.T) {
 
 	env.db.Close()
 	reopened := openTestEnv(t, env.path)
-	if reopened.principal.Workspace.ID != env.principal.Workspace.ID {
-		t.Fatal("workspace changed after reopen")
+	if reopened.principal.User.ID != env.principal.User.ID {
+		t.Fatal("local user changed after reopen")
 	}
 	fired, err := reopened.scanner.ScanDue(ctx)
 	if err != nil {
@@ -66,7 +66,7 @@ func TestReminderScanOnceRebuildAndRestart(t *testing.T) {
 		t.Fatalf("fired occurrence = %+v", fired[0])
 	}
 
-	events := reopened.events(reopened.principal.WorkspaceID(), outbox.TopicReminderDue)
+	events := reopened.events(outbox.TopicReminderDue)
 	if len(events) != 1 {
 		t.Fatalf("reminder-due events = %d, want 1", len(events))
 	}
@@ -105,7 +105,7 @@ func TestReminderScanOnceRebuildAndRestart(t *testing.T) {
 	if rebuilt.Pending != 1 || rebuilt.Canceled != 0 {
 		t.Fatalf("rebuild after scan = %+v, want only future pending", rebuilt)
 	}
-	if len(reopened.events(reopened.principal.WorkspaceID(), outbox.TopicReminderDue)) != 1 {
+	if len(reopened.events(outbox.TopicReminderDue)) != 1 {
 		t.Fatal("rebuild re-emitted a fired reminder-due event")
 	}
 
@@ -123,13 +123,13 @@ func TestReminderScanOnceRebuildAndRestart(t *testing.T) {
 	if len(firedFuture) != 1 || firedFuture[0].TodoID != futureTodo.ID {
 		t.Fatalf("future reminder fires = %+v", firedFuture)
 	}
-	if len(reopened2.events(reopened2.principal.WorkspaceID(), outbox.TopicReminderDue)) != 2 {
+	if len(reopened2.events(outbox.TopicReminderDue)) != 2 {
 		t.Fatal("future reminder did not add exactly one reminder-due event")
 	}
 	if final, err := reopened2.scanner.Rebuild(ctx); err != nil || final.Pending != 0 {
 		t.Fatalf("final rebuild = %+v, err = %v", final, err)
 	}
-	if len(reopened2.events(reopened2.principal.WorkspaceID(), outbox.TopicReminderDue)) != 2 {
+	if len(reopened2.events(outbox.TopicReminderDue)) != 2 {
 		t.Fatal("final rebuild re-emitted reminder-due events")
 	}
 }
@@ -166,7 +166,7 @@ func TestReminderSyncCancelsAndRearmsWithTodoLifecycle(t *testing.T) {
 	if err != nil || len(fired) != 0 {
 		t.Fatalf("closed Todo reminder fired: %+v, err = %v", fired, err)
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicReminderDue)) != 0 {
+	if len(env.events(outbox.TopicReminderDue)) != 0 {
 		t.Fatal("closed Todo emitted reminder-due event")
 	}
 
@@ -256,7 +256,7 @@ func TestReminderConcurrentScansFireOnce(t *testing.T) {
 	if total != 1 {
 		t.Fatalf("concurrent ScanDue() fired %d occurrences, want 1", total)
 	}
-	events := env.events(env.principal.WorkspaceID(), outbox.TopicReminderDue)
+	events := env.events(outbox.TopicReminderDue)
 	if len(events) != 1 {
 		t.Fatalf("reminder-due events = %d, want 1", len(events))
 	}
@@ -274,8 +274,7 @@ func assertReminderStatus(t *testing.T, env *testEnv, todoID platform.ID, remind
 	var status string
 	if err := env.db.Reader().QueryRowContext(
 		context.Background(),
-		`SELECT status FROM todo_reminders WHERE workspace_id = ? AND todo_id = ? AND remind_at_ms = ?`,
-		env.principal.WorkspaceID().String(),
+		`SELECT status FROM todo_reminders WHERE todo_id = ? AND remind_at_ms = ?`,
 		todoID.String(),
 		platform.UnixMillis(remindAt),
 	).Scan(&status); err != nil {

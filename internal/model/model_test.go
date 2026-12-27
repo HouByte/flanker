@@ -46,13 +46,11 @@ func TestSlotLabelsAndValidity(t *testing.T) {
 }
 
 func TestEffectiveSlotFallsBackToAssistant(t *testing.T) {
-	workspaceID := platform.ID("01J0000000000000000000000A")
 	connectionID := platform.ID("01J0000000000000000000000B")
 	bindingID := platform.ID("01J0000000000000000000000C")
 
 	settings := Settings{
 		Slots: []SlotAssignment{{
-			WorkspaceID:    workspaceID,
 			SlotKey:        SlotAssistant,
 			ConnectionID:   &connectionID,
 			ModelBindingID: &bindingID,
@@ -70,7 +68,6 @@ func TestEffectiveSlotFallsBackToAssistant(t *testing.T) {
 	}
 
 	settings.Slots = append(settings.Slots, SlotAssignment{
-		WorkspaceID:    workspaceID,
 		SlotKey:        SlotQuick,
 		ConnectionID:   &connectionID,
 		ModelBindingID: &bindingID,

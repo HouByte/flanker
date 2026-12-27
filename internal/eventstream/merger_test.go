@@ -24,12 +24,12 @@ func testIDSequence(t *testing.T, count int) []platform.ID {
 	return result
 }
 
-func testTodoEvent(t *testing.T, id, workspaceID, todoID platform.ID, topic string, revision platform.Revision, at time.Time) outbox.Event {
+func testTodoEvent(t *testing.T, id, todoID platform.ID, topic string, revision platform.Revision, at time.Time) outbox.Event {
 	t.Helper()
 	event, err := outbox.NewEvent(
-		id, &workspaceID, topic, outbox.AggregateTodo, todoID.String(),
+		id, topic, outbox.AggregateTodo, todoID.String(),
 		outbox.TodoEventPayload{
-			WorkspaceID: workspaceID.String(), TodoID: todoID.String(),
+			TodoID:   todoID.String(),
 			Revision: revision, Status: "open", ActorType: "user", ActorID: "user-1",
 		},
 		at,
@@ -43,17 +43,16 @@ func testTodoEvent(t *testing.T, id, workspaceID, todoID platform.ID, topic stri
 
 func TestMergerCoalescesTodoEventsWithinWindow(t *testing.T) {
 	ids := testIDSequence(t, 10)
-	workspaceID := ids[0]
 	todoID := ids[1]
 	base := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 	merger := NewMerger(40 * time.Millisecond)
 
-	updated := testTodoEvent(t, ids[2], workspaceID, todoID, outbox.TopicTodoUpdated, 2, base)
-	tagged := testTodoEvent(t, ids[3], workspaceID, todoID, outbox.TopicTodoTagsReplaced, 3, base.Add(10*time.Millisecond))
+	updated := testTodoEvent(t, ids[2], todoID, outbox.TopicTodoUpdated, 2, base)
+	tagged := testTodoEvent(t, ids[3], todoID, outbox.TopicTodoTagsReplaced, 3, base.Add(10*time.Millisecond))
 	reminder, err := outbox.NewEvent(
-		ids[4], &workspaceID, outbox.TopicReminderDue, outbox.AggregateReminder, ids[5].String(),
+		ids[4], outbox.TopicReminderDue, outbox.AggregateReminder, ids[5].String(),
 		outbox.ReminderDuePayload{
-			WorkspaceID: workspaceID.String(), ReminderID: ids[5].String(), TodoID: todoID.String(),
+			ReminderID: ids[5].String(), TodoID: todoID.String(),
 			RemindAtMs: platform.UnixMillis(base), FiredAtMs: platform.UnixMillis(base.Add(20 * time.Millisecond)),
 			TodoRevision: 3,
 		},
@@ -91,7 +90,7 @@ func TestMergerCoalescesTodoEventsWithinWindow(t *testing.T) {
 		t.Fatalf("Flush at window returned %d batches, want 1", len(batches))
 	}
 	batch := batches[0]
-	if batch.WorkspaceID != workspaceID.String() || batch.AggregateType != "todo" || batch.TodoID != todoID.String() {
+	if batch.AggregateType != "todo" || batch.TodoID != todoID.String() {
 		t.Fatalf("batch key = %+v", batch)
 	}
 	if batch.Revision != 3 {
@@ -120,16 +119,15 @@ func TestMergerCoalescesTodoEventsWithinWindow(t *testing.T) {
 
 func TestMergerSeparatesAggregatesAndPreservesTagMergeAndReminderNotices(t *testing.T) {
 	ids := testIDSequence(t, 12)
-	workspaceID := ids[0]
 	todoA, todoB := ids[1], ids[2]
 	targetTag := ids[3]
 	base := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
 	merger := NewMerger(20 * time.Millisecond)
 
 	merged, err := outbox.NewEvent(
-		ids[4], &workspaceID, outbox.TopicTagMerged, outbox.AggregateTag, targetTag.String(),
+		ids[4], outbox.TopicTagMerged, outbox.AggregateTag, targetTag.String(),
 		outbox.TagMergePayload{
-			WorkspaceID: workspaceID.String(), TargetTagID: targetTag.String(),
+			TargetTagID:     targetTag.String(),
 			SourceTagIDs:    []string{ids[5].String()},
 			AffectedTodoIDs: []string{todoB.String(), todoA.String()},
 			ActorType:       "user", ActorID: "user-1",
@@ -140,9 +138,9 @@ func TestMergerSeparatesAggregatesAndPreservesTagMergeAndReminderNotices(t *test
 		t.Fatalf("NewEvent(tag merged): %v", err)
 	}
 	reminder, err := outbox.NewEvent(
-		ids[6], &workspaceID, outbox.TopicReminderDue, outbox.AggregateReminder, ids[7].String(),
+		ids[6], outbox.TopicReminderDue, outbox.AggregateReminder, ids[7].String(),
 		outbox.ReminderDuePayload{
-			WorkspaceID: workspaceID.String(), ReminderID: ids[7].String(), TodoID: todoB.String(),
+			ReminderID: ids[7].String(), TodoID: todoB.String(),
 			RemindAtMs: platform.UnixMillis(base), FiredAtMs: platform.UnixMillis(base), TodoRevision: 5,
 		},
 		base,
@@ -150,7 +148,7 @@ func TestMergerSeparatesAggregatesAndPreservesTagMergeAndReminderNotices(t *test
 	if err != nil {
 		t.Fatalf("NewEvent(reminder): %v", err)
 	}
-	otherTodo := testTodoEvent(t, ids[8], workspaceID, todoA, outbox.TopicTodoUpdated, 4, base)
+	otherTodo := testTodoEvent(t, ids[8], todoA, outbox.TopicTodoUpdated, 4, base)
 
 	if err := merger.Add(merged, base); err != nil {
 		t.Fatalf("Add(tag): %v", err)
@@ -191,12 +189,11 @@ func TestMergerSeparatesAggregatesAndPreservesTagMergeAndReminderNotices(t *test
 
 func TestMergerZeroWindowFlushesImmediatelyAndForceDrains(t *testing.T) {
 	ids := testIDSequence(t, 5)
-	workspaceID := ids[0]
 	todoID := ids[1]
 	base := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
 	event, err := outbox.NewEvent(
-		ids[2], &workspaceID, outbox.TopicTodoUpdated, outbox.AggregateTodo, todoID.String(),
-		outbox.TodoEventPayload{WorkspaceID: workspaceID.String(), TodoID: todoID.String(), Revision: 2},
+		ids[2], outbox.TopicTodoUpdated, outbox.AggregateTodo, todoID.String(),
+		outbox.TodoEventPayload{TodoID: todoID.String(), Revision: 2},
 		base,
 	)
 	if err != nil {
@@ -219,17 +216,16 @@ func TestMergerZeroWindowFlushesImmediatelyAndForceDrains(t *testing.T) {
 
 func TestMergerIncludesTagRenameAndDeleteAffectedTodos(t *testing.T) {
 	ids := testIDSequence(t, 8)
-	workspaceID := ids[0]
 	todoA, todoB := ids[1], ids[2]
 	renamedTag, deletedTag := ids[3], ids[4]
 	base := time.Date(2026, 12, 22, 2, 30, 0, 0, time.UTC)
 	merger := NewMerger(10 * time.Millisecond)
 
 	renamed, err := outbox.NewEvent(
-		ids[5], &workspaceID, outbox.TopicTagRenamed, outbox.AggregateTag, renamedTag.String(),
+		ids[5], outbox.TopicTagRenamed, outbox.AggregateTag, renamedTag.String(),
 		outbox.TagEventPayload{
-			WorkspaceID: workspaceID.String(), TagID: renamedTag.String(),
-			Name: "Renamed", NormalizedKey: "renamed",
+			TagID: renamedTag.String(),
+			Name:  "Renamed", NormalizedKey: "renamed",
 			ActorType: "user", ActorID: "user-1",
 			AffectedTodoIDs: []string{todoA.String()},
 		},
@@ -239,10 +235,10 @@ func TestMergerIncludesTagRenameAndDeleteAffectedTodos(t *testing.T) {
 		t.Fatalf("NewEvent(tag renamed): %v", err)
 	}
 	deleted, err := outbox.NewEvent(
-		ids[6], &workspaceID, outbox.TopicTagDeleted, outbox.AggregateTag, deletedTag.String(),
+		ids[6], outbox.TopicTagDeleted, outbox.AggregateTag, deletedTag.String(),
 		outbox.TagEventPayload{
-			WorkspaceID: workspaceID.String(), TagID: deletedTag.String(),
-			Name: "Deleted", NormalizedKey: "deleted",
+			TagID: deletedTag.String(),
+			Name:  "Deleted", NormalizedKey: "deleted",
 			ActorType: "user", ActorID: "user-1",
 			AffectedTodoIDs: []string{todoB.String(), todoA.String()},
 		},

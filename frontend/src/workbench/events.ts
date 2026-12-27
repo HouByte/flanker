@@ -9,7 +9,6 @@ export interface ReminderDueEvent {
 }
 
 export interface EventBatch {
-  workspace_id: string;
   aggregate_type: string;
   aggregate_id: string;
   todo_id?: string;
@@ -30,7 +29,6 @@ export interface EventEnvelope {
 
 export interface EventRecord {
   id: string;
-  workspace_id: string;
   topic: string;
   aggregate_type: string;
   aggregate_id: string;
@@ -68,7 +66,6 @@ export function isEventEnvelope(value: unknown): value is EventEnvelope {
     }
     const candidate = batch as Record<string, unknown>;
     return (
-      typeof candidate.workspace_id === "string" &&
       Array.isArray(candidate.topics) &&
       Array.isArray(candidate.event_ids) &&
       typeof candidate.cursor === "string"

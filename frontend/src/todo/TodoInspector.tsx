@@ -30,7 +30,7 @@ import {
 } from "./todoPresentation";
 import { TodoTimeline } from "./TodoTimeline";
 import type { TodoController } from "./useTodoController";
-import { orderTagsByWorkspace, tagVisualStyle } from "./tagVisual";
+import { orderTags, tagVisualStyle } from "./tagVisual";
 
 interface TodoInspectorProps {
   controller: TodoController;
@@ -845,7 +845,7 @@ export function TodoInspector({
             <div className="todo-field">
               <label htmlFor="todo-inspector-tags">标签</label>
               <div className="todo-inspector-tags" id="todo-inspector-tags">
-                {orderTagsByWorkspace(
+                {orderTags(
                   [...draft.tagIds]
                     .map((tagId) => controller.tags.find((item) => item.id === tagId))
                     .filter((tag): tag is Tag => Boolean(tag)),

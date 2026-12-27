@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 	"github.com/HouByte/flanker/internal/todo"
 )
 
-func TestTodoListActivitiesReturnsNewestFirstWithinWorkspace(t *testing.T) {
+func TestTodoListActivitiesReturnsNewestFirst(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 
@@ -68,27 +67,14 @@ func TestTodoListActivitiesReturnsNewestFirstWithinWorkspace(t *testing.T) {
 		t.Fatalf("ListActivities(negative limit) error = %v, want validation", err)
 	}
 
-	other := env.newOtherPrincipal("activity-other")
-	if _, err := env.todoService.ListActivities(ctx, other, created.ID, 10); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace ListActivities() error = %v, want not found", err)
-	}
-	otherTodo, err := env.todoService.Create(ctx, other, todo.CreateInput{Title: "Private activity"})
-	if err != nil {
-		t.Fatalf("create other workspace Todo: %v", err)
-	}
-	if _, err := env.todoService.ListActivities(ctx, env.principal, otherTodo.ID, 10); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("foreign Todo activity list error = %v, want not found", err)
-	}
 }
 
-func TestTodoListActivitiesCapabilityIsScopedAndStable(t *testing.T) {
+func TestTodoListActivitiesCapabilityAndStability(t *testing.T) {
 	h := newM2Harness(t)
-	workspaceID := h.principal.WorkspaceID().String()
 	created := createTodoViaGateway(t, h, "Review timeline", "activity-create-key")
 
 	commentResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
 		RequestID:      "req_activity_comment",
-		WorkspaceID:    workspaceID,
 		Capability:     todo.CapabilityTodoAddActivity,
 		IdempotencyKey: "activity-comment-key",
 		Input: inputJSON(t, map[string]any{
@@ -103,9 +89,8 @@ func TestTodoListActivitiesCapabilityIsScopedAndStable(t *testing.T) {
 	}
 
 	listResponse := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID:   "req_activity_list",
-		WorkspaceID: workspaceID,
-		Capability:  todo.CapabilityTodoListActivities,
+		RequestID:  "req_activity_list",
+		Capability: todo.CapabilityTodoListActivities,
 		Input: inputJSON(t, map[string]any{
 			"todo_id": created.ID,
 			"limit":   10,
@@ -116,7 +101,7 @@ func TestTodoListActivitiesCapabilityIsScopedAndStable(t *testing.T) {
 		t.Fatalf("activity count = %d, want 2", len(page.Items))
 	}
 	comment := page.Items[0]
-	if comment.WorkspaceID != workspaceID || comment.TodoID != created.ID || comment.Kind != string(todo.ActivityComment) {
+	if comment.TodoID != created.ID || comment.Kind != string(todo.ActivityComment) {
 		t.Fatalf("activity identity = %+v", comment)
 	}
 	if comment.ActorType != "user" || comment.ActorID != h.principal.User.ID.String() {
@@ -136,33 +121,19 @@ func TestTodoListActivitiesCapabilityIsScopedAndStable(t *testing.T) {
 	}
 
 	limitOne := decodeSuccess[todo.TodoActivityListDTO](t, invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID:   "req_activity_limit_one",
-		WorkspaceID: workspaceID,
-		Capability:  todo.CapabilityTodoListActivities,
-		Input:       inputJSON(t, map[string]any{"todo_id": created.ID, "limit": 1}),
+		RequestID:  "req_activity_limit_one",
+		Capability: todo.CapabilityTodoListActivities,
+		Input:      inputJSON(t, map[string]any{"todo_id": created.ID, "limit": 1}),
 	}))
 	if len(limitOne.Items) != 1 || limitOne.Items[0].ID != comment.ID {
 		t.Fatalf("limited activity list = %+v, want newest comment only", limitOne.Items)
 	}
 
 	invalidLimit := invokeM2(t, h.gateway, h.principal, gateway.Request{
-		RequestID:   "req_activity_invalid_limit",
-		WorkspaceID: workspaceID,
-		Capability:  todo.CapabilityTodoListActivities,
-		Input:       inputJSON(t, map[string]any{"todo_id": created.ID, "limit": todo.MaxActivityListLimit + 1}),
+		RequestID:  "req_activity_invalid_limit",
+		Capability: todo.CapabilityTodoListActivities,
+		Input:      inputJSON(t, map[string]any{"todo_id": created.ID, "limit": todo.MaxActivityListLimit + 1}),
 	})
 	mustGatewayError(t, invalidLimit, gateway.CodeValidationFailed)
 
-	other := h.newOtherPrincipal("activity-other")
-	crossWorkspace := invokeM2(t, h.gateway, other, gateway.Request{
-		RequestID:   "req_activity_cross_workspace",
-		WorkspaceID: other.WorkspaceID().String(),
-		Capability:  todo.CapabilityTodoListActivities,
-		Input:       inputJSON(t, map[string]any{"todo_id": created.ID, "limit": 10}),
-	})
-	mustGatewayError(t, crossWorkspace, gateway.CodeNotFound)
-	var leaked map[string]any
-	if err := json.Unmarshal(crossWorkspace.Data, &leaked); err == nil && len(leaked) > 0 {
-		t.Fatalf("cross-workspace activity response leaked data: %v", leaked)
-	}
 }

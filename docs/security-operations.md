@@ -6,11 +6,11 @@
 
 - 默认数据目录由 `os.UserConfigDir()` 推导，`FLANKER_DATA_DIR` 可覆盖并规范化为绝对路径。
 - Unix 上启动时数据目录创建或收紧为 `0700`；SQLite 数据库文件以 `0600` 创建；桌面端 `settings.json` 与备份文件为 `0600`；回滚目录为 `0700`；恢复 journal 为 `0600` 并同步目录。
-- 桌面端本地功能的开关和当前 Workspace 的 API Key 保存在 `FLANKER_DATA_DIR/settings.json`，用于设置页复制和重置；该文件不进入 SQLite、备份、日志或错误响应。独立服务不读取该文件。
+- 桌面端本地功能的开关和当前 API Key 保存在 `FLANKER_DATA_DIR/settings.json`，用于设置页复制和重置；该文件不进入 SQLite、备份、日志或错误响应。独立服务不读取该文件。
 - Windows 上 Go 的 POSIX mode bits 不等于 NTFS ACL。默认数据目录位于 `%AppData%`/用户配置目录并继承每用户 ACL；自定义 `FLANKER_DATA_DIR`、备份输出目录和回滚目录必须放在用户私有目录。启动日志和 `flanker-backup` 在 Windows 会明确打印该限制，不宣称已设置当前用户/SYSTEM DACL。
 - 数据库启用 WAL、外键、busy timeout 和 FTS5 trigram；迁移 SQL 内嵌在二进制中并校验 SHA-256，跨平台换行符统一为 LF。
 - Go 核心是业务事实和权限的唯一所有者。桌面 Wails、REST、SSE 和 MCP 均通过能力网关调用能力，不直接读写领域表。
-- 当前首版只预置一个默认 Workspace 和本地 Owner；请求中的 Workspace 必须与认证主体绑定，跨 Workspace 资源统一表现为不存在。
+- 当前是单实例单用户部署，只有一个本地用户，没有角色层级；认证主体是唯一身份来源。
 
 ## API Key 认证
 
@@ -18,7 +18,7 @@
 - 桌面端本地服务使用设置页生成并保存的单一静态 API Key；独立服务使用 `FLANKER_API_KEY` 环境变量。运行时内存只保存 SHA-256 哈希，不把 Key 写入日志、错误响应、数据库或备份。
 - API Key 的 Scope 由服务端配置解析，客户端不能在请求体、MCP 参数或 Header 中选择 Scope。缺少 Scope 返回 `403`，无效认证返回 `401`。
 - CORS 只接受显式精确来源白名单，不接受通配符；`Mcp-Session-Id` 在允许来源下显式暴露给浏览器客户端。
-- 一个 API Key 绑定唯一 Workspace；不同 Workspace 使用不同 Key，工具参数与资源 URI 不接受 `workspace_id`。MCP 领域 Actor 固定为服务端派生的 `mcp_client`，Actor ID 是稳定非秘密指纹；不能伪造 `user` Actor 绕过生命周期限制。
+- API Key 绑定唯一身份；工具参数与资源 URI 不接受租户字段。MCP 领域 Actor 固定为服务端派生的 `mcp_client`，Actor ID 是稳定非秘密指纹；不能伪造 `user` Actor 绕过生命周期限制。
 - 设置读取、开关和 Key 重置能力只允许本地 `user` Actor，不经 REST 或 MCP 暴露。API Key 重置立即替换运行时内存中的有效 Key。
 
 ## 日志与错误

@@ -53,7 +53,7 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 		if err != nil {
 			return Todo{}, err
 		}
-		label, err := s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), id)
+		label, err := s.repo.GetStatusLabel(ctx, id)
 		if err != nil {
 			return Todo{}, err
 		}
@@ -120,7 +120,7 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 		for _, tag := range parsedTags {
 			keys = append(keys, tag.NormalizedKey)
 		}
-		missing, err := s.repo.MissingTagKeys(ctx, principal.WorkspaceID(), keys)
+		missing, err := s.repo.MissingTagKeys(ctx, keys)
 		if err != nil {
 			return Todo{}, err
 		}
@@ -148,7 +148,6 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 
 	todo := Todo{
 		ID:                 todoID,
-		WorkspaceID:        principal.WorkspaceID(),
 		OwnerUserID:        owner,
 		Title:              title,
 		Note:               note,
@@ -172,12 +171,11 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 	}
 
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      todoID,
-		Kind:        ActivityCreated,
-		Actor:       principal.Actor,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    todoID,
+		Kind:      ActivityCreated,
+		Actor:     principal.Actor,
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, err
@@ -198,7 +196,6 @@ func (s *Service) Create(ctx context.Context, principal identity.Principal, inpu
 	}
 
 	created, err := s.repo.Create(ctx, CreateParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		Todo:             todo,
 		TagSpecs:         tagSpecs,
 		Activity:         activity,
@@ -229,7 +226,7 @@ func (s *Service) QuickCreate(ctx context.Context, principal identity.Principal,
 	})
 }
 
-// Get returns one active Todo in the principal's workspace.
+// Get returns one active Todo.
 func (s *Service) Get(ctx context.Context, principal identity.Principal, todoID platform.ID) (Todo, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return Todo{}, err
@@ -238,7 +235,7 @@ func (s *Service) Get(ctx context.Context, principal identity.Principal, todoID 
 	if err != nil {
 		return Todo{}, err
 	}
-	return s.repo.Get(ctx, principal.WorkspaceID(), id)
+	return s.repo.Get(ctx, id)
 }
 
 // Update applies a partial Todo update with optimistic revision locking.
@@ -260,7 +257,7 @@ func (s *Service) Update(ctx context.Context, principal identity.Principal, todo
 		return Todo{}, err
 	}
 
-	current, err := s.repo.Get(ctx, principal.WorkspaceID(), id)
+	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return Todo{}, err
 	}
@@ -377,7 +374,7 @@ func (s *Service) Update(ctx context.Context, principal identity.Principal, todo
 				if err != nil {
 					return Todo{}, err
 				}
-				label, err := s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), labelID)
+				label, err := s.repo.GetStatusLabel(ctx, labelID)
 				if err != nil {
 					return Todo{}, err
 				}
@@ -453,13 +450,12 @@ func (s *Service) Update(ctx context.Context, principal identity.Principal, todo
 		return Todo{}, fault.Wrap(err, "encode Todo activity data")
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      updated.ID,
-		Kind:        activityKind,
-		Actor:       principal.Actor,
-		Data:        activityData,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    updated.ID,
+		Kind:      activityKind,
+		Actor:     principal.Actor,
+		Data:      activityData,
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, err
@@ -488,7 +484,6 @@ func (s *Service) Update(ctx context.Context, principal identity.Principal, todo
 	}
 
 	saved, err := s.repo.Save(ctx, SaveParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		ExpectedRevision: expected,
 		Todo:             updated,
 		Activity:         activity,
@@ -523,7 +518,7 @@ func (s *Service) Complete(ctx context.Context, principal identity.Principal, to
 	if err != nil {
 		return Todo{}, err
 	}
-	current, err := s.repo.Get(ctx, principal.WorkspaceID(), id)
+	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return Todo{}, err
 	}
@@ -552,12 +547,11 @@ func (s *Service) Complete(ctx context.Context, principal identity.Principal, to
 		return Todo{}, err
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      updated.ID,
-		Kind:        ActivityCompleted,
-		Actor:       principal.Actor,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    updated.ID,
+		Kind:      ActivityCompleted,
+		Actor:     principal.Actor,
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, err
@@ -572,7 +566,6 @@ func (s *Service) Complete(ctx context.Context, principal identity.Principal, to
 	}
 
 	return s.repo.Save(ctx, SaveParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		ExpectedRevision: expected,
 		Todo:             updated,
 		Activity:         activity,
@@ -596,7 +589,7 @@ func (s *Service) Reopen(ctx context.Context, principal identity.Principal, todo
 	if err != nil {
 		return Todo{}, err
 	}
-	current, err := s.repo.Get(ctx, principal.WorkspaceID(), id)
+	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return Todo{}, err
 	}
@@ -624,12 +617,11 @@ func (s *Service) Reopen(ctx context.Context, principal identity.Principal, todo
 		return Todo{}, err
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      updated.ID,
-		Kind:        ActivityReopened,
-		Actor:       principal.Actor,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    updated.ID,
+		Kind:      ActivityReopened,
+		Actor:     principal.Actor,
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, err
@@ -644,7 +636,6 @@ func (s *Service) Reopen(ctx context.Context, principal identity.Principal, todo
 	}
 
 	return s.repo.Save(ctx, SaveParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		ExpectedRevision: expected,
 		Todo:             updated,
 		Activity:         activity,
@@ -668,7 +659,7 @@ func (s *Service) Delete(ctx context.Context, principal identity.Principal, todo
 	if err != nil {
 		return err
 	}
-	current, err := s.repo.Get(ctx, principal.WorkspaceID(), id)
+	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -691,12 +682,11 @@ func (s *Service) Delete(ctx context.Context, principal identity.Principal, todo
 		return err
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      updated.ID,
-		Kind:        ActivityDeleted,
-		Actor:       principal.Actor,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    updated.ID,
+		Kind:      ActivityDeleted,
+		Actor:     principal.Actor,
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return err
@@ -711,7 +701,6 @@ func (s *Service) Delete(ctx context.Context, principal identity.Principal, todo
 	}
 
 	_, err = s.repo.Delete(ctx, DeleteParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		TodoID:           id,
 		ExpectedRevision: expected,
 		Todo:             updated,
@@ -747,7 +736,7 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 	if err != nil {
 		return Todo{}, err
 	}
-	current, err := s.repo.Get(ctx, principal.WorkspaceID(), id)
+	current, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return Todo{}, err
 	}
@@ -768,13 +757,12 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 		return Todo{}, err
 	}
 	activity := Activity{
-		ID:          activityID,
-		WorkspaceID: principal.WorkspaceID(),
-		TodoID:      updated.ID,
-		Kind:        ActivityComment,
-		Actor:       principal.Actor,
-		Body:        &body,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    updated.ID,
+		Kind:      ActivityComment,
+		Actor:     principal.Actor,
+		Body:      &body,
+		CreatedAt: now,
 	}
 	if err := ValidateActivity(activity); err != nil {
 		return Todo{}, err
@@ -784,18 +772,15 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 		return Todo{}, err
 	}
 	payload := outbox.ActivityEventPayload{
-		WorkspaceID: principal.WorkspaceID().String(),
-		TodoID:      updated.ID.String(),
-		Revision:    updated.Revision,
-		ActivityID:  activityID.String(),
-		Kind:        string(ActivityComment),
-		ActorType:   string(principal.Actor.Type),
-		ActorID:     principal.Actor.ID,
+		TodoID:     updated.ID.String(),
+		Revision:   updated.Revision,
+		ActivityID: activityID.String(),
+		Kind:       string(ActivityComment),
+		ActorType:  string(principal.Actor.Type),
+		ActorID:    principal.Actor.ID,
 	}
-	workspaceID := principal.WorkspaceID()
 	event, err := outbox.NewEvent(
 		eventID,
-		&workspaceID,
 		outbox.TopicTodoActivityAdded,
 		outbox.AggregateTodo,
 		updated.ID.String(),
@@ -807,7 +792,6 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 	}
 
 	return s.repo.Save(ctx, SaveParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		ExpectedRevision: expected,
 		Todo:             updated,
 		Activity:         activity,
@@ -816,7 +800,7 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 	})
 }
 
-// ListActivities returns bounded, workspace-scoped activity records for one active Todo.
+// ListActivities returns bounded activity records for one active Todo.
 func (s *Service) ListActivities(ctx context.Context, principal identity.Principal, todoID platform.ID, limit int) ([]Activity, error) {
 	if err := validatePrincipal(principal); err != nil {
 		return nil, err
@@ -831,7 +815,7 @@ func (s *Service) ListActivities(ctx context.Context, principal identity.Princip
 	if limit < 1 || limit > MaxActivityListLimit {
 		return nil, platform.NewValidation("limit", "out_of_range", "limit must be between 1 and 200")
 	}
-	return s.repo.ListActivities(ctx, principal.WorkspaceID(), id, limit)
+	return s.repo.ListActivities(ctx, id, limit)
 }
 
 // List returns a stable, cursor-paginated Todo page for the supplied filters.
@@ -839,7 +823,7 @@ func (s *Service) List(ctx context.Context, principal identity.Principal, input 
 	if err := validatePrincipal(principal); err != nil {
 		return Page{}, err
 	}
-	query, err := normalizeListInput(principal.WorkspaceID(), input)
+	query, err := normalizeListInput(input)
 	if err != nil {
 		return Page{}, err
 	}
@@ -866,13 +850,12 @@ func (s *Service) List(ctx context.Context, principal identity.Principal, input 
 	return page, nil
 }
 
-// RebuildSearch rebuilds the workspace FTS projection from authoritative tables.
+// RebuildSearch rebuilds the FTS projection from authoritative tables.
 func (s *Service) RebuildSearch(ctx context.Context, principal identity.Principal) error {
 	if err := validatePrincipal(principal); err != nil {
 		return err
 	}
-	workspaceID := principal.WorkspaceID()
-	return s.repo.RebuildSearch(ctx, &workspaceID)
+	return s.repo.RebuildSearch(ctx)
 }
 
 func (s *Service) prepareTagSpecs(principal identity.Principal, parsed []ParsedTag, now time.Time) ([]TagSpec, error) {
@@ -894,7 +877,6 @@ func (s *Service) prepareTagSpecs(principal identity.Principal, parsed []ParsedT
 			return nil, err
 		}
 		payload := outbox.TagEventPayload{
-			WorkspaceID:   principal.WorkspaceID().String(),
 			TagID:         candidateID.String(),
 			Name:          tag.Name,
 			NormalizedKey: tag.NormalizedKey,
@@ -903,10 +885,8 @@ func (s *Service) prepareTagSpecs(principal identity.Principal, parsed []ParsedT
 			ActorType:     string(principal.Actor.Type),
 			ActorID:       principal.Actor.ID,
 		}
-		workspaceID := principal.WorkspaceID()
 		event, err := outbox.NewEvent(
 			eventID,
-			&workspaceID,
 			outbox.TopicTagCreated,
 			outbox.AggregateTag,
 			candidateID.String(),
@@ -965,7 +945,6 @@ func makeTodoEvent(
 	actor identity.Actor,
 	at time.Time,
 ) (outbox.Event, error) {
-	workspaceID := todo.WorkspaceID
 	if topic == outbox.TopicTodoTagsReplaced {
 		ids := make([]string, 0, len(tagIDs))
 		for _, id := range tagIDs {
@@ -973,24 +952,21 @@ func makeTodoEvent(
 		}
 		return outbox.NewEvent(
 			eventID,
-			&workspaceID,
 			topic,
 			outbox.AggregateTodo,
 			todo.ID.String(),
 			outbox.TodoTagsPayload{
-				WorkspaceID: todo.WorkspaceID.String(),
-				TodoID:      todo.ID.String(),
-				Revision:    todo.Revision,
-				TagIDs:      ids,
-				ActorType:   string(actor.Type),
-				ActorID:     actor.ID,
+				TodoID:    todo.ID.String(),
+				Revision:  todo.Revision,
+				TagIDs:    ids,
+				ActorType: string(actor.Type),
+				ActorID:   actor.ID,
 			},
 			at,
 		)
 	}
 
 	payload := outbox.TodoEventPayload{
-		WorkspaceID:   todo.WorkspaceID.String(),
 		TodoID:        todo.ID.String(),
 		Revision:      todo.Revision,
 		Status:        string(todo.Status),
@@ -1011,7 +987,6 @@ func makeTodoEvent(
 	}
 	return outbox.NewEvent(
 		eventID,
-		&workspaceID,
 		topic,
 		outbox.AggregateTodo,
 		todo.ID.String(),
@@ -1025,20 +1000,17 @@ func makeTodoTagsEvent(eventID platform.ID, todo Todo, tagIDs []platform.ID, act
 	for _, id := range tagIDs {
 		ids = append(ids, id.String())
 	}
-	workspaceID := todo.WorkspaceID
 	return outbox.NewEvent(
 		eventID,
-		&workspaceID,
 		outbox.TopicTodoTagsReplaced,
 		outbox.AggregateTodo,
 		todo.ID.String(),
 		outbox.TodoTagsPayload{
-			WorkspaceID: todo.WorkspaceID.String(),
-			TodoID:      todo.ID.String(),
-			Revision:    todo.Revision,
-			TagIDs:      ids,
-			ActorType:   string(actor.Type),
-			ActorID:     actor.ID,
+			TodoID:    todo.ID.String(),
+			Revision:  todo.Revision,
+			TagIDs:    ids,
+			ActorType: string(actor.Type),
+			ActorID:   actor.ID,
 		},
 		at,
 	)

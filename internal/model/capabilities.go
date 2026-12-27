@@ -35,7 +35,6 @@ const (
 // ConnectionDTO is the transport model of one provider connection.
 type ConnectionDTO struct {
 	ID               string            `json:"id"`
-	WorkspaceID      string            `json:"workspace_id"`
 	ProviderKey      string            `json:"provider_key"`
 	VariantKey       string            `json:"variant_key"`
 	ProviderName     string            `json:"provider_name"`
@@ -58,7 +57,6 @@ type ConnectionDTO struct {
 // BindingDTO is the transport model of one model binding.
 type BindingDTO struct {
 	ID                string            `json:"id"`
-	WorkspaceID       string            `json:"workspace_id"`
 	ConnectionID      string            `json:"connection_id"`
 	RemoteModelID     string            `json:"remote_model_id"`
 	DisplayName       string            `json:"display_name"`
@@ -106,7 +104,6 @@ type SettingsDTO struct {
 // VerificationRunDTO is the transport model of one explicit verification run.
 type VerificationRunDTO struct {
 	ID             string              `json:"id"`
-	WorkspaceID    string              `json:"workspace_id"`
 	ConnectionID   string              `json:"connection_id"`
 	BindingID      *string             `json:"binding_id"`
 	UpstreamFormat string              `json:"upstream_format"`
@@ -120,7 +117,6 @@ type VerificationRunDTO struct {
 
 // ProviderCatalogCacheDTO is the transport model of a cached remote model list.
 type ProviderCatalogCacheDTO struct {
-	WorkspaceID  string            `json:"workspace_id"`
 	ConnectionID string            `json:"connection_id"`
 	Models       []RemoteModel     `json:"models"`
 	SyncedAtMs   int64             `json:"synced_at_ms"`
@@ -259,7 +255,6 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 	headerMapSchema := map[string]any{"type": "object", "additionalProperties": capability.StringSchema()}
 	connectionSchema := capability.ObjectSchema(map[string]any{
 		"id":                  capability.StringSchema(),
-		"workspace_id":        capability.StringSchema(),
 		"provider_key":        capability.StringSchema(),
 		"variant_key":         capability.StringSchema(),
 		"provider_name":       capability.StringSchema(),
@@ -277,12 +272,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 		"revision":            capability.IntegerSchema(),
 		"created_at_ms":       capability.IntegerSchema(),
 		"updated_at_ms":       capability.IntegerSchema(),
-	}, "id", "workspace_id", "provider_key", "variant_key", "provider_name", "variant_name", "name",
+	}, "id", "provider_key", "variant_key", "provider_name", "variant_name", "name",
 		"endpoint_url", "has_credential", "auth_type", "extra_headers", "enabled", "verify_status",
 		"last_verified_at_ms", "last_error_code", "model_count", "revision", "created_at_ms", "updated_at_ms")
 	bindingSchema := capability.ObjectSchema(map[string]any{
 		"id":                  capability.StringSchema(),
-		"workspace_id":        capability.StringSchema(),
 		"connection_id":       capability.StringSchema(),
 		"remote_model_id":     capability.StringSchema(),
 		"display_name":        capability.StringSchema(),
@@ -302,7 +296,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 		"revision":            capability.IntegerSchema(),
 		"created_at_ms":       capability.IntegerSchema(),
 		"updated_at_ms":       capability.IntegerSchema(),
-	}, "id", "workspace_id", "connection_id", "remote_model_id", "display_name", "alias",
+	}, "id", "connection_id", "remote_model_id", "display_name", "alias",
 		"native_formats", "recommended_format", "upstream_format", "resolved_base_url",
 		"capabilities", "supports_tools", "supports_stream", "supports_vision", "context_window",
 		"max_output_tokens", "verify_status", "last_verified_at_ms", "revision", "created_at_ms", "updated_at_ms")
@@ -327,7 +321,6 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 	}, "stage", "status", "error_code", "latency_ms")
 	verificationRunSchema := capability.ObjectSchema(map[string]any{
 		"id":              capability.StringSchema(),
-		"workspace_id":    capability.StringSchema(),
 		"connection_id":   capability.StringSchema(),
 		"binding_id":      capability.NullableStringSchema(),
 		"upstream_format": capability.StringSchema(),
@@ -337,7 +330,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 		"checks":          capability.ArraySchema(verificationCheckSchema),
 		"checked_at_ms":   capability.IntegerSchema(),
 		"revision":        capability.IntegerSchema(),
-	}, "id", "workspace_id", "connection_id", "binding_id", "upstream_format", "status",
+	}, "id", "connection_id", "binding_id", "upstream_format", "status",
 		"error_code", "latency_ms", "checks", "checked_at_ms", "revision")
 	remoteModelSchema := capability.ObjectSchema(map[string]any{
 		"id":                capability.StringSchema(),
@@ -354,12 +347,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 	}, "id", "name", "capabilities", "available", "supports_tools", "supports_stream",
 		"supports_vision", "context_window", "max_output_tokens")
 	catalogCacheSchema := capability.ObjectSchema(map[string]any{
-		"workspace_id":  capability.StringSchema(),
 		"connection_id": capability.StringSchema(),
 		"models":        capability.ArraySchema(remoteModelSchema),
 		"synced_at_ms":  capability.IntegerSchema(),
 		"revision":      capability.IntegerSchema(),
-	}, "workspace_id", "connection_id", "models", "synced_at_ms", "revision")
+	}, "connection_id", "models", "synced_at_ms", "revision")
 	settingsSchema := capability.ObjectSchema(map[string]any{
 		"connections":       capability.ArraySchema(connectionSchema),
 		"bindings":          capability.ArraySchema(bindingSchema),
@@ -427,16 +419,15 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 	return []capability.Definition{
 		{
 			Descriptor: capability.Descriptor{
-				Name:            CapabilityModelCatalogGet,
-				Title:           "Read Model Catalog",
-				Description:     "Return the built-in provider, variant, and model metadata used to configure connections.",
-				TargetType:      "model",
-				InputSchema:     capability.ObjectSchema(map[string]any{}),
-				OutputSchema:    catalogSchema,
-				RequiredScope:   capability.ScopeModelRead,
-				Idempotency:     capability.IdempotencyNone,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				Name:          CapabilityModelCatalogGet,
+				Title:         "Read Model Catalog",
+				Description:   "Return the built-in provider, variant, and model metadata used to configure connections.",
+				TargetType:    "model",
+				InputSchema:   capability.ObjectSchema(map[string]any{}),
+				OutputSchema:  catalogSchema,
+				RequiredScope: capability.ScopeModelRead,
+				Idempotency:   capability.IdempotencyNone,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(_ context.Context, call capability.Call) (any, error) {
 				return catalogDTO(), nil
@@ -444,19 +435,18 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 		},
 		{
 			Descriptor: capability.Descriptor{
-				Name:            CapabilityModelSettingsGet,
-				Title:           "Read Model Settings",
-				Description:     "Return local model connections, model bindings, and usage slot assignments.",
-				TargetType:      "model",
-				InputSchema:     capability.ObjectSchema(map[string]any{}),
-				OutputSchema:    settingsSchema,
-				RequiredScope:   capability.ScopeModelRead,
-				Idempotency:     capability.IdempotencyNone,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				Name:          CapabilityModelSettingsGet,
+				Title:         "Read Model Settings",
+				Description:   "Return local model connections, model bindings, and usage slot assignments.",
+				TargetType:    "model",
+				InputSchema:   capability.ObjectSchema(map[string]any{}),
+				OutputSchema:  settingsSchema,
+				RequiredScope: capability.ScopeModelRead,
+				Idempotency:   capability.IdempotencyNone,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
-				settings, err := service.Settings(ctx, call.Principal.WorkspaceID())
+				settings, err := service.Settings(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -479,19 +469,18 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					"extra_headers": headerMapSchema,
 					"enabled":       capability.BooleanSchema(),
 				}, "provider_key"),
-				OutputSchema:    connectionSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  connectionSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input createConnectionInput
 				if err := capability.DecodeObject(call.Input, &input); err != nil {
 					return nil, err
 				}
-				connection, err := service.CreateConnection(ctx, call.Principal.WorkspaceID(), CreateConnectionInput{
+				connection, err := service.CreateConnection(ctx, CreateConnectionInput{
 					ProviderKey:  input.ProviderKey,
 					VariantKey:   input.VariantKey,
 					Name:         input.Name,
@@ -523,12 +512,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					"extra_headers":     capability.AnySchema(),
 					"enabled":           capability.BooleanSchema(),
 				}, "connection_id", "expected_revision"),
-				OutputSchema:    connectionSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  connectionSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input updateConnectionInput
@@ -544,7 +532,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					parsed := AuthType(*input.AuthType)
 					authType = &parsed
 				}
-				connection, err := service.UpdateConnection(ctx, call.Principal.WorkspaceID(), UpdateConnectionInput{
+				connection, err := service.UpdateConnection(ctx, UpdateConnectionInput{
 					ConnectionID:     connectionID,
 					ExpectedRevision: input.ExpectedRevision,
 					Name:             input.Name,
@@ -557,7 +545,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 				if err != nil {
 					return nil, err
 				}
-				settings, err := service.Settings(ctx, call.Principal.WorkspaceID())
+				settings, err := service.Settings(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -568,18 +556,17 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 			Descriptor: capability.Descriptor{
 				Name:        CapabilityModelConnectionRemove,
 				Title:       "Remove Model Connection",
-				Description: "Remove a provider connection and its model bindings from the local workspace.",
+				Description: "Remove a provider connection and its model bindings from the local configuration.",
 				TargetType:  "model_connection",
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"connection_id":     capability.StringSchema(),
 					"expected_revision": capability.IntegerSchema(),
 				}, "connection_id", "expected_revision"),
-				OutputSchema:    removeResultSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  removeResultSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input removeConnectionInput
@@ -590,7 +577,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 				if err != nil {
 					return nil, platform.NewValidation("connection_id", "invalid", "connection_id must be a canonical ULID")
 				}
-				if err := service.RemoveConnection(ctx, call.Principal.WorkspaceID(), RemoveConnectionInput{
+				if err := service.RemoveConnection(ctx, RemoveConnectionInput{
 					ConnectionID:     connectionID,
 					ExpectedRevision: input.ExpectedRevision,
 				}); err != nil {
@@ -619,12 +606,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 						"capabilities":       capability.ArraySchema(capability.StringSchema()),
 					}, "remote_model_id")),
 				}, "connection_id", "expected_revision", "models"),
-				OutputSchema:    bindingsSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  bindingsSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input updateModelsInput
@@ -648,7 +634,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 						Capabilities:      item.Capabilities,
 					})
 				}
-				bindings, err := service.UpdateModels(ctx, call.Principal.WorkspaceID(), UpdateModelsInput{
+				bindings, err := service.UpdateModels(ctx, UpdateModelsInput{
 					ConnectionID:     connectionID,
 					ExpectedRevision: input.ExpectedRevision,
 					Models:           models,
@@ -674,12 +660,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					"connection_id":    capability.NullableStringSchema(),
 					"model_binding_id": capability.NullableStringSchema(),
 				}, "slot_key"),
-				OutputSchema:    slotSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  slotSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input setSlotInput
@@ -706,14 +691,14 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					}
 					bindingID = &parsed
 				}
-				if _, err := service.SetSlot(ctx, call.Principal.WorkspaceID(), SetSlotInput{
+				if _, err := service.SetSlot(ctx, SetSlotInput{
 					SlotKey:        slotKey,
 					ConnectionID:   connectionID,
 					ModelBindingID: bindingID,
 				}); err != nil {
 					return nil, err
 				}
-				settings, err := service.Settings(ctx, call.Principal.WorkspaceID())
+				settings, err := service.Settings(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -730,12 +715,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					"connection_id":   capability.StringSchema(),
 					"upstream_format": capability.NullableStringSchema(),
 				}, "connection_id"),
-				OutputSchema:    catalogCacheSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  catalogCacheSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input syncCatalogInput
@@ -750,7 +734,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 				if input.UpstreamFormat != nil {
 					upstreamFormat = *input.UpstreamFormat
 				}
-				cache, err := service.SyncCatalog(ctx, call.Principal.WorkspaceID(), connectionID, upstreamFormat)
+				cache, err := service.SyncCatalog(ctx, connectionID, upstreamFormat)
 				if err != nil {
 					return nil, err
 				}
@@ -767,12 +751,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					"connection_id":    capability.StringSchema(),
 					"model_binding_id": capability.StringSchema(),
 				}, "connection_id", "model_binding_id"),
-				OutputSchema:    verifyResultSchema,
-				RequiredScope:   capability.ScopeModelWrite,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  verifyResultSchema,
+				RequiredScope: capability.ScopeModelWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input verifyBindingInput
@@ -787,11 +770,11 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 				if err != nil {
 					return nil, platform.NewValidation("model_binding_id", "invalid", "model_binding_id must be a canonical ULID")
 				}
-				outcome, err := service.VerifyBinding(ctx, call.Principal.WorkspaceID(), connectionID, bindingID)
+				outcome, err := service.VerifyBinding(ctx, connectionID, bindingID)
 				if err != nil {
 					return nil, err
 				}
-				settings, err := service.Settings(ctx, call.Principal.WorkspaceID())
+				settings, err := service.Settings(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -915,7 +898,6 @@ func connectionDTO(connection Connection, modelCount int) ConnectionDTO {
 	}
 	return ConnectionDTO{
 		ID:               connection.ID.String(),
-		WorkspaceID:      connection.WorkspaceID.String(),
 		ProviderKey:      connection.ProviderKey,
 		VariantKey:       connection.VariantKey,
 		ProviderName:     providerName,
@@ -972,7 +954,6 @@ func bindingDTOForConnection(binding Binding, connection Connection) BindingDTO 
 	}
 	return BindingDTO{
 		ID:                binding.ID.String(),
-		WorkspaceID:       binding.WorkspaceID.String(),
 		ConnectionID:      binding.ConnectionID.String(),
 		RemoteModelID:     binding.RemoteModelID,
 		DisplayName:       binding.DisplayName,
@@ -1051,7 +1032,6 @@ func verificationRunDTO(run VerificationRun) VerificationRunDTO {
 	}
 	return VerificationRunDTO{
 		ID:             run.ID.String(),
-		WorkspaceID:    run.WorkspaceID.String(),
 		ConnectionID:   run.ConnectionID.String(),
 		BindingID:      bindingID,
 		UpstreamFormat: run.UpstreamFormat,
@@ -1086,7 +1066,6 @@ func catalogCacheDTO(cache ProviderCatalogCache, providerKey string) ProviderCat
 		models = append(models, model)
 	}
 	return ProviderCatalogCacheDTO{
-		WorkspaceID:  cache.WorkspaceID.String(),
 		ConnectionID: cache.ConnectionID.String(),
 		Models:       models,
 		SyncedAtMs:   platform.UnixMillis(cache.SyncedAt),

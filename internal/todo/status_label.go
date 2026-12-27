@@ -34,8 +34,8 @@ func NormalizeStatusLabelName(raw string) (string, string, error) {
 
 // ValidateStatusLabel checks one custom status label before persistence.
 func ValidateStatusLabel(label StatusLabel) error {
-	if !label.ID.Valid() || !label.WorkspaceID.Valid() {
-		return platform.NewValidation("status_label", "invalid", "status label and workspace IDs must be canonical ULIDs")
+	if !label.ID.Valid() {
+		return platform.NewValidation("status_label", "invalid", "status label ID must be a canonical ULID")
 	}
 	if _, _, err := NormalizeStatusLabelName(label.Name); err != nil {
 		return err
@@ -72,7 +72,7 @@ func (s *StatusLabelService) List(ctx context.Context, principal identity.Princi
 	if err := validatePrincipal(principal); err != nil {
 		return nil, err
 	}
-	items, err := s.repo.ListStatusLabels(ctx, principal.WorkspaceID())
+	items, err := s.repo.ListStatusLabels(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (s *StatusLabelService) Get(ctx context.Context, principal identity.Princip
 	if err != nil {
 		return StatusLabel{}, err
 	}
-	return s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), id)
+	return s.repo.GetStatusLabel(ctx, id)
 }
 
 // Create adds a custom status label bound to one lifecycle bucket.
@@ -119,7 +119,7 @@ func (s *StatusLabelService) Create(ctx context.Context, principal identity.Prin
 	if err != nil {
 		return StatusLabel{}, err
 	}
-	if err := s.ensureUniqueName(ctx, principal.WorkspaceID(), normalizedName, key, ""); err != nil {
+	if err := s.ensureUniqueName(ctx, normalizedName, key, ""); err != nil {
 		return StatusLabel{}, err
 	}
 	now := platform.NormalizeTime(s.clock.Now())
@@ -133,7 +133,6 @@ func (s *StatusLabelService) Create(ctx context.Context, principal identity.Prin
 	}
 	label := StatusLabel{
 		ID:            id,
-		WorkspaceID:   principal.WorkspaceID(),
 		Name:          normalizedName,
 		NormalizedKey: key,
 		Bucket:        bucket,
@@ -164,10 +163,10 @@ func (s *StatusLabelService) Rename(ctx context.Context, principal identity.Prin
 	if err != nil {
 		return StatusLabel{}, err
 	}
-	if err := s.ensureUniqueName(ctx, principal.WorkspaceID(), normalizedName, key, id); err != nil {
+	if err := s.ensureUniqueName(ctx, normalizedName, key, id); err != nil {
 		return StatusLabel{}, err
 	}
-	existing, err := s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), id)
+	existing, err := s.repo.GetStatusLabel(ctx, id)
 	if err != nil {
 		return StatusLabel{}, err
 	}
@@ -194,7 +193,6 @@ func (s *StatusLabelService) Rename(ctx context.Context, principal identity.Prin
 		return StatusLabel{}, err
 	}
 	return s.repo.RenameStatusLabel(ctx, RenameStatusLabelParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		StatusLabelID:    id,
 		ExpectedRevision: expected,
 		Name:             normalizedName,
@@ -216,7 +214,7 @@ func (s *StatusLabelService) Archive(ctx context.Context, principal identity.Pri
 	if !expected.Valid() {
 		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
-	existing, err := s.repo.GetStatusLabel(ctx, principal.WorkspaceID(), id)
+	existing, err := s.repo.GetStatusLabel(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -236,7 +234,6 @@ func (s *StatusLabelService) Archive(ctx context.Context, principal identity.Pri
 		return err
 	}
 	return s.repo.ArchiveStatusLabel(ctx, ArchiveStatusLabelParams{
-		WorkspaceID:      principal.WorkspaceID(),
 		StatusLabelID:    id,
 		ExpectedRevision: expected,
 		Now:              now,
@@ -244,8 +241,8 @@ func (s *StatusLabelService) Archive(ctx context.Context, principal identity.Pri
 	})
 }
 
-func (s *StatusLabelService) ensureUniqueName(ctx context.Context, workspaceID platform.ID, name, key string, exceptID platform.ID) error {
-	items, err := s.repo.ListStatusLabels(ctx, workspaceID)
+func (s *StatusLabelService) ensureUniqueName(ctx context.Context, name, key string, exceptID platform.ID) error {
+	items, err := s.repo.ListStatusLabels(ctx)
 	if err != nil {
 		return err
 	}
@@ -265,15 +262,12 @@ func (s *StatusLabelService) ensureUniqueName(ctx context.Context, workspaceID p
 }
 
 func (s *StatusLabelService) statusLabelEvent(id platform.ID, topic string, label StatusLabel, principal identity.Principal, now time.Time) (outbox.Event, error) {
-	workspaceID := label.WorkspaceID
 	return outbox.NewEvent(
 		id,
-		&workspaceID,
 		topic,
 		"todo_status",
 		label.ID.String(),
 		outbox.StatusLabelEventPayload{
-			WorkspaceID:   workspaceID.String(),
 			StatusLabelID: label.ID.String(),
 			Name:          label.Name,
 			NormalizedKey: label.NormalizedKey,

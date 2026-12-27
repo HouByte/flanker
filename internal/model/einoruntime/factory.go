@@ -91,7 +91,7 @@ func (f *Factory) ChatModel(ctx context.Context, target Target) (einomodel.ToolC
 	if err != nil {
 		return nil, err
 	}
-	modelWithUsage := newRecordingModel(built, f.recorder, target.WorkspaceID, target.ConnectionID, target.BindingID)
+	modelWithUsage := newRecordingModel(built, f.recorder, target.ConnectionID, target.BindingID)
 	f.cache[target.BindingID] = cachedModel{key: cacheKey, model: modelWithUsage}
 	return modelWithUsage, nil
 }

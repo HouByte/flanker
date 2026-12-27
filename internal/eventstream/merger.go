@@ -20,7 +20,7 @@ type pendingBatch struct {
 	hasCursor       bool
 }
 
-// Merger coalesces outbox events for the same workspace aggregate over a configured window.
+// Merger coalesces outbox events for the same aggregate over a configured window.
 type Merger struct {
 	window  time.Duration
 	mu      sync.Mutex
@@ -50,7 +50,6 @@ func (m *Merger) Add(event outbox.Event, now time.Time) error {
 	}
 
 	var payload struct {
-		WorkspaceID     string            `json:"workspace_id"`
 		TodoID          string            `json:"todo_id"`
 		Revision        platform.Revision `json:"revision"`
 		TodoRevision    platform.Revision `json:"todo_revision"`
@@ -61,19 +60,11 @@ func (m *Merger) Add(event outbox.Event, now time.Time) error {
 	}
 	_ = json.Unmarshal(event.Payload, &payload)
 
-	workspaceID := ""
-	if event.WorkspaceID != nil {
-		workspaceID = event.WorkspaceID.String()
-	} else if payload.WorkspaceID != "" {
-		workspaceID = payload.WorkspaceID
-	}
 	var eventCursor Cursor
 	hasEventCursor := false
-	if parsedWorkspace, parseErr := platform.ParseID(workspaceID); parseErr == nil {
-		if cursor, cursorErr := CursorForEvent(event); cursorErr == nil && cursor.WorkspaceID == parsedWorkspace {
-			eventCursor = cursor
-			hasEventCursor = true
-		}
+	if cursor, cursorErr := CursorForEvent(event); cursorErr == nil {
+		eventCursor = cursor
+		hasEventCursor = true
 	}
 	aggregateType := event.AggregateType
 	aggregateID := event.AggregateID
@@ -85,7 +76,7 @@ func (m *Merger) Add(event outbox.Event, now time.Time) error {
 		aggregateType = outbox.AggregateReminder
 		aggregateID = payload.ReminderID
 	}
-	key := workspaceID + "|" + aggregateType + "|" + aggregateID
+	key := aggregateType + "|" + aggregateID
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -96,7 +87,6 @@ func (m *Merger) Add(event outbox.Event, now time.Time) error {
 	if !exists {
 		item = &pendingBatch{
 			batch: Batch{
-				WorkspaceID:   workspaceID,
 				AggregateType: aggregateType,
 				AggregateID:   aggregateID,
 				OccurredAtMs:  platform.UnixMillis(platform.NormalizeTime(event.OccurredAt)),
@@ -209,9 +199,6 @@ func (m *Merger) Flush(now time.Time, force bool) []Batch {
 		delete(m.pending, key)
 	}
 	sort.Slice(batches, func(i, j int) bool {
-		if batches[i].WorkspaceID != batches[j].WorkspaceID {
-			return batches[i].WorkspaceID < batches[j].WorkspaceID
-		}
 		if batches[i].AggregateType != batches[j].AggregateType {
 			return batches[i].AggregateType < batches[j].AggregateType
 		}

@@ -206,7 +206,7 @@ describe("workbench visual tokens", () => {
     expect(css).not.toMatch(/(?<!max-)(?<!min-)\bwidth:\s*(?:3[9][1-9]|[4-9]\d\d|\d{4,})px/);
     expect(css).toMatch(/\.workbench\s*\{[^}]*overflow:\s*hidden;/s);
     expect(css).toMatch(
-      /\.workspace-scroll\s*\{[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/s,
+      /\.workbench-scroll\s*\{[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/s,
     );
     expect(css).toMatch(
       /@media \(max-width: 720px\)[\s\S]*grid-template-columns:\s*var\(--rail\) minmax\(0, 1fr\);/,

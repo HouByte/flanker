@@ -16,7 +16,6 @@ import (
 	"github.com/HouByte/flanker/internal/httpapi"
 	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/mcpserver"
-	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/settings"
 )
 
@@ -215,16 +214,13 @@ func (r *localMCPRuntime) Stop(ctx context.Context, featureID string) error {
 	return nil
 }
 
-func (r *localMCPRuntime) UpdateKey(_ context.Context, workspaceID platform.ID, featureID, oldKey, newKey string) error {
+func (r *localMCPRuntime) UpdateKey(_ context.Context, featureID, oldKey, newKey string) error {
 	if r == nil || featureID != settings.FeatureMCPServer {
 		return errors.New("feature is not supported by MCP runtime")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.running || r.auth == nil {
-		if r.core != nil && workspaceID != r.core.Principal().WorkspaceID() {
-			return errors.New("workspace does not match the local MCP runtime")
-		}
 		return nil
 	}
 	if oldKey != r.currentKey {
@@ -249,15 +245,12 @@ func (r *localMCPRuntime) Endpoint(featureID string) string {
 	return "http://" + r.addr + "/flanker/mcp"
 }
 
-func (r *localMCPRuntime) Status(workspaceID platform.ID, featureID string) settings.RuntimeInfo {
+func (r *localMCPRuntime) Status(featureID string) settings.RuntimeInfo {
 	if r == nil || r.core == nil || featureID != settings.FeatureMCPServer {
 		return settings.RuntimeInfo{Status: settings.FeatureStopped}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if workspaceID != r.core.Principal().WorkspaceID() {
-		return settings.RuntimeInfo{Status: settings.FeatureStopped}
-	}
 	if r.lastError != "" {
 		return settings.RuntimeInfo{Status: settings.FeatureError, Error: r.lastError}
 	}

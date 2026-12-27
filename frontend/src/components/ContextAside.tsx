@@ -3,8 +3,6 @@ import {
   connectionDescription,
   connectionLabel,
   connectionTone,
-  roleLabel,
-  workspaceStatusLabel,
 } from "../app/format";
 import { Icon } from "./Icons";
 
@@ -14,13 +12,12 @@ interface ContextAsideProps {
 }
 
 export function ContextAside({ session, connection }: ContextAsideProps) {
-  const workspace = session?.workspace;
   const user = session?.user;
   return (
     <aside className="context-aside" aria-label="当前上下文">
       <div className="context-header">
         <span className="context-kicker">上下文</span>
-        <h2>{workspace?.name ?? "本地工作台"}</h2>
+        <h2>{user?.display_name ?? "本地工作台"}</h2>
       </div>
 
       <section className="context-section">
@@ -41,31 +38,6 @@ export function ContextAside({ session, connection }: ContextAsideProps) {
 
       <section className="context-section">
         <h3>
-          <Icon name="workspace" size={14} />
-          <span>工作空间</span>
-        </h3>
-        <dl className="context-list">
-          <div>
-            <dt>名称</dt>
-            <dd>{workspace?.name ?? "尚未读取"}</dd>
-          </div>
-          <div>
-            <dt>标识</dt>
-            <dd>{workspace?.slug ?? "尚未读取"}</dd>
-          </div>
-          <div>
-            <dt>时区</dt>
-            <dd>{workspace?.default_timezone ?? "尚未读取"}</dd>
-          </div>
-          <div>
-            <dt>状态</dt>
-            <dd>{workspace ? workspaceStatusLabel(workspace.status) : "尚未读取"}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="context-section">
-        <h3>
           <Icon name="user" size={14} />
           <span>当前账户</span>
         </h3>
@@ -73,10 +45,6 @@ export function ContextAside({ session, connection }: ContextAsideProps) {
           <div>
             <dt>名称</dt>
             <dd>{user?.display_name ?? "尚未读取"}</dd>
-          </div>
-          <div>
-            <dt>角色</dt>
-            <dd>{session ? roleLabel(session.role) : "尚未读取"}</dd>
           </div>
           <div>
             <dt>语言</dt>

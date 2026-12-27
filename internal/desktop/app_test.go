@@ -57,7 +57,7 @@ func TestAppInvokeReturnsStructuredEnvelopeFromDesktopWiring(t *testing.T) {
 	if err := json.Unmarshal(sessionEnvelope.Data, &session); err != nil {
 		t.Fatalf("decode session data: %v", err)
 	}
-	if session.Workspace.ID == "" || session.User.ID == "" {
+	if session.User.ID == "" {
 		t.Fatalf("session data = %+v", session)
 	}
 
@@ -109,7 +109,7 @@ func TestAppCancelCancelsInFlightRequest(t *testing.T) {
 	app := newApp(local, nil)
 	result := make(chan string, 1)
 	go func() {
-		result <- app.Invoke(`{"request_id":"req_cancel","capability":"todo.list","workspace_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","input":{}}`)
+		result <- app.Invoke(`{"request_id":"req_cancel","capability":"todo.list","input":{}}`)
 	}()
 	<-local.entered
 	app.Cancel("req_cancel")

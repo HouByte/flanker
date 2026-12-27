@@ -49,11 +49,11 @@ export function tagVisualStyle(color: string): CSSProperties {
   } as CSSProperties;
 }
 
-export function orderTagsByWorkspace<T extends Pick<Tag, "id">>(
+export function orderTags<T extends Pick<Tag, "id">>(
   items: T[],
-  workspaceTags: Pick<Tag, "id">[],
+  allTags: Pick<Tag, "id">[],
 ): T[] {
-  const order = new Map(workspaceTags.map((tag, index) => [tag.id, index]));
+  const order = new Map(allTags.map((tag, index) => [tag.id, index]));
   return [...items].sort((left, right) => {
     const leftIndex = order.get(left.id) ?? Number.MAX_SAFE_INTEGER;
     const rightIndex = order.get(right.id) ?? Number.MAX_SAFE_INTEGER;

@@ -1,20 +1,6 @@
-import type { ConnectionState, WorkspaceSummary } from "../workbench/client";
+import type { ConnectionState } from "../workbench/client";
 
 export type ConnectionTone = "ready" | "pending" | "offline";
-
-const ROLE_LABELS: Record<string, string> = {
-  owner: "所有者",
-  admin: "管理员",
-  member: "成员",
-};
-
-export function roleLabel(role: string): string {
-  return ROLE_LABELS[role] ?? (role || "未知角色");
-}
-
-export function workspaceStatusLabel(status: WorkspaceSummary["status"]): string {
-  return status === "active" ? "可用" : "已停用";
-}
 
 export function connectionLabel(connection: ConnectionState): string {
   switch (connection.status) {
@@ -32,7 +18,7 @@ export function connectionLabel(connection: ConnectionState): string {
 export function connectionDescription(connection: ConnectionState): string {
   switch (connection.status) {
     case "ready":
-      return `本地核心已连接 · ${connection.session.workspace.name}`;
+      return `本地核心已连接 · ${connection.session.user.display_name}`;
     case "reconnecting":
       return `本地核心连接中断，正在尝试重连（第 ${connection.attempt} 次）`;
     case "offline":

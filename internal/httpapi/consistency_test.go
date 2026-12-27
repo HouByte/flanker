@@ -2,34 +2,27 @@ package httpapi_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/HouByte/flanker/internal/auth"
-	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
-	"github.com/HouByte/flanker/internal/platform"
-	"github.com/HouByte/flanker/internal/storage/sqlite"
 	"github.com/HouByte/flanker/internal/todo"
 )
 
 func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testing.T) {
 	h := newTestHarness(t)
-	workspaceID := h.workspaceID.String()
-	workspaceBase := "/flanker/api/v1/workspaces/" + workspaceID
+	base := "/flanker/api/v1"
 	session, _ := h.connectMCP(fullToken, "", nil)
 	limited, _ := h.connectMCP(limitedToken, "", nil)
 
 	created := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req_shared_wails_create", WorkspaceID: workspaceID,
+		RequestID:  "req_shared_wails_create",
 		Capability: todo.CapabilityTodoCreate, IdempotencyKey: "shared-wails-create",
 		Input: json.RawMessage(`{"title":"Shared Todo"}`),
 	})
@@ -37,7 +30,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("Wails created Todo = %+v", created)
 	}
 
-	status, headers, body := h.request(http.MethodGet, workspaceBase+"/todos/"+created.ID, fullToken, nil, nil)
+	status, headers, body := h.request(http.MethodGet, base+"/todos/"+created.ID, fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-1"` {
 		t.Fatalf("REST read status = %d, headers = %v, body = %s", status, headers, body)
 	}
@@ -60,12 +53,12 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	}
 
 	wailsStale := invokeCoreEnvelope(t, h, gateway.Request{
-		RequestID: "req_shared_wails_stale", WorkspaceID: workspaceID,
+		RequestID:  "req_shared_wails_stale",
 		Capability: todo.CapabilityTodoUpdate, Input: json.RawMessage(`{"todo_id":"` + created.ID + `","expected_revision":1,"title":"Wails stale"}`),
 	})
 	assertRevisionConflict(t, "Wails", wailsStale.Error, 2)
 
-	status, _, body = h.request(http.MethodPatch, workspaceBase+"/todos/"+created.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, base+"/todos/"+created.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-1"`,
 	}, map[string]any{"title": "REST stale"})
 	assertRESTSRevisionConflict(t, status, body, 2)
@@ -78,13 +71,13 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	}
 
 	wailsEmpty := invokeCoreEnvelope(t, h, gateway.Request{
-		RequestID: "req_shared_wails_empty", WorkspaceID: workspaceID,
+		RequestID:  "req_shared_wails_empty",
 		Capability: todo.CapabilityTodoUpdate, Input: json.RawMessage(`{"todo_id":"` + created.ID + `","expected_revision":2}`),
 	})
 	if wailsEmpty.Error == nil || wailsEmpty.Error.Code != gateway.CodeValidationFailed {
 		t.Fatalf("Wails empty update error = %+v", wailsEmpty.Error)
 	}
-	status, _, body = h.request(http.MethodPatch, workspaceBase+"/todos/"+created.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, base+"/todos/"+created.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-2"`,
 	}, map[string]any{})
 	if status != http.StatusUnprocessableEntity || decodeProblem(t, body)["code"] != gateway.CodeValidationFailed {
@@ -97,7 +90,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("MCP empty update = %+v, body = %s", result, body)
 	}
 
-	status, headers, body = h.request(http.MethodPost, workspaceBase+"/todos/"+created.ID+"/activities", fullToken, map[string]string{
+	status, headers, body = h.request(http.MethodPost, base+"/todos/"+created.ID+"/activities", fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-2"`, "Idempotency-Key": "shared-rest-comment",
 	}, map[string]any{"body": "shared comment"})
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-3"` {
@@ -105,7 +98,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	}
 
 	activities := invokeCore[todo.TodoActivityListDTO](t, h, gateway.Request{
-		RequestID: "req_shared_wails_activities", WorkspaceID: workspaceID,
+		RequestID:  "req_shared_wails_activities",
 		Capability: todo.CapabilityTodoListActivities, Input: json.RawMessage(`{"todo_id":"` + created.ID + `","limit":20}`),
 	})
 	foundComment := false
@@ -123,7 +116,7 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	}
 
 	completed := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req_shared_wails_complete", WorkspaceID: workspaceID,
+		RequestID:  "req_shared_wails_complete",
 		Capability: todo.CapabilityTodoComplete, Input: json.RawMessage(`{"todo_id":"` + created.ID + `","expected_revision":3}`),
 	})
 	if completed.Revision != 4 || completed.Status != string(todo.StatusDone) {
@@ -139,12 +132,12 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 	if err := json.Unmarshal(body, &reopened); err != nil || reopened.Revision != 5 || reopened.Status != string(todo.StatusOpen) {
 		t.Fatalf("reopened Todo = %+v, err = %v", reopened, err)
 	}
-	status, headers, body = h.request(http.MethodGet, workspaceBase+"/todos/"+created.ID, fullToken, nil, nil)
+	status, headers, body = h.request(http.MethodGet, base+"/todos/"+created.ID, fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-5"` {
 		t.Fatalf("REST final read status = %d, headers = %v, body = %s", status, headers, body)
 	}
 
-	status, _, body = h.request(http.MethodPost, "/flanker/api/v1/workspaces/"+workspaceID+"/todos", limitedToken, map[string]string{
+	status, _, body = h.request(http.MethodPost, "/flanker/api/v1/todos", limitedToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "limited-rest-create",
 	}, map[string]any{"title": "Denied REST"})
 	if status != http.StatusForbidden || decodeProblem(t, body)["code"] != gateway.CodePermissionDenied {
@@ -157,14 +150,14 @@ func TestWailsRESTAndMCPShareValidationRevisionActivitiesAndPermissions(t *testi
 		t.Fatalf("MCP limited create = %+v, body = %s", result, body)
 	}
 	allowed := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req_shared_wails_allowed", WorkspaceID: workspaceID,
+		RequestID:  "req_shared_wails_allowed",
 		Capability: todo.CapabilityTodoCreate, IdempotencyKey: "shared-wails-allowed",
 		Input: json.RawMessage(`{"title":"Allowed Wails"}`),
 	})
 	if allowed.ID == "" || allowed.Revision != 1 {
 		t.Fatalf("Wails owner create = %+v", allowed)
 	}
-	assertFullLifecycleConsistency(t, h, session, limitedToken, workspaceID, workspaceBase)
+	assertFullLifecycleConsistency(t, h, session, limitedToken, base)
 }
 
 func invokeCore[T any](t *testing.T, h *testHarness, req gateway.Request) T {
@@ -224,11 +217,10 @@ func assertFullLifecycleConsistency(
 	h *testHarness,
 	session *mcp.ClientSession,
 	limitedTokenValue string,
-	workspaceID string,
-	workspaceBase string,
+	base string,
 ) {
 	t.Helper()
-	status, headers, body := h.request(http.MethodPost, workspaceBase+"/todos", fullToken, map[string]string{
+	status, headers, body := h.request(http.MethodPost, base+"/todos", fullToken, map[string]string{
 		"Content-Type":    "application/json",
 		"Idempotency-Key": "lifecycle-rest-create",
 	}, map[string]any{
@@ -241,15 +233,15 @@ func assertFullLifecycleConsistency(
 	}
 	var created todo.TodoDTO
 	decodeDataEnvelope(t, body, &created)
-	if created.Revision != 1 || len(created.Tags) != 2 || headers.Get("Location") != workspaceBase+"/todos/"+created.ID {
+	if created.Revision != 1 || len(created.Tags) != 2 || headers.Get("Location") != base+"/todos/"+created.ID {
 		t.Fatalf("REST created Todo = %+v, Location=%q", created, headers.Get("Location"))
 	}
 	lifecycleTagID := findTagID(t, created.Tags, "生命周期")
 	sharedTagID := findTagID(t, created.Tags, "共享")
 
-	assertTodoAcrossSurfaces(t, h, workspaceID, created.ID, session)
+	assertTodoAcrossSurfaces(t, h, created.ID, session)
 
-	status, headers, body = h.request(http.MethodPut, workspaceBase+"/todos/"+created.ID+"/tags", fullToken, map[string]string{
+	status, headers, body = h.request(http.MethodPut, base+"/todos/"+created.ID+"/tags", fullToken, map[string]string{
 		"Content-Type":    "application/json",
 		"If-Match":        `"rev-1"`,
 		"Idempotency-Key": "lifecycle-rest-replace-tags",
@@ -262,19 +254,19 @@ func assertFullLifecycleConsistency(
 	if replaced.Revision != 2 || len(replaced.Tags) != 1 || replaced.Tags[0].ID != lifecycleTagID {
 		t.Fatalf("REST replaced Todo = %+v", replaced)
 	}
-	assertTodoAcrossSurfaces(t, h, workspaceID, created.ID, session)
+	assertTodoAcrossSurfaces(t, h, created.ID, session)
 
 	updated := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req-lifecycle-wails-update", WorkspaceID: workspaceID,
+		RequestID:  "req-lifecycle-wails-update",
 		Capability: todo.CapabilityTodoUpdate,
 		Input:      json.RawMessage(`{"todo_id":"` + created.ID + `","expected_revision":2,"title":"生命周期已更新","note":"跨端一致","priority":"P2"}`),
 	})
 	if updated.Revision != 3 || updated.Title != "生命周期已更新" || updated.Priority == nil || *updated.Priority != "P2" {
 		t.Fatalf("Wails updated Todo = %+v", updated)
 	}
-	assertTodoAcrossSurfaces(t, h, workspaceID, created.ID, session)
+	assertTodoAcrossSurfaces(t, h, created.ID, session)
 
-	status, headers, body = h.request(http.MethodPost, workspaceBase+"/todos/"+created.ID+"/activities", fullToken, map[string]string{
+	status, headers, body = h.request(http.MethodPost, base+"/todos/"+created.ID+"/activities", fullToken, map[string]string{
 		"Content-Type":    "application/json",
 		"If-Match":        `"rev-3"`,
 		"Idempotency-Key": "lifecycle-rest-comment",
@@ -294,9 +286,9 @@ func assertFullLifecycleConsistency(
 		t.Fatalf("MCP commented Todo = %+v, err=%v", mcpCommented, err)
 	}
 
-	activitiesREST := fetchRESTActivities(t, h, workspaceBase+"/todos/"+created.ID+"/activities?limit=200")
+	activitiesREST := fetchRESTActivities(t, h, base+"/todos/"+created.ID+"/activities?limit=200")
 	activitiesWails := invokeCore[todo.TodoActivityListDTO](t, h, gateway.Request{
-		RequestID: "req-lifecycle-wails-activities", WorkspaceID: workspaceID,
+		RequestID:  "req-lifecycle-wails-activities",
 		Capability: todo.CapabilityTodoListActivities,
 		Input:      json.RawMessage(`{"todo_id":"` + created.ID + `","limit":200}`),
 	})
@@ -327,9 +319,9 @@ func assertFullLifecycleConsistency(
 	if err := json.Unmarshal(body, &completed); err != nil || completed.Revision != 6 || completed.Status != string(todo.StatusDone) {
 		t.Fatalf("MCP completed Todo = %+v, err=%v", completed, err)
 	}
-	assertTodoAcrossSurfaces(t, h, workspaceID, created.ID, session)
+	assertTodoAcrossSurfaces(t, h, created.ID, session)
 
-	status, headers, body = h.request(http.MethodPost, workspaceBase+"/todos/"+created.ID+"/reopen", fullToken, map[string]string{
+	status, headers, body = h.request(http.MethodPost, base+"/todos/"+created.ID+"/reopen", fullToken, map[string]string{
 		"Content-Type":    "application/json",
 		"If-Match":        `"rev-6"`,
 		"Idempotency-Key": "lifecycle-rest-reopen",
@@ -342,15 +334,15 @@ func assertFullLifecycleConsistency(
 	if reopened.Revision != 7 || reopened.Status != string(todo.StatusOpen) || reopened.ClosedAtMs != nil {
 		t.Fatalf("REST reopened Todo = %+v", reopened)
 	}
-	assertTodoAcrossSurfaces(t, h, workspaceID, created.ID, session)
+	assertTodoAcrossSurfaces(t, h, created.ID, session)
 
 	wailsStale := invokeCoreEnvelope(t, h, gateway.Request{
-		RequestID: "req-lifecycle-wails-stale", WorkspaceID: workspaceID,
+		RequestID:  "req-lifecycle-wails-stale",
 		Capability: todo.CapabilityTodoUpdate,
 		Input:      json.RawMessage(`{"todo_id":"` + created.ID + `","expected_revision":6,"title":"stale"}`),
 	})
 	assertRevisionConflict(t, "Wails lifecycle", wailsStale.Error, 7)
-	status, _, body = h.request(http.MethodPatch, workspaceBase+"/todos/"+created.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, base+"/todos/"+created.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-6"`,
 	}, map[string]any{"title": "REST stale"})
 	assertRESTSRevisionConflict(t, status, body, 7)
@@ -361,25 +353,23 @@ func assertFullLifecycleConsistency(
 		t.Fatalf("MCP lifecycle stale conflict = %+v body=%s", result, body)
 	}
 
-	status, _, body = h.request(http.MethodPut, workspaceBase+"/todos/"+created.ID+"/tags", limitedTokenValue, map[string]string{
+	status, _, body = h.request(http.MethodPut, base+"/todos/"+created.ID+"/tags", limitedTokenValue, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-7"`, "Idempotency-Key": "lifecycle-limited-tags",
 	}, map[string]any{"tag_ids": []string{sharedTagID}})
 	if status != http.StatusForbidden || decodeProblem(t, body)["code"] != gateway.CodePermissionDenied {
 		t.Fatalf("REST limited tag write status=%d body=%s", status, body)
 	}
 
-	assertWorkspaceIsolation(t, h, workspaceBase, workspaceID, created.ID, session)
 }
 
 func assertTodoAcrossSurfaces(
 	t *testing.T,
 	h *testHarness,
-	workspaceID string,
 	todoID string,
 	session *mcp.ClientSession,
 ) todo.TodoDTO {
 	t.Helper()
-	base := "/flanker/api/v1/workspaces/" + workspaceID
+	base := "/flanker/api/v1"
 
 	status, headers, body := h.request(http.MethodGet, base+"/todos/"+todoID, fullToken, nil, nil)
 	if status != http.StatusOK {
@@ -392,7 +382,7 @@ func assertTodoAcrossSurfaces(
 	}
 
 	wailsTodo := invokeCore[todo.TodoDTO](t, h, gateway.Request{
-		RequestID: "req-lifecycle-wails-read-" + fmt.Sprint(restTodo.Revision), WorkspaceID: workspaceID,
+		RequestID:  "req-lifecycle-wails-read-" + fmt.Sprint(restTodo.Revision),
 		Capability: todo.CapabilityTodoGet, Input: json.RawMessage(`{"todo_id":"` + todoID + `"}`),
 	})
 	result, mcpBody := callTool(t, session, "todo_read", map[string]any{
@@ -420,134 +410,6 @@ func fetchRESTActivities(t *testing.T, h *testHarness, path string) todo.TodoAct
 	var activities todo.TodoActivityListDTO
 	decodeDataEnvelope(t, body, &activities)
 	return activities
-}
-
-func assertWorkspaceIsolation(
-	t *testing.T,
-	h *testHarness,
-	firstWorkspaceBase string,
-	firstWorkspaceID string,
-	firstTodoID string,
-	firstSession *mcp.ClientSession,
-) {
-	t.Helper()
-	secondPrincipal, secondToken := addSecondWorkspace(t, h)
-	secondWorkspaceID := secondPrincipal.WorkspaceID().String()
-	secondBase := "/flanker/api/v1/workspaces/" + secondWorkspaceID
-	secondSession, _ := h.connectMCP(secondToken, "", nil)
-
-	status, _, body := h.request(http.MethodGet, firstWorkspaceBase+"/todos/"+firstTodoID, secondToken, nil, nil)
-	if status != http.StatusNotFound || decodeProblem(t, body)["code"] != gateway.CodeWorkspaceNotFound {
-		t.Fatalf("cross-workspace REST read status=%d body=%s", status, body)
-	}
-	status, _, body = h.request(http.MethodGet, secondBase+"/todos/"+firstTodoID, fullToken, nil, nil)
-	if status != http.StatusNotFound {
-		t.Fatalf("first token read under second workspace status=%d body=%s", status, body)
-	}
-	status, _, body = h.request(http.MethodGet, secondBase+"/todos?limit=10", secondToken, nil, nil)
-	if status != http.StatusOK {
-		t.Fatalf("second workspace list status=%d body=%s", status, body)
-	}
-	var emptyPage todo.TodoPageDTO
-	decodeDataEnvelope(t, body, &emptyPage)
-	if len(emptyPage.Items) != 0 {
-		t.Fatalf("second workspace unexpectedly sees Todos: %+v", emptyPage)
-	}
-
-	secondMCPRead, secondMCPBody := callTool(t, secondSession, "todo_read", map[string]any{
-		"todo_id": firstTodoID,
-	})
-	if !secondMCPRead.IsError || toolErrorCode(t, secondMCPRead) != gateway.CodeNotFound {
-		t.Fatalf("second-workspace MCP read of first-workspace Todo = %+v body=%s", secondMCPRead, secondMCPBody)
-	}
-	firstMCPRead, firstMCPBody := callTool(t, firstSession, "todo_read", map[string]any{
-		"todo_id": firstTodoID,
-	})
-	if firstMCPRead.IsError {
-		t.Fatalf("first-workspace MCP read via access key = %+v body=%s", firstMCPRead, firstMCPBody)
-	}
-	var firstMCPTodo todo.TodoDTO
-	if err := json.Unmarshal(firstMCPBody, &firstMCPTodo); err != nil || firstMCPTodo.ID != firstTodoID {
-		t.Fatalf("first-workspace MCP read = %+v, err = %v, body=%s", firstMCPTodo, err, firstMCPBody)
-	}
-
-	wrongWorkspace := invokeCoreEnvelope(t, h, gateway.Request{
-		RequestID: "req-lifecycle-workspace-isolation", WorkspaceID: secondWorkspaceID,
-		Capability: todo.CapabilityTodoList, Input: json.RawMessage(`{}`),
-	})
-	if wrongWorkspace.Error == nil || wrongWorkspace.Error.Code != gateway.CodeWorkspaceNotFound {
-		t.Fatalf("Wails cross-workspace list error = %+v", wrongWorkspace.Error)
-	}
-}
-
-func addSecondWorkspace(t *testing.T, h *testHarness) (identity.Principal, string) {
-	t.Helper()
-	ids := platform.NewULIDGenerator()
-	workspaceID, err := ids.NewID()
-	if err != nil {
-		t.Fatalf("generate second workspace ID: %v", err)
-	}
-	userID, err := ids.NewID()
-	if err != nil {
-		t.Fatalf("generate second user ID: %v", err)
-	}
-	now := platform.NormalizeTime(time.Now())
-	nowMs := platform.UnixMillis(now)
-	db, err := sqlite.Open(context.Background(), h.dbPath)
-	if err != nil {
-		t.Fatalf("open database for second workspace: %v", err)
-	}
-	if err := db.WriteTx(context.Background(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(
-			context.Background(),
-			`INSERT INTO workspaces (id, name, slug, status, default_timezone, settings, revision, created_at_ms, updated_at_ms)
-			 VALUES (?, 'Second Workspace', 'second', 'active', 'UTC', NULL, 1, ?, ?)`,
-			workspaceID.String(), nowMs, nowMs,
-		); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(
-			context.Background(),
-			`INSERT INTO users (id, display_name, primary_email, email_key, timezone, locale, status, revision, created_at_ms, updated_at_ms, deleted_at_ms)
-			 VALUES (?, 'Second User', NULL, NULL, NULL, 'zh-CN', 'active', 1, ?, ?, NULL)`,
-			userID.String(), nowMs, nowMs,
-		); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(
-			context.Background(),
-			`INSERT INTO workspace_members (workspace_id, user_id, role, status, joined_at_ms, updated_at_ms)
-			 VALUES (?, ?, 'owner', 'active', ?, ?)`,
-			workspaceID.String(), userID.String(), nowMs, nowMs,
-		)
-		return err
-	}); err != nil {
-		_ = db.Close()
-		t.Fatalf("insert second workspace: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("close second workspace database: %v", err)
-	}
-
-	principal := h.core.Principal()
-	principal.Workspace = identity.Workspace{
-		ID: workspaceID, Name: "Second Workspace", Slug: "second", Status: identity.WorkspaceActive,
-		DefaultTimezone: "UTC", Revision: platform.InitialRevision, CreatedAt: now, UpdatedAt: now,
-	}
-	principal.User = identity.User{
-		ID: userID, DisplayName: "Second User", Locale: "zh-CN", Status: identity.UserActive,
-		Revision: platform.InitialRevision, CreatedAt: now, UpdatedAt: now,
-	}
-	principal.Membership = identity.WorkspaceMember{
-		WorkspaceID: workspaceID, UserID: userID, Role: identity.RoleOwner, Status: identity.MemberActive,
-		JoinedAt: now, UpdatedAt: now,
-	}
-	principal.Actor = identity.Actor{Type: identity.ActorUser, ID: userID.String()}
-	const secondToken = "flanker-second-workspace-test-token"
-	if err := h.auth.AddKey(secondToken, auth.Grant{Principal: principal, Scopes: capability.AllScopes()}); err != nil {
-		t.Fatalf("add second workspace token: %v", err)
-	}
-	return principal, secondToken
 }
 
 func findTagID(t *testing.T, tags []todo.TagDTO, name string) string {

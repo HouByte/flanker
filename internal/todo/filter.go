@@ -166,9 +166,8 @@ type CursorPosition struct {
 	ID    platform.ID
 }
 
-// ListQuery is a validated workspace-scoped query for the persistence layer.
+// ListQuery is a validated query for the persistence layer.
 type ListQuery struct {
-	WorkspaceID platform.ID
 	Statuses    []Status
 	Owner       *OwnerFilter
 	SourceTypes []SourceType
@@ -205,7 +204,6 @@ type cursorEnvelope struct {
 }
 
 type canonicalFilter struct {
-	WorkspaceID     string   `json:"workspace_id"`
 	Statuses        []string `json:"statuses,omitempty"`
 	HasOwner        bool     `json:"has_owner,omitempty"`
 	OwnerUnassigned bool     `json:"owner_unassigned,omitempty"`
@@ -225,8 +223,8 @@ type canonicalFilter struct {
 	Sort            string   `json:"sort"`
 }
 
-func normalizeListInput(workspaceID platform.ID, input ListInput) (ListQuery, error) {
-	query := ListQuery{WorkspaceID: workspaceID}
+func normalizeListInput(input ListInput) (ListQuery, error) {
+	query := ListQuery{}
 
 	for _, status := range input.Statuses {
 		if err := ValidateStatus(status); err != nil {
@@ -395,8 +393,7 @@ func dedupeSourceTypes(values []SourceType) []SourceType {
 
 func listFingerprint(query ListQuery) string {
 	canonical := canonicalFilter{
-		WorkspaceID: query.WorkspaceID.String(),
-		Sort:        query.Sort.String(),
+		Sort: query.Sort.String(),
 	}
 	for _, status := range query.Statuses {
 		canonical.Statuses = append(canonical.Statuses, string(status))

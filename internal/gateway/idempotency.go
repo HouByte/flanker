@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/HouByte/flanker/internal/identity"
-	"github.com/HouByte/flanker/internal/platform"
 )
 
 func hashOpaque(prefix, value string) string {
@@ -24,12 +23,10 @@ func idempotencyKeyHash(rawKey string) string {
 	return hashOpaque("flanker:idempotency:v1:", rawKey)
 }
 
-func requestHash(capabilityName string, workspaceID platform.ID, input json.RawMessage) string {
+func requestHash(capabilityName string, input json.RawMessage) string {
 	canonical := canonicalJSON(input)
 	var builder strings.Builder
 	builder.WriteString("flanker:request:v1:")
-	builder.WriteString(workspaceID.String())
-	builder.WriteByte(':')
 	builder.WriteString(capabilityName)
 	builder.WriteByte(':')
 	builder.Write(canonical)

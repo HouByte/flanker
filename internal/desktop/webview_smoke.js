@@ -232,12 +232,11 @@ void (async () => {
     return envelope.data;
   }
 
-  async function createScrollFixtures(workspaceID) {
+  async function createScrollFixtures() {
     for (let index = 0; index < 24; index += 1) {
       requestSequence += 1;
       await invokeApp({
         request_id: `req-smoke-scroll-${requestSequence}`,
-        workspace_id: workspaceID,
         capability: "todo.create",
         idempotency_key: `smoke-scroll-${index}`,
         input: { title: `滚动测试 ${String(index).padStart(2, "0")}` },
@@ -640,15 +639,10 @@ void (async () => {
     progress("dialog-escape-passed");
 
     progress("shortcut-and-dialog-checks-passed");
-    const session = await invokeApp({
-      request_id: "req-smoke-session",
-      capability: "session.get",
-      input: {},
-    });
-    await createScrollFixtures(session.workspace.id);
+    await createScrollFixtures();
     await waitFor(() => rowByTitle("滚动测试 23"), 15000, "scroll fixture rows");
     progress("scroll-fixtures-ready");
-    const scroller = document.querySelector(".workspace-scroll");
+    const scroller = document.querySelector(".workbench-scroll");
     const scrollRange = scroller.scrollHeight - scroller.clientHeight;
     scroller.scrollTop = Math.min(360, Math.max(0, scrollRange));
     scroller.dispatchEvent(new Event("scroll", { bubbles: true }));

@@ -525,7 +525,7 @@ export function TagManagerDialog({
           <div>
             <span className="context-kicker">标签管理</span>
             <h2 id="tag-manager-title">管理标签</h2>
-            <p>创建、重命名、排序、合并或删除工作空间中的真实标签；修订冲突不会丢失当前输入。</p>
+            <p>创建、重命名、排序、合并或删除本地真实标签；修订冲突不会丢失当前输入。</p>
           </div>
           <button
             ref={closeRef}
@@ -648,7 +648,7 @@ export function TagManagerDialog({
 
           <section aria-labelledby="tag-list-title">
             <div className="todo-section-heading">
-              <h3 id="tag-list-title">工作空间标签</h3>
+              <h3 id="tag-list-title">本地标签</h3>
               <span className="tag-order-status" role="status" aria-live="polite">
                 {reorderBusy ? "正在保存顺序…" : `${controller.tags.length} 个`}
               </span>

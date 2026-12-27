@@ -54,11 +54,6 @@ type Options struct {
 	PollInterval time.Duration
 }
 
-type boundServer struct {
-	workspaceID platform.ID
-	server      *mcp.Server
-}
-
 // Server owns MCP sessions, tools, resources, and outbox-driven resource notifications.
 type Server struct {
 	invoker      CapabilityInvoker
@@ -71,9 +66,10 @@ type Server struct {
 	tools        []toolSpec
 	handler      http.Handler
 
-	mu      sync.Mutex
-	servers map[string]*boundServer
-	cursors map[platform.ID]int64
+	mu        sync.Mutex
+	servers   map[string]*mcp.Server
+	cursor    int64
+	cursorSet bool
 }
 
 // New validates dependencies and creates the MCP HTTP handler.
@@ -115,8 +111,7 @@ func New(options Options) (*Server, error) {
 		logger:       options.Logger,
 		pollInterval: options.PollInterval,
 		tools:        tools,
-		servers:      make(map[string]*boundServer),
-		cursors:      make(map[platform.ID]int64),
+		servers:      make(map[string]*mcp.Server),
 	}
 	streamable := mcp.NewStreamableHTTPHandler(server.getServer, &mcp.StreamableHTTPOptions{
 		Logger:                     options.Logger,
@@ -194,37 +189,35 @@ func (s *Server) getServer(req *http.Request) *mcp.Server {
 	s.mu.Lock()
 	if existing, found := s.servers[key]; found {
 		s.mu.Unlock()
-		return existing.server
+		return existing
 	}
 	s.mu.Unlock()
 
-	workspaceID := grant.Principal.WorkspaceID()
-	latest, latestErr := s.events.LatestSequence(req.Context(), workspaceID)
+	latest, latestErr := s.events.LatestSequence(req.Context())
 	if latestErr != nil && s.logger != nil {
-		s.logger.Error("load MCP initial event cursor failed", "workspace_id", workspaceID.String(), "error", latestErr)
+		s.logger.Error("load MCP initial event cursor failed", "error", latestErr)
 	}
-	bound := s.newBoundServer(grant)
+	server := s.newBoundServer(grant)
 
 	s.mu.Lock()
 	if existing, found := s.servers[key]; found {
 		s.mu.Unlock()
-		return existing.server
+		return existing
 	}
-	s.servers[key] = bound
-	if latestErr == nil {
-		if _, initialized := s.cursors[workspaceID]; !initialized {
-			s.cursors[workspaceID] = latest
-		}
+	s.servers[key] = server
+	if latestErr == nil && !s.cursorSet {
+		s.cursor = latest
+		s.cursorSet = true
 	}
 	s.mu.Unlock()
-	return bound.server
+	return server
 }
 
-func (s *Server) newBoundServer(grant auth.Grant) *boundServer {
+func (s *Server) newBoundServer(grant auth.Grant) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name: "flanker", Version: "0.0.2",
 	}, &mcp.ServerOptions{
-		Instructions: "Flanker workspace MCP server. Use the exposed tool descriptions, input schemas, and resource templates as the API documentation.",
+		Instructions: "Flanker MCP server. Use the exposed tool descriptions, input schemas, and resource templates as the API documentation.",
 		Logger:       s.logger,
 		Capabilities: &mcp.ServerCapabilities{
 			Tools:     &mcp.ToolCapabilities{},
@@ -250,9 +243,9 @@ func (s *Server) newBoundServer(grant auth.Grant) *boundServer {
 		})
 	}
 	server.AddResourceTemplate(&mcp.ResourceTemplate{
-		Name:        "workspace_todos",
-		Title:       "Workspace Todos",
-		Description: "Cursor-paginated Todo collection for one workspace.",
+		Name:        "todos",
+		Title:       "Todos",
+		Description: "Cursor-paginated Todo collection.",
 		URITemplate: collectionURITemplate,
 		MIMEType:    "application/json",
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
@@ -267,7 +260,7 @@ func (s *Server) newBoundServer(grant auth.Grant) *boundServer {
 	}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return s.readResource(ctx, grant, req)
 	})
-	return &boundServer{workspaceID: grant.Principal.WorkspaceID(), server: server}
+	return server
 }
 
 func (s *Server) invoke(
@@ -275,7 +268,6 @@ func (s *Server) invoke(
 	grant auth.Grant,
 	clientID string,
 	capabilityName string,
-	workspaceID string,
 	input []byte,
 	idempotencyKey string,
 ) gateway.Envelope {
@@ -286,7 +278,6 @@ func (s *Server) invoke(
 	}
 	return s.invoker.InvokeAuthorized(ctx, mcpPrincipal(grant, clientID), grant.Scopes, gateway.Request{
 		RequestID:      requestID,
-		WorkspaceID:    workspaceID,
 		Capability:     capabilityName,
 		Input:          encoded,
 		IdempotencyKey: idempotencyKey,

@@ -40,7 +40,7 @@ func (f *fakeRuntime) Stop(_ context.Context, _ string) error {
 	return nil
 }
 
-func (f *fakeRuntime) UpdateKey(_ context.Context, _ platform.ID, _ string, oldKey, newKey string) error {
+func (f *fakeRuntime) UpdateKey(_ context.Context, _ string, oldKey, newKey string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updates = append(f.updates, [2]string{oldKey, newKey})
@@ -51,7 +51,7 @@ func (f *fakeRuntime) Endpoint(_ string) string {
 	return "http://127.0.0.1:8720/flanker/mcp"
 }
 
-func (f *fakeRuntime) Status(_ platform.ID, _ string) RuntimeInfo {
+func (f *fakeRuntime) Status(_ string) RuntimeInfo {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.startErr != nil {
@@ -65,34 +65,21 @@ func (f *fakeRuntime) Status(_ platform.ID, _ string) RuntimeInfo {
 
 func testPrincipal(t *testing.T) identity.Principal {
 	t.Helper()
-	ids := platform.NewULIDGeneratorWith(func() time.Time { return time.Unix(1700000000, 0).UTC() }, nil)
-	workspaceID, err := ids.NewID()
-	if err != nil {
-		t.Fatal(err)
-	}
 	userID, err := platform.NewULIDGeneratorWith(func() time.Time { return time.Unix(1700000001, 0).UTC() }, nil).NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(1700000000, 0).UTC()
 	return identity.Principal{
-		Workspace: identity.Workspace{
-			ID: workspaceID, Name: "Flanker", Slug: "default", Status: identity.WorkspaceActive,
-			DefaultTimezone: "UTC", Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
 		User: identity.User{
 			ID: userID, DisplayName: "Local User", Locale: "zh-CN", Status: identity.UserActive,
-			Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
-		Membership: identity.WorkspaceMember{
-			WorkspaceID: workspaceID, UserID: userID, Role: identity.RoleOwner,
-			Status: identity.MemberActive, JoinedAt: now, UpdatedAt: now,
+			Revision: platform.InitialRevision, CreatedAt: now, UpdatedAt: now,
 		},
 		Actor: identity.Actor{Type: identity.ActorUser, ID: userID.String()},
 	}
 }
 
-func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
+func TestServicePersistsFeatureToggleAndRotatesKey(t *testing.T) {
 	dir := t.TempDir()
 	principal := testPrincipal(t)
 	ctx := context.Background()
@@ -101,7 +88,7 @@ func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService(): %v", err)
 	}
-	key, err := service.EnsureKey(principal)
+	key, err := service.EnsureKey()
 	if err != nil {
 		t.Fatalf("EnsureKey(): %v", err)
 	}
@@ -125,7 +112,7 @@ func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
 	if err := service.Initialize(ctx, principal); err != nil {
 		t.Fatalf("Initialize(): %v", err)
 	}
-	snapshot := service.Snapshot(principal.WorkspaceID())
+	snapshot := service.Snapshot()
 	if len(snapshot.Features) != 1 || snapshot.Features[0].ID != FeatureMCPServer {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
@@ -137,7 +124,7 @@ func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
 	if err := service.SetFeatureEnabled(ctx, principal, FeatureMCPServer, true); err != nil {
 		t.Fatalf("SetFeatureEnabled(true): %v", err)
 	}
-	snapshot = service.Snapshot(principal.WorkspaceID())
+	snapshot = service.Snapshot()
 	if !snapshot.Features[0].Enabled || snapshot.Features[0].Status != FeatureRunning ||
 		snapshot.Features[0].Endpoint == "" || snapshot.Features[0].APIKey != key || !snapshot.Features[0].CanRotateKey {
 		t.Fatalf("enabled feature = %+v", snapshot.Features[0])
@@ -160,7 +147,7 @@ func TestServicePersistsFeatureToggleAndRotatesWorkspaceKey(t *testing.T) {
 	if err := reloaded.RotateFeatureKey(ctx, principal, FeatureMCPServer); err != nil {
 		t.Fatalf("RotateFeatureKey(): %v", err)
 	}
-	rotated := reloaded.Snapshot(principal.WorkspaceID()).Features[0].APIKey
+	rotated := reloaded.Snapshot().Features[0].APIKey
 	if rotated == key || !validStoredKey(rotated) {
 		t.Fatalf("rotated key = %q", rotated)
 	}
@@ -199,7 +186,7 @@ func TestServiceKeepsFeatureDisabledWhenRuntimeCannotStart(t *testing.T) {
 	if err == nil {
 		t.Fatal("SetFeatureEnabled(true) succeeded when runtime failed")
 	}
-	snapshot := service.Snapshot(principal.WorkspaceID())
+	snapshot := service.Snapshot()
 	if snapshot.Features[0].Enabled {
 		t.Fatalf("failed feature was persisted as enabled: %+v", snapshot.Features[0])
 	}

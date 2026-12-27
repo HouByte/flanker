@@ -13,7 +13,7 @@ import (
 	"github.com/HouByte/flanker/internal/todo"
 )
 
-// TagStore implements workspace-scoped tag persistence.
+// TagStore implements tag persistence.
 type TagStore struct {
 	db *DB
 }
@@ -23,13 +23,10 @@ func NewTagStore(db *DB) *TagStore {
 	return &TagStore{db: db}
 }
 
-// Ensure idempotently creates normalized tags in one workspace.
+// Ensure idempotently creates normalized tags.
 func (s *TagStore) Ensure(ctx context.Context, params todo.EnsureTagsParams) ([]todo.Tag, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("tag_store", "unconfigured", "database is required")
-	}
-	if !params.WorkspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	params.Now = platform.NormalizeTime(params.Now)
 	if params.Now.IsZero() {
@@ -41,7 +38,7 @@ func (s *TagStore) Ensure(ctx context.Context, params todo.EnsureTagsParams) ([]
 
 	var result []todo.Tag
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		tags, err := resolveTagSpecsTx(ctx, tx, params.WorkspaceID, params.Specs, params.Now, true)
+		tags, err := resolveTagSpecsTx(ctx, tx, params.Specs, params.Now, true)
 		if err != nil {
 			return err
 		}
@@ -54,26 +51,23 @@ func (s *TagStore) Ensure(ctx context.Context, params todo.EnsureTagsParams) ([]
 	return result, nil
 }
 
-// List returns all workspace tags in user-defined display order.
-func (s *TagStore) List(ctx context.Context, workspaceID platform.ID) ([]todo.Tag, error) {
-	collection, err := s.ListCollection(ctx, workspaceID)
+// List returns all tags in user-defined display order.
+func (s *TagStore) List(ctx context.Context) ([]todo.Tag, error) {
+	collection, err := s.ListCollection(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return collection.Items, nil
 }
 
-// ListCollection returns all workspace tags and the current ordering revision.
-func (s *TagStore) ListCollection(ctx context.Context, workspaceID platform.ID) (todo.TagCollection, error) {
+// ListCollection returns all tags and the current ordering revision.
+func (s *TagStore) ListCollection(ctx context.Context) (todo.TagCollection, error) {
 	if s == nil || s.db == nil {
 		return todo.TagCollection{}, platform.NewValidation("tag_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() {
-		return todo.TagCollection{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	var collection todo.TagCollection
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		loaded, err := listTagCollectionTx(ctx, tx, workspaceID)
+		loaded, err := listTagCollectionTx(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -86,13 +80,10 @@ func (s *TagStore) ListCollection(ctx context.Context, workspaceID platform.ID) 
 	return collection, nil
 }
 
-// Reorder persists an explicit workspace tag order with optimistic locking.
+// Reorder persists an explicit tag order with optimistic locking.
 func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (todo.TagCollection, error) {
 	if s == nil || s.db == nil {
 		return todo.TagCollection{}, platform.NewValidation("tag_store", "unconfigured", "database is required")
-	}
-	if !params.WorkspaceID.Valid() {
-		return todo.TagCollection{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return todo.TagCollection{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -103,7 +94,7 @@ func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (tod
 	}
 	var result todo.TagCollection
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		current, err := listTagCollectionTx(ctx, tx, params.WorkspaceID)
+		current, err := listTagCollectionTx(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -111,7 +102,7 @@ func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (tod
 			return platform.NewRevisionConflict(params.ExpectedRevision, current.Revision)
 		}
 		if len(params.TagIDs) != len(current.Items) {
-			return platform.NewValidation("tag_ids", "incomplete", "tag_ids must include every workspace tag exactly once")
+			return platform.NewValidation("tag_ids", "incomplete", "tag_ids must include every tag exactly once")
 		}
 		known := make(map[platform.ID]struct{}, len(current.Items))
 		for _, tag := range current.Items {
@@ -120,7 +111,7 @@ func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (tod
 		seen := make(map[platform.ID]struct{}, len(params.TagIDs))
 		for _, id := range params.TagIDs {
 			if _, ok := known[id]; !ok {
-				return platform.NewValidation("tag_ids", "unknown", "tag_ids contains a tag outside the workspace")
+				return platform.NewValidation("tag_ids", "unknown", "tag_ids contains an unknown tag")
 			}
 			if _, duplicated := seen[id]; duplicated {
 				return platform.NewValidation("tag_ids", "duplicate", "each tag may appear only once")
@@ -130,15 +121,14 @@ func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (tod
 		for position, id := range params.TagIDs {
 			if _, err := tx.ExecContext(
 				ctx,
-				`UPDATE tags SET sort_order = ? WHERE workspace_id = ? AND id = ?`,
+				`UPDATE tags SET sort_order = ? WHERE id = ?`,
 				position,
-				params.WorkspaceID.String(),
 				id.String(),
 			); err != nil {
 				return fault.Wrap(err, "update tag sort order")
 			}
 		}
-		revision, err := bumpTagOrderRevisionTx(ctx, tx, params.WorkspaceID, params.Now)
+		revision, err := bumpTagOrderRevisionTx(ctx, tx, params.Now)
 		if err != nil {
 			return err
 		}
@@ -148,7 +138,7 @@ func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (tod
 		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
-		updated, err := listTagCollectionTx(ctx, tx, params.WorkspaceID)
+		updated, err := listTagCollectionTx(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -161,17 +151,17 @@ func (s *TagStore) Reorder(ctx context.Context, params todo.TagOrderParams) (tod
 	return result, nil
 }
 
-// ListForTodo returns tags for one active Todo in the workspace.
-func (s *TagStore) ListForTodo(ctx context.Context, workspaceID, todoID platform.ID) ([]todo.Tag, error) {
+// ListForTodo returns tags for one active Todo.
+func (s *TagStore) ListForTodo(ctx context.Context, todoID platform.ID) ([]todo.Tag, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("tag_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !todoID.Valid() {
-		return nil, platform.NewValidation("todo_id", "invalid", "workspace and Todo IDs must be canonical ULIDs")
+	if !todoID.Valid() {
+		return nil, platform.NewValidation("todo_id", "invalid", "Todo ID must be a canonical ULID")
 	}
 	var tags []todo.Tag
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		loaded, err := loadActiveTodoWithTags(ctx, tx, workspaceID, todoID)
+		loaded, err := loadActiveTodoWithTags(ctx, tx, todoID)
 		if err != nil {
 			return err
 		}
@@ -189,8 +179,8 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 	if s == nil || s.db == nil {
 		return todo.Tag{}, platform.NewValidation("tag_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.TagID.Valid() {
-		return todo.Tag{}, platform.NewValidation("tag", "invalid", "workspace and tag IDs must be canonical ULIDs")
+	if !params.TagID.Valid() {
+		return todo.Tag{}, platform.NewValidation("tag", "invalid", "tag ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return todo.Tag{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -211,7 +201,7 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 
 	var result todo.Tag
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, params.TagID)
+		existing, err := loadTagByIDTx(ctx, tx, params.TagID)
 		if err != nil {
 			return err
 		}
@@ -226,8 +216,7 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT count(*) FROM tags
-			 WHERE workspace_id = ? AND normalized_key = ? AND id <> ?`,
-			params.WorkspaceID.String(),
+			 WHERE normalized_key = ? AND id <> ?`,
 			params.NormalizedKey,
 			params.TagID.String(),
 		).Scan(&conflictCount); err != nil {
@@ -239,7 +228,7 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 
 		color := existing.Color
 		if params.CategoryKey != "" && params.CategoryKey != existing.CategoryKey {
-			groupColor, err := categoryColorTx(ctx, tx, params.WorkspaceID, params.CategoryKey)
+			groupColor, err := categoryColorTx(ctx, tx, params.CategoryKey)
 			if err != nil {
 				return err
 			}
@@ -252,14 +241,13 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 			`UPDATE tags
 			 SET name = ?, normalized_key = ?, category_name = ?, category_key = ?, color = ?,
 			     revision = revision + 1, updated_at_ms = ?
-			 WHERE workspace_id = ? AND id = ? AND revision = ?`,
+			 WHERE id = ? AND revision = ?`,
 			params.Name,
 			params.NormalizedKey,
 			nullableTagText(params.CategoryName),
 			nullableTagText(params.CategoryKey),
 			color,
 			platform.UnixMillis(params.Now),
-			params.WorkspaceID.String(),
 			params.TagID.String(),
 			existing.Revision,
 		)
@@ -272,12 +260,12 @@ func (s *TagStore) Rename(ctx context.Context, params todo.RenameTagParams) (tod
 			return platform.NewRevisionConflict(params.ExpectedRevision, existing.Revision)
 		}
 
-		affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, params.TagID)
+		affected, err := activeTodoIDsForTag(ctx, tx, params.TagID)
 		if err != nil {
 			return err
 		}
 		for _, todoID := range affected {
-			if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, todoID); err != nil {
+			if err := refreshTodoFTSTx(ctx, tx, todoID); err != nil {
 				return err
 			}
 		}
@@ -309,8 +297,8 @@ func (s *TagStore) SetColor(ctx context.Context, params todo.SetTagColorParams) 
 	if s == nil || s.db == nil {
 		return todo.Tag{}, platform.NewValidation("tag_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.TagID.Valid() {
-		return todo.Tag{}, platform.NewValidation("tag", "invalid", "workspace and tag IDs must be canonical ULIDs")
+	if !params.TagID.Valid() {
+		return todo.Tag{}, platform.NewValidation("tag", "invalid", "tag ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return todo.Tag{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -328,7 +316,7 @@ func (s *TagStore) SetColor(ctx context.Context, params todo.SetTagColorParams) 
 
 	var result todo.Tag
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, params.TagID)
+		existing, err := loadTagByIDTx(ctx, tx, params.TagID)
 		if err != nil {
 			return err
 		}
@@ -343,10 +331,9 @@ func (s *TagStore) SetColor(ctx context.Context, params todo.SetTagColorParams) 
 			if _, err := tx.ExecContext(
 				ctx,
 				`UPDATE tags SET color = ?, revision = revision + 1, updated_at_ms = ?
-				 WHERE workspace_id = ? AND category_key = ?`,
+				 WHERE category_key = ?`,
 				params.Color,
 				platform.UnixMillis(params.Now),
-				params.WorkspaceID.String(),
 				existing.CategoryKey,
 			); err != nil {
 				return fault.Wrap(err, "update category tag colors")
@@ -355,10 +342,9 @@ func (s *TagStore) SetColor(ctx context.Context, params todo.SetTagColorParams) 
 			updated, err := tx.ExecContext(
 				ctx,
 				`UPDATE tags SET color = ?, revision = revision + 1, updated_at_ms = ?
-				 WHERE workspace_id = ? AND id = ? AND revision = ?`,
+				 WHERE id = ? AND revision = ?`,
 				params.Color,
 				platform.UnixMillis(params.Now),
-				params.WorkspaceID.String(),
 				params.TagID.String(),
 				existing.Revision,
 			)
@@ -371,7 +357,7 @@ func (s *TagStore) SetColor(ctx context.Context, params todo.SetTagColorParams) 
 				return platform.NewRevisionConflict(params.ExpectedRevision, existing.Revision)
 			}
 		}
-		affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, params.TagID)
+		affected, err := activeTodoIDsForTag(ctx, tx, params.TagID)
 		if err != nil {
 			return err
 		}
@@ -398,9 +384,6 @@ func (s *TagStore) SetColor(ctx context.Context, params todo.SetTagColorParams) 
 func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.MergeResult, error) {
 	if s == nil || s.db == nil {
 		return todo.MergeResult{}, platform.NewValidation("tag_store", "unconfigured", "database is required")
-	}
-	if !params.WorkspaceID.Valid() {
-		return todo.MergeResult{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	params.Now = platform.NormalizeTime(params.Now)
 	if params.Now.IsZero() {
@@ -455,7 +438,7 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			if !ok || !expected.Valid() {
 				return platform.NewValidation("source_revisions", "required", "expected revisions are required for every source tag")
 			}
-			source, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, sourceID)
+			source, err := loadTagByIDTx(ctx, tx, sourceID)
 			if err != nil {
 				return err
 			}
@@ -469,9 +452,8 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			update, err := tx.ExecContext(
 				ctx,
 				`UPDATE tags SET revision = revision + 1, updated_at_ms = ?
-				 WHERE workspace_id = ? AND id = ? AND revision = ?`,
+				 WHERE id = ? AND revision = ?`,
 				platform.UnixMillis(params.Now),
-				params.WorkspaceID.String(),
 				target.ID.String(),
 				expectedTarget,
 			)
@@ -489,7 +471,7 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 
 		affectedSet := make(map[platform.ID]struct{})
 		for _, sourceID := range sourceIDs {
-			affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, sourceID)
+			affected, err := activeTodoIDsForTag(ctx, tx, sourceID)
 			if err != nil {
 				return err
 			}
@@ -498,20 +480,18 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			}
 			if _, err := tx.ExecContext(
 				ctx,
-				`INSERT OR IGNORE INTO todo_tags (workspace_id, todo_id, tag_id, created_at_ms)
-				 SELECT workspace_id, todo_id, ?, created_at_ms
+				`INSERT OR IGNORE INTO todo_tags (todo_id, tag_id, created_at_ms)
+				 SELECT todo_id, ?, created_at_ms
 				 FROM todo_tags
-				 WHERE workspace_id = ? AND tag_id = ?`,
+				 WHERE tag_id = ?`,
 				target.ID.String(),
-				params.WorkspaceID.String(),
 				sourceID.String(),
 			); err != nil {
 				return fault.Wrap(err, "copy tag associations")
 			}
 			if _, err := tx.ExecContext(
 				ctx,
-				`DELETE FROM todo_tags WHERE workspace_id = ? AND tag_id = ?`,
-				params.WorkspaceID.String(),
+				`DELETE FROM todo_tags WHERE tag_id = ?`,
 				sourceID.String(),
 			); err != nil {
 				return fault.Wrap(err, "delete source tag associations")
@@ -519,8 +499,7 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 			expected := params.SourceExpectedRevisions[sourceID]
 			deleted, err := tx.ExecContext(
 				ctx,
-				`DELETE FROM tags WHERE workspace_id = ? AND id = ? AND revision = ?`,
-				params.WorkspaceID.String(),
+				`DELETE FROM tags WHERE id = ? AND revision = ?`,
 				sourceID.String(),
 				expected,
 			)
@@ -540,7 +519,7 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 		}
 		sort.Slice(affectedTodoIDs, func(i, j int) bool { return affectedTodoIDs[i] < affectedTodoIDs[j] })
 		for _, todoID := range affectedTodoIDs {
-			if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, todoID); err != nil {
+			if err := refreshTodoFTSTx(ctx, tx, todoID); err != nil {
 				return err
 			}
 		}
@@ -552,7 +531,7 @@ func (s *TagStore) Merge(ctx context.Context, params todo.MergeTagParams) (todo.
 		if _, err := insertOutboxTx(ctx, tx, event); err != nil {
 			return err
 		}
-		if _, err := bumpTagOrderRevisionTx(ctx, tx, params.WorkspaceID, params.Now); err != nil {
+		if _, err := bumpTagOrderRevisionTx(ctx, tx, params.Now); err != nil {
 			return err
 		}
 		result = todo.MergeResult{Target: target, MergedSourceIDs: sourceIDs, AffectedTodoIDs: affectedTodoIDs}
@@ -569,8 +548,8 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 	if s == nil || s.db == nil {
 		return platform.NewValidation("tag_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.TagID.Valid() {
-		return platform.NewValidation("tag", "invalid", "workspace and tag IDs must be canonical ULIDs")
+	if !params.TagID.Valid() {
+		return platform.NewValidation("tag", "invalid", "tag ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -584,29 +563,27 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 	}
 
 	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		tag, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, params.TagID)
+		tag, err := loadTagByIDTx(ctx, tx, params.TagID)
 		if err != nil {
 			return err
 		}
 		if tag.Revision != params.ExpectedRevision {
 			return platform.NewRevisionConflict(params.ExpectedRevision, tag.Revision)
 		}
-		affected, err := activeTodoIDsForTag(ctx, tx, params.WorkspaceID, params.TagID)
+		affected, err := activeTodoIDsForTag(ctx, tx, params.TagID)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(
 			ctx,
-			`DELETE FROM todo_tags WHERE workspace_id = ? AND tag_id = ?`,
-			params.WorkspaceID.String(),
+			`DELETE FROM todo_tags WHERE tag_id = ?`,
 			params.TagID.String(),
 		); err != nil {
 			return fault.Wrap(err, "delete tag associations")
 		}
 		deleted, err := tx.ExecContext(
 			ctx,
-			`DELETE FROM tags WHERE workspace_id = ? AND id = ? AND revision = ?`,
-			params.WorkspaceID.String(),
+			`DELETE FROM tags WHERE id = ? AND revision = ?`,
 			params.TagID.String(),
 			params.ExpectedRevision,
 		)
@@ -619,7 +596,7 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 			return platform.NewRevisionConflict(params.ExpectedRevision, tag.Revision)
 		}
 		for _, todoID := range affected {
-			if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, todoID); err != nil {
+			if err := refreshTodoFTSTx(ctx, tx, todoID); err != nil {
 				return err
 			}
 		}
@@ -630,19 +607,18 @@ func (s *TagStore) Delete(ctx context.Context, params todo.DeleteTagParams) erro
 		if _, err := insertOutboxTx(ctx, tx, event); err != nil {
 			return err
 		}
-		if _, err := bumpTagOrderRevisionTx(ctx, tx, params.WorkspaceID, params.Now); err != nil {
+		if _, err := bumpTagOrderRevisionTx(ctx, tx, params.Now); err != nil {
 			return err
 		}
 		return nil
 	})
 }
 
-func loadTagByIDTx(ctx context.Context, tx *sql.Tx, workspaceID, tagID platform.ID) (todo.Tag, error) {
+func loadTagByIDTx(ctx context.Context, tx *sql.Tx, tagID platform.ID) (todo.Tag, error) {
 	tag, err := scanTag(tx.QueryRowContext(
 		ctx,
-		`SELECT id, workspace_id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
-		 FROM tags WHERE workspace_id = ? AND id = ?`,
-		workspaceID.String(),
+		`SELECT id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
+		 FROM tags WHERE id = ?`,
 		tagID.String(),
 	))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -656,13 +632,13 @@ func loadTagByIDTx(ctx context.Context, tx *sql.Tx, workspaceID, tagID platform.
 
 func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagParams) (todo.Tag, bool, error) {
 	if params.TargetID != nil {
-		target, err := loadTagByIDTx(ctx, tx, params.WorkspaceID, *params.TargetID)
+		target, err := loadTagByIDTx(ctx, tx, *params.TargetID)
 		return target, false, err
 	}
 	if params.TargetName == nil || params.TargetNormalizedKey == nil || *params.TargetName == "" || *params.TargetNormalizedKey == "" {
 		return todo.Tag{}, false, platform.NewValidation("target", "required", "target tag ID or normalized name is required")
 	}
-	target, err := findTagByKeyTx(ctx, tx, params.WorkspaceID, *params.TargetNormalizedKey)
+	target, err := findTagByKeyTx(ctx, tx, *params.TargetNormalizedKey)
 	if err == nil {
 		return target, false, nil
 	}
@@ -677,7 +653,7 @@ func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagP
 	}
 	targetColor := params.TargetColor
 	if params.TargetCategoryKey != "" {
-		groupColor, err := categoryColorTx(ctx, tx, params.WorkspaceID, params.TargetCategoryKey)
+		groupColor, err := categoryColorTx(ctx, tx, params.TargetCategoryKey)
 		if err != nil {
 			return todo.Tag{}, false, err
 		}
@@ -690,7 +666,6 @@ func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagP
 	}
 	target = todo.Tag{
 		ID:            params.TargetCandidateID,
-		WorkspaceID:   params.WorkspaceID,
 		Name:          *params.TargetName,
 		NormalizedKey: *params.TargetNormalizedKey,
 		CategoryName:  params.TargetCategoryName,
@@ -702,11 +677,10 @@ func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagP
 	}
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO tags (id, workspace_id, name, normalized_key, category_name, category_key, color,
+		`INSERT INTO tags (id, name, normalized_key, category_name, category_key, color,
 		                   revision, created_at_ms, updated_at_ms, sort_order)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags WHERE workspace_id = ?))`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags))`,
 		target.ID.String(),
-		params.WorkspaceID.String(),
 		target.Name,
 		target.NormalizedKey,
 		nullableTagText(target.CategoryName),
@@ -715,7 +689,6 @@ func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagP
 		target.Revision,
 		platform.UnixMillis(params.Now),
 		platform.UnixMillis(params.Now),
-		params.WorkspaceID.String(),
 	); err != nil {
 		return todo.Tag{}, false, fault.Wrap(err, "create merge target tag")
 	}
@@ -725,13 +698,12 @@ func resolveMergeTargetTx(ctx context.Context, tx *sql.Tx, params todo.MergeTagP
 	return target, true, nil
 }
 
-func listTagCollectionTx(ctx context.Context, q Queryer, workspaceID platform.ID) (todo.TagCollection, error) {
+func listTagCollectionTx(ctx context.Context, q Queryer) (todo.TagCollection, error) {
 	rows, err := q.QueryContext(
 		ctx,
-		`SELECT id, workspace_id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
-		 FROM tags WHERE workspace_id = ?
+		`SELECT id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
+		 FROM tags
 		 ORDER BY sort_order, name COLLATE NOCASE, name, id`,
-		workspaceID.String(),
 	)
 	if err != nil {
 		return todo.TagCollection{}, fault.Wrap(err, "query tags")
@@ -749,19 +721,18 @@ func listTagCollectionTx(ctx context.Context, q Queryer, workspaceID platform.ID
 	if err := rows.Err(); err != nil {
 		return todo.TagCollection{}, fault.Wrap(err, "iterate tags")
 	}
-	revision, err := tagOrderRevisionTx(ctx, q, workspaceID)
+	revision, err := tagOrderRevisionTx(ctx, q)
 	if err != nil {
 		return todo.TagCollection{}, err
 	}
 	return todo.TagCollection{Items: loaded, Revision: revision}, nil
 }
 
-func tagOrderRevisionTx(ctx context.Context, q Queryer, workspaceID platform.ID) (platform.Revision, error) {
+func tagOrderRevisionTx(ctx context.Context, q Queryer) (platform.Revision, error) {
 	var raw int64
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT revision FROM tag_order_state WHERE workspace_id = ?`,
-		workspaceID.String(),
+		`SELECT revision FROM tag_order_state WHERE id = 1`,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return platform.InitialRevision, nil
@@ -776,20 +747,19 @@ func tagOrderRevisionTx(ctx context.Context, q Queryer, workspaceID platform.ID)
 	return revision, nil
 }
 
-func bumpTagOrderRevisionTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, now time.Time) (platform.Revision, error) {
+func bumpTagOrderRevisionTx(ctx context.Context, tx *sql.Tx, now time.Time) (platform.Revision, error) {
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO tag_order_state (workspace_id, revision, updated_at_ms)
-		 VALUES (?, 2, ?)
-		 ON CONFLICT(workspace_id) DO UPDATE SET
+		`INSERT INTO tag_order_state (id, revision, updated_at_ms)
+		 VALUES (1, 2, ?)
+		 ON CONFLICT(id) DO UPDATE SET
 		   revision = tag_order_state.revision + 1,
 		   updated_at_ms = excluded.updated_at_ms`,
-		workspaceID.String(),
 		platform.UnixMillis(now),
 	); err != nil {
 		return 0, fault.Wrap(err, "bump tag order revision")
 	}
-	return tagOrderRevisionTx(ctx, tx, workspaceID)
+	return tagOrderRevisionTx(ctx, tx)
 }
 
 func nullableTagText(value string) any {
@@ -799,7 +769,7 @@ func nullableTagText(value string) any {
 	return value
 }
 
-func categoryColorTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, categoryKey string) (string, error) {
+func categoryColorTx(ctx context.Context, tx *sql.Tx, categoryKey string) (string, error) {
 	if categoryKey == "" {
 		return "", nil
 	}
@@ -807,9 +777,8 @@ func categoryColorTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, c
 	err := tx.QueryRowContext(
 		ctx,
 		`SELECT color FROM tags
-		 WHERE workspace_id = ? AND category_key = ?
+		 WHERE category_key = ?
 		 ORDER BY created_at_ms, id LIMIT 1`,
-		workspaceID.String(),
 		categoryKey,
 	).Scan(&color)
 	if errors.Is(err, sql.ErrNoRows) {

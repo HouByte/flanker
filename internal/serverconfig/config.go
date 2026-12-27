@@ -19,7 +19,7 @@ const (
 	ServerAddrEnv = "FLANKER_SERVER_ADDR"
 	// APIKeyEnv provides the standalone server API key.
 	APIKeyEnv = "FLANKER_API_KEY"
-	// APIScopesEnv limits the API key's server-owned workspace scopes.
+	// APIScopesEnv limits the API key's server-owned scopes.
 	APIScopesEnv = "FLANKER_API_SCOPES"
 	// AllowedOriginsEnv lists exact browser origins allowed by CORS.
 	AllowedOriginsEnv = "FLANKER_ALLOWED_ORIGINS"

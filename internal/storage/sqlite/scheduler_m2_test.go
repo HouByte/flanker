@@ -63,7 +63,7 @@ func TestM2ReminderSchedulerRestartResumesWithoutDuplicateFiring(t *testing.T) {
 
 	cancel, done, notifier := runScheduler(env)
 	waitFor(t, time.Second, func() bool {
-		return len(env.events(env.principal.WorkspaceID(), "reminder-due")) == 1 && notifier.value() >= 1
+		return len(env.events("reminder-due")) == 1 && notifier.value() >= 1
 	}, "scheduler did not fire the due reminder")
 	cancel()
 	select {
@@ -100,7 +100,7 @@ func TestM2ReminderSchedulerRestartResumesWithoutDuplicateFiring(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("second scheduler did not stop")
 	}
-	if got := len(reopened.events(reopened.principal.WorkspaceID(), "reminder-due")); got != 1 {
+	if got := len(reopened.events("reminder-due")); got != 1 {
 		t.Fatalf("reminder-due events after restart = %d, want 1", got)
 	}
 	if notifier2.value() != 0 {

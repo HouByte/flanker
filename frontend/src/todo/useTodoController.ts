@@ -71,7 +71,6 @@ export interface TodoServerUpdateState {
 }
 
 export interface TodoController {
-  workspaceId: string | null;
   timeZone: string;
   todos: Todo[];
   groups: TodoGroup[];
@@ -235,7 +234,6 @@ function shouldRetainIdempotencyKey(error: unknown): boolean {
     error.code === "permission_denied" ||
     error.code === "unauthenticated" ||
     error.code === "not_found" ||
-    error.code === "workspace_not_found" ||
     error.code === "capability_not_found" ||
     error.code === "actor_not_allowed" ||
     error.code === "approval_required" ||
@@ -286,10 +284,9 @@ export function useTodoController({
   connectionStatus,
   notify,
 }: UseTodoControllerOptions): TodoController {
-  const workspaceId = session?.workspace.id ?? null;
   const userId = session?.user.id ?? null;
-  const identityKey = workspaceId && userId ? `${workspaceId}:${userId}` : null;
-  const timeZone = resolveTimeZone(session?.workspace.default_timezone, session?.user.timezone);
+  const identityKey = userId;
+  const timeZone = resolveTimeZone(session?.user.timezone);
 
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -649,7 +646,6 @@ export function useTodoController({
           todos: overrides?.todos ?? todosRef.current,
           tags: overrides?.tags ?? tagsRef.current,
         },
-        currentSession.workspace.id,
         currentSession.user.id,
       );
     },
@@ -765,7 +761,6 @@ export function useTodoController({
         const page = await currentClient.listTodos(input, { signal: controller.signal });
         for (const item of page.items) {
           if (
-            item.workspace_id === currentSession.workspace.id &&
             isIncompleteStatus(item.status) &&
             !seen.has(item.id)
           ) {
@@ -945,7 +940,7 @@ export function useTodoController({
       if (!detail) {
         return true;
       }
-      if (detail.id !== request.todoId || detail.workspace_id !== sessionRef.current?.workspace.id) {
+      if (detail.id !== request.todoId) {
         return false;
       }
       return true;
@@ -1213,7 +1208,7 @@ export function useTodoController({
         return;
       }
 
-      const cached = readTodoCache(workspaceId ?? "", userId ?? "");
+      const cached = readTodoCache(userId ?? "");
       if (cached) {
         setTodosState(cached.todos);
         setTagsState(cached.tags);
@@ -1261,7 +1256,6 @@ export function useTodoController({
     setTodosState,
     setUndo,
     userId,
-    workspaceId,
   ]);
 
   useEffect(() => {
@@ -2856,9 +2850,6 @@ export function useTodoController({
 
   useEffect(() => {
     handleEventBatchRef.current = (batch: EventBatch) => {
-    if (!workspaceId || batch.workspace_id !== workspaceId) {
-      return;
-    }
     const pending = pendingEventRefreshRef.current;
     const topics = batch.topics ?? [];
     const hasTodoEvent = topics.some((topic) => topic.startsWith("todo."));
@@ -2931,9 +2922,6 @@ export function useTodoController({
   });
 
   useEffect(() => {
-    if (!workspaceId) {
-      return;
-    }
     let unsubscribeEvents: (() => void) | undefined;
     try {
       unsubscribeEvents = client.subscribe?.((batch) => handleEventBatchRef.current(batch));
@@ -2943,7 +2931,7 @@ export function useTodoController({
     return () => {
       unsubscribeEvents?.();
     };
-  }, [client, workspaceId]);
+  }, [client]);
 
   useEffect(
     () => () => {
@@ -2993,7 +2981,6 @@ export function useTodoController({
   }, [saveDraftInternal]);
 
   return {
-    workspaceId,
     timeZone,
     todos,
     groups,

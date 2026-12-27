@@ -89,54 +89,54 @@ make release-check
 
 ## 独立服务、REST 与 MCP
 
-`cmd/flanker-server` 提供可独立运行的 HTTP 进程，组合顺序为：配置加载 → SQLite 迁移与本地 Owner 引导 → 能力网关与 Todo 服务 → Reminder Scheduler / Outbox Dispatcher → HTTP 路由 → 优雅关闭。Wails 桌面端仍使用同一 `internal/core`，行为不变。
+`cmd/flanker-server` 提供可独立运行的 HTTP 进程，组合顺序为：配置加载 → SQLite 迁移与本地用户引导 → 能力网关与 Todo 服务 → Reminder Scheduler / Outbox Dispatcher → HTTP 路由 → 优雅关闭。Wails 桌面端仍使用同一 `internal/core`，行为不变。
 
 启动独立服务：
 
 ```sh
 export FLANKER_API_KEY="$(openssl rand -hex 32)"
 export FLANKER_SERVER_ADDR="127.0.0.1:8720"
-export FLANKER_API_SCOPES="workspace.read,workspace.todo.read,workspace.todo.write,workspace.todo.complete,workspace.tag.read,workspace.tag.write"
+export FLANKER_API_SCOPES="system.read,todo.read,todo.write,todo.complete,tag.read,tag.write"
 export FLANKER_ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
 make server
 ```
 
-`FLANKER_API_KEY` 必填；服务只在进程内保存其 SHA-256 哈希，不写日志或错误响应。`FLANKER_API_SCOPES` 省略时授予全部已定义 Workspace Scope；每个路由仍按最小 Scope 检查。`FLANKER_ALLOWED_ORIGINS` 是精确来源白名单，不接受通配符；同源请求始终允许，未配置时仅允许同源访问。
+`FLANKER_API_KEY` 必填；服务只在进程内保存其 SHA-256 哈希，不写日志或错误响应。`FLANKER_API_SCOPES` 省略时授予全部已定义 Scope；每个路由仍按最小 Scope 检查。`FLANKER_ALLOWED_ORIGINS` 是精确来源白名单，不接受通配符；同源请求始终允许，未配置时仅允许同源访问。
 
-独立服务接口根为 `/flanker/api/v1`，所有请求都要求严格 `X-API-Key: <key>`；`Authorization`、Bearer、Basic 和查询参数中的凭据都不会生效，缺失或无效返回 `401`，Scope 不足返回 `403`，跨 Workspace 或不存在资源统一返回 `404`。业务错误使用 RFC 9457 `application/problem+json`，包含稳定 `code`、`request_id`、字段错误和必要的 `current_revision`；内部错误不返回 SQL、路径或堆栈。
+独立服务接口根为 `/flanker/api/v1`，所有请求都要求严格 `X-API-Key: <key>`；`Authorization`、Bearer、Basic 和查询参数中的凭据都不会生效，缺失或无效返回 `401`，Scope 不足返回 `403`，不存在的资源统一返回 `404`。业务错误使用 RFC 9457 `application/problem+json`，包含稳定 `code`、`request_id`、字段错误和必要的 `current_revision`；内部错误不返回 SQL、路径或堆栈。
 
 REST 覆盖：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/session` | API Key 绑定的 Workspace、用户、角色和有效 Scope |
-| `GET, POST` | `/workspaces/{workspace_id}/todos` | 游标分页筛选/搜索与 Todo 创建 |
-| `GET` | `/workspaces/{workspace_id}/todos/events` | Todo 变更 SSE 流 |
-| `GET, PATCH, DELETE` | `/workspaces/{workspace_id}/todos/{todo_id}` | Todo 读取、部分更新与软删除 |
-| `POST` | `/workspaces/{workspace_id}/todos/{todo_id}/reopen` | 重新打开 Todo |
-| `GET, PUT` | `/workspaces/{workspace_id}/todos/{todo_id}/tags` | 读取或替换 Todo 标签集合 |
-| `DELETE` | `/workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}` | 解除 Todo 与标签关联 |
-| `GET` | `/workspaces/{workspace_id}/todos/{todo_id}/links` | 读取通用关联 |
-| `GET, POST` | `/workspaces/{workspace_id}/todos/{todo_id}/activities` | 读取或追加用户活动 |
-| `GET, POST` | `/workspaces/{workspace_id}/tags` | 标签搜索与幂等 Ensure |
-| `PATCH, DELETE` | `/workspaces/{workspace_id}/tags/{tag_id}` | 标签重命名与删除 |
-| `POST` | `/workspaces/{workspace_id}/tag-merges` | 合并标签并返回受影响 Todo |
+| `GET` | `/session` | API Key 绑定的用户和有效 Scope |
+| `GET, POST` | `/todos` | 游标分页筛选/搜索与 Todo 创建 |
+| `GET` | `/todos/events` | Todo 变更 SSE 流 |
+| `GET, PATCH, DELETE` | `/todos/{todo_id}` | Todo 读取、部分更新与软删除 |
+| `POST` | `/todos/{todo_id}/reopen` | 重新打开 Todo |
+| `GET, PUT` | `/todos/{todo_id}/tags` | 读取或替换 Todo 标签集合 |
+| `DELETE` | `/todos/{todo_id}/tags/{tag_id}` | 解除 Todo 与标签关联 |
+| `GET` | `/todos/{todo_id}/links` | 读取通用关联 |
+| `GET, POST` | `/todos/{todo_id}/activities` | 读取或追加用户活动 |
+| `GET, POST` | `/tags` | 标签搜索与幂等 Ensure |
+| `PATCH, DELETE` | `/tags/{tag_id}` | 标签重命名与删除 |
+| `POST` | `/tag-merges` | 合并标签并返回受影响 Todo |
 
-所有 Workspace 资源（Todo、标签及其动作）都必须显式携带 `/flanker/api/v1/workspaces/{workspace_id}/...`；`/session` 是唯一平台路径。旧的 `/flanker/api/v1/todos/...`、`/tags/...` 与 `/tag-merges` 不再注册并返回 `404`。列表查询只接受 OpenAPI 声明的参数；重复查询参数使用 `status=open&status=doing`、`tags_all=a&tags_all=b` 形式。显式 `limit` 必须在 `1..200` 范围内，未知参数、未知 JSON 字段、重复标量参数、错误媒体类型和超过 1 MiB 的请求体均会被拒绝。Todo 创建严格区分字段缺失与 `null`：`note`、`next_action`、`acceptance_criteria`、`status_reason` 允许 `null`，其余非空的声明字段拒绝 `null`。写操作使用乐观锁：单项修改/删除与动作 POST 要求规范强 `If-Match: "rev-[1-9][0-9]*"`，缺失返回 `428`，非规范或格式错误返回 `400`，版本过期返回 `412` 与 `current_revision`。创建 Todo 与追加活动必须携带 `Idempotency-Key`，其他支持幂等的写入可携带；同键同请求重放原响应，同键不同请求返回 `409`。创建成功返回 `201` 与 Workspace 内 `Location`，单项响应返回 `ETag`。`todo.update` 在 `status` 为 `done` 或 `canceled` 时额外要求 `workspace.todo.complete`，该条件 Scope 同时出现在能力发现、MCP 描述和 OpenAPI `x-conditional-scopes` 中。
+所有领域资源（Todo、标签及其动作）都挂在 `/flanker/api/v1/...` 下，路径不携带租户前缀。列表查询只接受 OpenAPI 声明的参数；重复查询参数使用 `status=open&status=doing`、`tags_all=a&tags_all=b` 形式。显式 `limit` 必须在 `1..200` 范围内，未知参数、未知 JSON 字段、重复标量参数、错误媒体类型和超过 1 MiB 的请求体均会被拒绝。Todo 创建严格区分字段缺失与 `null`：`note`、`next_action`、`acceptance_criteria`、`status_reason` 允许 `null`，其余非空的声明字段拒绝 `null`。写操作使用乐观锁：单项修改/删除与动作 POST 要求规范强 `If-Match: "rev-[1-9][0-9]*"`，缺失返回 `428`，非规范或格式错误返回 `400`，版本过期返回 `412` 与 `current_revision`。创建 Todo 与追加活动必须携带 `Idempotency-Key`，其他支持幂等的写入可携带；同键同请求重放原响应，同键不同请求返回 `409`。创建成功返回 `201` 与 `Location`，单项响应返回 `ETag`。`todo.update` 在 `status` 为 `done` 或 `canceled` 时额外要求 `todo.complete`，该条件 Scope 同时出现在能力发现、MCP 描述和 OpenAPI `x-conditional-scopes` 中。
 
 独立服务为慢速请求设置 `ReadTimeout`（5 秒）与 `ReadHeaderTimeout`（5 秒），`WriteTimeout` 保持未设置，以便 SSE 长响应不被截断；正常关闭仍受 10 秒 `Shutdown` 上限约束。
 
 ### SSE 事件流
 
-`GET /flanker/api/v1/workspaces/{workspace_id}/todos/events` 从持久化 Outbox 读取事件，不查询领域表。每个事件包含：
+`GET /flanker/api/v1/todos/events` 从持久化 Outbox 读取事件，不查询领域表。每个事件包含：
 
 ```text
-id: <per-Workspace committed outbox sequence>
+id: <global committed outbox sequence>
 event: todo.updated
-data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","aggregate_type":"todo","aggregate_id":"...","payload":{...},"occurred_at_ms":...}
+data: {"id":"...","sequence":42,"topic":"todo.updated","aggregate_type":"todo","aggregate_id":"...","payload":{...},"occurred_at_ms":...}
 ```
 
-每个 Workspace 的 Outbox 事件在自己的 `(workspace_id, sequence)` 序列中从 1 单调递增，不共享全局 SQLite `rowid`。首次连接不带 `Last-Event-ID` 时从当前已提交序列开始，不重放历史事件。断线重连携带 `Last-Event-ID` 时，服务验证该序列属于当前 Workspace，并仅发送严格更大的序列，避免重放缺口。流使用 `text/event-stream`、周期注释保活、请求取消退出和有界批量读取，不建立无界内存队列。支持事件主题见 `api/openapi/flanker.yaml` 的 `x-sse-event-types`。
+Outbox 事件在全局 `sequence` 序列中从 1 单调递增，不共享全局 SQLite `rowid`。首次连接不带 `Last-Event-ID` 时从当前已提交序列开始，不重放历史事件。断线重连携带 `Last-Event-ID` 时，服务只发送严格更大的序列，避免重放缺口。流使用 `text/event-stream`、周期注释保活、请求取消退出和有界批量读取，不建立无界内存队列。支持事件主题见 `api/openapi/flanker.yaml` 的 `x-sse-event-types`。
 
 ### MCP Server
 
@@ -144,29 +144,29 @@ data: {"id":"...","workspace_id":"...","sequence":42,"topic":"todo.updated","agg
 
 MCP 使用官方 Go SDK 的 Streamable HTTP 传输，入口固定为 `/flanker/mcp`。服务支持 SDK 当前协议版本（包括 `2026-07-28` 新协议与 `2025-11-25`、`2025-06-18`、`2025-03-26` 等初始化协商），并保持本地 Host 防护；CORS 由同一 HTTP 层按来源白名单处理。
 
-MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal、Workspace 与 Scope 只存在服务端上下文。每个 API Key 绑定一个 Workspace，不同 Workspace 使用不同 Key；MCP 工具参数和资源 URI 不携带 `workspace_id`，Workspace 由认证 Grant 自动确定。桌面端设置中的「MCP 服务」开关默认关闭；开启后由 `internal/desktop` 启动本机服务，并跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户与 Workspace 权限，但领域 Actor 固定为 `mcp_client`。服务端从 MCP 初始化握手的 `clientInfo` 提取可读客户端名称，并与 Grant 的稳定非秘密 SHA-256 指纹组合成 Actor ID；`todo_create` 的来源字段由服务端强制写入 `source_type=mcp` 与同一身份，工具参数不接受 `source_type` 或 `source_id`。MCP 可创建、重命名、合并和删除标签，也可在创建 Todo 时自动建标签，并通过 `todo_replace_tags` 替换 Todo 的标签集合。界面仅展示 Codex、Claude Code 等可读名称，不展示指纹；客户端名称为握手自报，不是强身份认证。拥有 `workspace.todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
+MCP 会话同样要求 `X-API-Key` 认证，API Key 解析出的 Principal 与 Scope 只存在服务端上下文。MCP 工具参数和资源 URI 不携带租户标识。桌面端设置中的「MCP 服务」开关默认关闭；开启后由 `internal/desktop` 启动本机服务，并跟随主窗口停止，独立服务使用 `FLANKER_API_KEY`。`getServer` 按服务端 Grant 指纹创建会话，SDK 会话劫持保护也绑定该指纹；客户端不能提交 Scope。CORS 响应显式暴露 `Mcp-Session-Id`，允许浏览器客户端读取并在后续请求复用会话。MCP 调用保留认证用户权限，但领域 Actor 固定为 `mcp_client`。服务端从 MCP 初始化握手的 `clientInfo` 提取可读客户端名称，并与 Grant 的稳定非秘密 SHA-256 指纹组合成 Actor ID；`todo_create` 的来源字段由服务端强制写入 `source_type=mcp` 与同一身份，工具参数不接受 `source_type` 或 `source_id`。MCP 可创建、重命名、合并和删除标签，也可在创建 Todo 时自动建标签，并通过 `todo_replace_tags` 替换 Todo 的标签集合。界面仅展示 Codex、Claude Code 等可读名称，不展示指纹；客户端名称为握手自报，不是强身份认证。拥有 `todo.complete` 的 MCP 客户端可以完成或重新打开 Todo。工具只接受工具 Schema 声明的字段：
 
 | MCP 工具 | 对应能力 | 必需 Scope | 幂等 |
 |---|---|---|---|
-| `todo_search` | `todo.list` | `workspace.todo.read` | 无 |
-| `todo_read` | `todo.get` | `workspace.todo.read` | 无 |
-| `todo_create` | `todo.create` | `workspace.todo.write` | 必需；`tag_names` 仅可引用已有标签，MCP 不新增标签 |
-| `todo_update` | `todo.update` | `workspace.todo.write` | 可选 |
-| `todo_complete` | `todo.complete` | `workspace.todo.complete` | 可选 |
-| `todo_reopen` | `todo.reopen` | `workspace.todo.complete` | 可选 |
-| `todo_list_tags` | `todo.search_tags` | `workspace.tag.read` | 无 |
-| `todo_add_activity` | `todo.add_activity` | `workspace.todo.write` | 必需 |
-| `todo_create_tag` | `todo.create_tag` | `workspace.tag.write` | 可选 |
-| `todo_rename_tag` | `todo.rename_tag` | `workspace.tag.write` | 可选 |
-| `todo_merge_tags` | `todo.merge_tags` | `workspace.tag.write` | 可选 |
-| `todo_delete_tag` | `todo.delete_tag` | `workspace.tag.write` | 可选 |
-| `todo_replace_tags` | `todo.replace_tags` | `workspace.todo.write` | 可选 |
-| `todo_link` | `todo.link` | `workspace.todo.write` | 必需；网站链接使用 `target_type=url` 与 `http(s)` URL |
-| `todo_unlink` | `todo.unlink` | `workspace.todo.write` | 可选 |
+| `todo_search` | `todo.list` | `todo.read` | 无 |
+| `todo_read` | `todo.get` | `todo.read` | 无 |
+| `todo_create` | `todo.create` | `todo.write` | 必需；`tag_names` 仅可引用已有标签，MCP 不新增标签 |
+| `todo_update` | `todo.update` | `todo.write` | 可选 |
+| `todo_complete` | `todo.complete` | `todo.complete` | 可选 |
+| `todo_reopen` | `todo.reopen` | `todo.complete` | 可选 |
+| `todo_list_tags` | `todo.search_tags` | `tag.read` | 无 |
+| `todo_add_activity` | `todo.add_activity` | `todo.write` | 必需 |
+| `todo_create_tag` | `todo.create_tag` | `tag.write` | 可选 |
+| `todo_rename_tag` | `todo.rename_tag` | `tag.write` | 可选 |
+| `todo_merge_tags` | `todo.merge_tags` | `tag.write` | 可选 |
+| `todo_delete_tag` | `todo.delete_tag` | `tag.write` | 可选 |
+| `todo_replace_tags` | `todo.replace_tags` | `todo.write` | 可选 |
+| `todo_link` | `todo.link` | `todo.write` | 必需；网站链接使用 `target_type=url` 与 `http(s)` URL |
+| `todo_unlink` | `todo.unlink` | `todo.write` | 可选 |
 
 工具成功结果同时提供 JSON `content` 与 `structuredContent`；错误使用 `isError: true` 返回稳定 `code`、`message`、`field`、`current_revision`、`errors`，不暴露内部错误。工具发现结果在 `_meta["io.flanker/descriptor"]` 中附带对应能力描述、必需与条件 Scope、幂等要求、允许 Actor、事件和输出 Schema。
 
-本机桌面端设置由 `internal/settings` 统一管理：功能定义以注册表形式维护，开关和当前 Workspace 的 API Key 保存到 `FLANKER_DATA_DIR/settings.json`（Unix `0600`）。`settings.get`、`settings.set_feature_enabled`、`settings.rotate_feature_key` 只允许本地用户 Actor 调用；开关变更由 `internal/desktop` 的运行时启动或停止对应功能，主窗口关闭时统一停止。后续本地功能复用同一运行接口和设置行，不新增专用控制路径。API Key 只通过 Wails 本地设置响应返回，不写入审计、幂等表或 MCP/REST 响应。
+本机桌面端设置由 `internal/settings` 统一管理：功能定义以注册表形式维护，开关和当前 API Key 保存到 `FLANKER_DATA_DIR/settings.json`（Unix `0600`）。`settings.get`、`settings.set_feature_enabled`、`settings.rotate_feature_key` 只允许本地用户 Actor 调用；开关变更由 `internal/desktop` 的运行时启动或停止对应功能，主窗口关闭时统一停止。后续本地功能复用同一运行接口和设置行，不新增专用控制路径。API Key 只通过 Wails 本地设置响应返回，不写入审计、幂等表或 MCP/REST 响应。
 
 稳定资源模板为：
 
@@ -175,7 +175,7 @@ flanker://todos
 flanker://todos/{todo_id}
 ```
 
-资源读取通过能力网关执行。MCP 资源订阅使用 SDK 支持的 `resources/subscribe` 与 `2026-07-28` `subscriptions/listen`；后台通知 worker 只读 Outbox 的新事件，并向对应 Workspace 内订阅了集合或 Todo 项的会话发送 `notifications/resources/updated`。通知游标按 Workspace 在内存中从会话建立时的最新提交序列开始，客户端不支持订阅时工具查询仍完整可用。
+资源读取通过能力网关执行。MCP 资源订阅使用 SDK 支持的 `resources/subscribe` 与 `2026-07-28` `subscriptions/listen`；后台通知 worker 只读 Outbox 的新事件，并向订阅了集合或 Todo 项的会话发送 `notifications/resources/updated`。通知游标在内存中从会话建立时的最新提交序列开始，客户端不支持订阅时工具查询仍完整可用。
 
 使用 MCP Inspector CLI 做发现与调用冒烟：
 
@@ -216,13 +216,13 @@ make openapi-check
 桌面应用按以下顺序组合本地核心：
 
 1. `internal/config` 解析 `FLANKER_DATA_DIR` 与 `FLANKER_LOG_LEVEL`；Unix 上将数据目录收紧为 `0700`，Windows 依赖用户配置目录继承的每用户 ACL 并输出边界提示。
-2. `internal/storage/sqlite` 打开数据库（Unix 新建文件权限为 `0600`，Windows 依赖目录 ACL；启用 WAL、外键与 FTS5），并执行编译进二进制的版本化迁移。迁移按版本排序、校验 SHA-256 并在单个写事务中执行；CRLF 会规范化为 LF 后再计算校验和。
-3. `internal/identity` 幂等创建或加载默认 Workspace、本地用户与 Owner 成员关系，返回桌面本地 `Principal`。
+2. `internal/storage/sqlite` 打开数据库（Unix 新建文件权限为 `0600`，Windows 依赖目录 ACL；启用 WAL、外键与 FTS5），并执行编译进二进制的版本化迁移。SQLite 当前只有一个基线迁移 `0001_initial.sql`（项目尚未发布，没有需要升级的历史数据），后续结构变更以新编号迁移追加。迁移按版本排序、校验 SHA-256 并在单个写事务中执行；CRLF 会规范化为 LF 后再计算校验和。
+3. `internal/identity` 幂等创建或加载本地用户，返回桌面本地 `Principal`。
 4. `internal/todo` 提供 Todo、标签与链接用例；`internal/capability` 和 `internal/gateway` 统一处理 Scope、Actor、幂等、版本冲突、审计与能力发现。
 5. `internal/core` 启动 Outbox Dispatcher 与 Reminder Scheduler，将提醒和领域事件合并为事件批次并持久化消费游标。
 6. `internal/desktop` 的 Wails `App` 提供 `Invoke`/`Cancel` 桥接并发出 `flanker:events`；前端 `WailsWorkbenchClient` 负责会话连接、请求取消、幂等键、代际隔离和事件同步/确认。没有事件订阅者时不会注册 Wails 事件订阅、执行事件同步或缓存事件，首个订阅者会触发从持久化消费游标开始的同步。
 
-SQLite 连接、迁移和写入均通过 `internal/storage/sqlite` 的 `DB` 协调，领域模块不直接访问数据库。`workspace_id` 隔离与复合外键约束由存储层执行，跨 Workspace 资源统一表现为 `not_found`。
+SQLite 连接、迁移和写入均通过 `internal/storage/sqlite` 的 `DB` 协调，领域模块不直接访问数据库。
 
 ## 备份与恢复
 
@@ -234,7 +234,7 @@ go run ./cmd/flanker-backup verify /path/to/backup.flanker-backup
 go run ./cmd/flanker-backup restore --data-dir "$FLANKER_DATA_DIR" /path/to/backup.flanker-backup
 ```
 
-备份通过 passive WAL checkpoint 与 `VACUUM INTO` 生成一致性 SQLite 快照，并封装为带 SHA-256 和 schema 元数据的 `.flanker-backup` 文件，Unix 上权限为 `0600`（Windows 依赖私有目录 ACL）。`verify` 在临时副本上执行与恢复相同的迁移、schema/列/索引/外键检查、FTS 重建和提醒投影重建。恢复会在私有暂存目录中校验、保存回滚目录、写入 0600 恢复 journal 后再原子替换；失败或崩溃后 `Core.Open`/`Restore` 入口优先恢复旧数据。恢复必须离线执行，桌面端和独立服务不得运行。详细格式、失败处理和演练步骤见 [backup-restore.md](backup-restore.md)。
+备份通过 passive WAL checkpoint 与 `VACUUM INTO` 生成一致性 SQLite 快照，并封装为带 SHA-256 和 schema 元数据的 `.flanker-backup` 文件，Unix 上权限为 `0600`（Windows 依赖私有目录 ACL）。`verify` 在临时副本上执行与恢复相同的 schema/列/索引/外键检查、FTS 重建和提醒投影重建。恢复会在私有暂存目录中校验、保存回滚目录、写入 0600 恢复 journal 后再原子替换；失败或崩溃后 `Core.Open`/`Restore` 入口优先恢复旧数据。恢复必须离线执行，桌面端和独立服务不得运行。详细格式、失败处理和演练步骤见 [backup-restore.md](backup-restore.md)。
 
 ## WebView 烟测
 
@@ -304,7 +304,7 @@ make openapi-generate
 make openapi-check
 ```
 
-Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据库或不共享的 `:memory:` 实例。`internal/backup` 覆盖在线快照、损坏/陌生/较新备份拒绝、旧 schema 迁移恢复、回滚和投影重建；`internal/httpapi` 覆盖 REST/MCP/Wails 并发竞争、三端生命周期一致性和跨 Workspace 隔离；`internal/releasecheck` 覆盖敏感值不写入日志、响应、备份和生成文档/配置。前端测试位于 `frontend/src/**/*.test.ts` 与 `frontend/src/**/*.test.tsx`，使用 Vitest 和 jsdom；除 Wails 客户端重试、取消、代际隔离与事件游标外，还覆盖 IME composition guard、键盘 Todo 流程、缩到 390px 的布局约束、focus-visible、reduced-motion 与组件不直接访问 `window.go`。OpenAPI 契约位于 `api/openapi/flanker.yaml`，由 Redocly CLI 按 `redocly.yaml` 校验。
+Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据库或不共享的 `:memory:` 实例。`internal/backup` 覆盖在线快照、损坏/陌生/版本不匹配备份拒绝、回滚和投影重建；`internal/httpapi` 覆盖 REST/MCP/Wails 并发竞争、三端生命周期一致性；`internal/releasecheck` 覆盖敏感值不写入日志、响应、备份和生成文档/配置。前端测试位于 `frontend/src/**/*.test.ts` 与 `frontend/src/**/*.test.tsx`，使用 Vitest 和 jsdom；除 Wails 客户端重试、取消、代际隔离与事件游标外，还覆盖 IME composition guard、键盘 Todo 流程、缩到 390px 的布局约束、focus-visible、reduced-motion 与组件不直接访问 `window.go`。OpenAPI 契约位于 `api/openapi/flanker.yaml`，由 Redocly CLI 按 `redocly.yaml` 校验。
 
 `scripts/sync-skills.sh` 维护 `.skills/` 与 `.claude/skills`、`.agents/skills` 符号链接；`--fetch` 按白名单整体替换上游技能目录，同时保护项目自有的 `flanker-design`。`scripts/test-sync-skills.sh` 使用临时目录验证删除文件不会残留。
 
@@ -329,14 +329,14 @@ Go 测试位于各包下的 `*_test.go`；SQLite 集成测试使用临时数据�
 main.go / cmd/flanker/   Wails 入口与独立可执行入口
 cmd/flanker-server/      独立 REST/SSE/MCP 服务入口
 cmd/flanker-backup/      数据库备份、校验和离线恢复 CLI
-internal/backup/         一致性快照容器、校验、迁移恢复与回滚
+internal/backup/         一致性快照容器、校验、恢复与回滚
 internal/config/         环境配置、数据目录解析与权限收紧
-internal/auth/           API Key 哈希存储、Workspace 绑定、Grant 与 Scope 解析
+internal/auth/           API Key 哈希存储、Grant 与 Scope 解析
 internal/serverconfig/   独立服务地址、API Key、Scope 与 CORS 来源配置
 internal/httpapi/        REST 路由、严格 JSON/查询解析、Problem Details、CORS 与 SSE
 internal/mcpserver/      MCP SDK Streamable HTTP、工具、资源、订阅与资源通知 worker
 internal/platform/       ULID、Revision、时间与稳定错误类型
-internal/identity/       默认 Workspace、用户、成员与 Principal
+internal/identity/       本地用户与 Principal
 internal/outbox/         Outbox 事件模型与稳定 topic
 internal/todo/           Todo、标签、链接领域用例与能力描述
 internal/storage/sqlite/ SQLite 连接、事务、迁移与各模块 Repository

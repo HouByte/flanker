@@ -50,20 +50,17 @@ func newKeyringStore(service string, backend keyringBackend) *KeyringStore {
 }
 
 // Put stores a credential in the operating system keyring.
-func (s *KeyringStore) Put(ctx context.Context, workspaceID platform.ID, value string) (string, error) {
+func (s *KeyringStore) Put(ctx context.Context, value string) (string, error) {
 	if s == nil || s.backend == nil {
 		return "", errors.New("secret store is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if !workspaceID.Valid() {
-		return "", platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	if strings.TrimSpace(value) == "" {
 		return "", platform.NewValidation("credential", "required", "credential value is required")
 	}
-	ref, err := newReference(workspaceID)
+	ref, err := newReference()
 	if err != nil {
 		return "", err
 	}

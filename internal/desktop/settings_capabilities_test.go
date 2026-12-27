@@ -37,8 +37,7 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 	if err := localCore.Start(ctx, eventstream.DiscardSink{}); err != nil {
 		t.Fatalf("core.Start(): %v", err)
 	}
-	principal := localCore.Principal()
-	if _, err := service.EnsureKey(principal); err != nil {
+	if _, err := service.EnsureKey(); err != nil {
 		t.Fatalf("EnsureKey(): %v", err)
 	}
 	if err := service.AttachRuntime(settings.FeatureMCPServer, newLocalMCPRuntime(localCore, "127.0.0.1:0", nil)); err != nil {
@@ -50,10 +49,9 @@ func TestDesktopSettingsCapabilitiesDriveLocalMCPLifecycle(t *testing.T) {
 		t.Helper()
 		sequence++
 		request, err := json.Marshal(map[string]any{
-			"request_id":   fmt.Sprintf("req_settings_%d", sequence),
-			"workspace_id": principal.WorkspaceID().String(),
-			"capability":   capabilityName,
-			"input":        input,
+			"request_id": fmt.Sprintf("req_settings_%d", sequence),
+			"capability": capabilityName,
+			"input":      input,
 		})
 		if err != nil {
 			t.Fatalf("marshal request: %v", err)

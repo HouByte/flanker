@@ -61,7 +61,6 @@ func (s Status) Valid() bool {
 type Event struct {
 	ID            platform.ID
 	Sequence      int64
-	WorkspaceID   *platform.ID
 	Topic         string
 	AggregateType string
 	AggregateID   string
@@ -78,7 +77,6 @@ type Event struct {
 
 // TodoEventPayload is the stable payload for todo lifecycle events.
 type TodoEventPayload struct {
-	WorkspaceID   string            `json:"workspace_id"`
 	TodoID        string            `json:"todo_id"`
 	Revision      platform.Revision `json:"revision"`
 	Status        string            `json:"status"`
@@ -92,28 +90,25 @@ type TodoEventPayload struct {
 
 // ActivityEventPayload is the stable payload for appended activity events.
 type ActivityEventPayload struct {
-	WorkspaceID string            `json:"workspace_id"`
-	TodoID      string            `json:"todo_id"`
-	Revision    platform.Revision `json:"revision"`
-	ActivityID  string            `json:"activity_id"`
-	Kind        string            `json:"kind"`
-	ActorType   string            `json:"actor_type"`
-	ActorID     string            `json:"actor_id"`
+	TodoID     string            `json:"todo_id"`
+	Revision   platform.Revision `json:"revision"`
+	ActivityID string            `json:"activity_id"`
+	Kind       string            `json:"kind"`
+	ActorType  string            `json:"actor_type"`
+	ActorID    string            `json:"actor_id"`
 }
 
 // TodoTagsPayload is the stable payload for todo tag replacement events.
 type TodoTagsPayload struct {
-	WorkspaceID string            `json:"workspace_id"`
-	TodoID      string            `json:"todo_id"`
-	Revision    platform.Revision `json:"revision"`
-	TagIDs      []string          `json:"tag_ids"`
-	ActorType   string            `json:"actor_type"`
-	ActorID     string            `json:"actor_id"`
+	TodoID    string            `json:"todo_id"`
+	Revision  platform.Revision `json:"revision"`
+	TagIDs    []string          `json:"tag_ids"`
+	ActorType string            `json:"actor_type"`
+	ActorID   string            `json:"actor_id"`
 }
 
 // TagEventPayload is the stable payload for tag lifecycle events.
 type TagEventPayload struct {
-	WorkspaceID     string   `json:"workspace_id"`
 	TagID           string   `json:"tag_id"`
 	Name            string   `json:"name"`
 	NormalizedKey   string   `json:"normalized_key"`
@@ -126,7 +121,6 @@ type TagEventPayload struct {
 
 // StatusLabelEventPayload is the stable payload for custom Todo status label events.
 type StatusLabelEventPayload struct {
-	WorkspaceID   string `json:"workspace_id"`
 	StatusLabelID string `json:"status_label_id"`
 	Name          string `json:"name"`
 	NormalizedKey string `json:"normalized_key"`
@@ -135,18 +129,16 @@ type StatusLabelEventPayload struct {
 	ActorID       string `json:"actor_id"`
 }
 
-// TagOrderPayload is the stable payload for workspace tag ordering events.
+// TagOrderPayload is the stable payload for tag ordering events.
 type TagOrderPayload struct {
-	WorkspaceID string            `json:"workspace_id"`
-	TagIDs      []string          `json:"tag_ids"`
-	Revision    platform.Revision `json:"revision"`
-	ActorType   string            `json:"actor_type"`
-	ActorID     string            `json:"actor_id"`
+	TagIDs    []string          `json:"tag_ids"`
+	Revision  platform.Revision `json:"revision"`
+	ActorType string            `json:"actor_type"`
+	ActorID   string            `json:"actor_id"`
 }
 
 // TagMergePayload is the stable payload for tag merge events.
 type TagMergePayload struct {
-	WorkspaceID     string   `json:"workspace_id"`
 	TargetTagID     string   `json:"target_tag_id"`
 	SourceTagIDs    []string `json:"source_tag_ids"`
 	AffectedTodoIDs []string `json:"affected_todo_ids"`
@@ -156,7 +148,6 @@ type TagMergePayload struct {
 
 // ReminderDuePayload is the stable payload for reminder-due events.
 type ReminderDuePayload struct {
-	WorkspaceID  string            `json:"workspace_id"`
 	ReminderID   string            `json:"reminder_id"`
 	TodoID       string            `json:"todo_id"`
 	RemindAtMs   int64             `json:"remind_at_ms"`
@@ -167,7 +158,6 @@ type ReminderDuePayload struct {
 // NewEvent constructs a pending outbox event and encodes its payload.
 func NewEvent(
 	id platform.ID,
-	workspaceID *platform.ID,
 	topic string,
 	aggregateType string,
 	aggregateID string,
@@ -176,9 +166,6 @@ func NewEvent(
 ) (Event, error) {
 	if !id.Valid() {
 		return Event{}, errors.New("outbox event ID must be a canonical ULID")
-	}
-	if workspaceID != nil && !workspaceID.Valid() {
-		return Event{}, errors.New("outbox workspace ID must be a canonical ULID")
 	}
 	if strings.TrimSpace(topic) == "" {
 		return Event{}, errors.New("outbox topic is required")
@@ -201,7 +188,6 @@ func NewEvent(
 	occurredAt = platform.NormalizeTime(occurredAt)
 	return Event{
 		ID:            id,
-		WorkspaceID:   workspaceID,
 		Topic:         topic,
 		AggregateType: aggregateType,
 		AggregateID:   aggregateID,
@@ -223,9 +209,6 @@ func (e Event) Validate() error {
 	}
 	if e.Sequence < 0 {
 		return errors.New("outbox event sequence cannot be negative")
-	}
-	if e.WorkspaceID != nil && !e.WorkspaceID.Valid() {
-		return errors.New("outbox workspace ID must be a canonical ULID")
 	}
 	if strings.TrimSpace(e.Topic) == "" {
 		return errors.New("outbox topic is required")

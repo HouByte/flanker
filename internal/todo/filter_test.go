@@ -43,12 +43,11 @@ func TestParseSort(t *testing.T) {
 }
 
 func TestNormalizeListInput(t *testing.T) {
-	workspaceID, _ := testIDs(t)
-	userID, _ := testIDs(t)
+	userID := testID(t)
 	atFrom := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	atTo := atFrom.Add(time.Hour)
 
-	query, err := normalizeListInput(workspaceID, ListInput{
+	query, err := normalizeListInput(ListInput{
 		Statuses:    []Status{StatusDone, StatusOpen, StatusOpen},
 		Owner:       &OwnerFilter{UserID: &userID},
 		SourceTypes: []SourceType{SourceMCP, SourceManual, SourceManual},
@@ -85,7 +84,7 @@ func TestNormalizeListInput(t *testing.T) {
 		{Sort: Sort{Field: SortField("title"), Direction: SortAsc}},
 	}
 	for _, input := range invalid {
-		if _, err := normalizeListInput(workspaceID, input); err == nil || !errors.Is(err, platform.ErrValidation) {
+		if _, err := normalizeListInput(input); err == nil || !errors.Is(err, platform.ErrValidation) {
 			t.Fatalf("normalizeListInput(%+v) error = %v, want validation error", input, err)
 		}
 	}
@@ -93,13 +92,11 @@ func TestNormalizeListInput(t *testing.T) {
 
 func ptrInt64(value int64) *int64 { return &value }
 
-func TestCursorIsBoundToFilterSortAndWorkspace(t *testing.T) {
-	workspaceID, _ := testIDs(t)
-	otherWorkspaceID, _ := testIDs(t)
+func TestCursorIsBoundToFilterAndSort(t *testing.T) {
 	item := validTodo(t)
 	item.UpdatedAt = time.Date(2026, 12, 22, 3, 4, 5, 678000000, time.UTC)
 
-	query, err := normalizeListInput(workspaceID, ListInput{
+	query, err := normalizeListInput(ListInput{
 		Statuses: []Status{StatusOpen},
 		TagsAll:  []string{"Work"},
 		Query:    "desk",
@@ -121,7 +118,7 @@ func TestCursorIsBoundToFilterSortAndWorkspace(t *testing.T) {
 		t.Fatalf("position = %+v", position)
 	}
 
-	otherFilter, _ := normalizeListInput(workspaceID, ListInput{
+	otherFilter, _ := normalizeListInput(ListInput{
 		Statuses: []Status{StatusDoing},
 		TagsAll:  []string{"Work"},
 		Query:    "desk",
@@ -129,7 +126,7 @@ func TestCursorIsBoundToFilterSortAndWorkspace(t *testing.T) {
 	if _, err := decodeCursor(cursor, otherFilter); !errors.Is(err, platform.ErrInvalidCursor) {
 		t.Fatalf("mismatched filter error = %v, want invalid cursor", err)
 	}
-	otherSort, _ := normalizeListInput(workspaceID, ListInput{
+	otherSort, _ := normalizeListInput(ListInput{
 		Statuses: []Status{StatusOpen},
 		TagsAll:  []string{"Work"},
 		Query:    "desk",
@@ -138,15 +135,6 @@ func TestCursorIsBoundToFilterSortAndWorkspace(t *testing.T) {
 	if _, err := decodeCursor(cursor, otherSort); !errors.Is(err, platform.ErrInvalidCursor) {
 		t.Fatalf("mismatched sort error = %v, want invalid cursor", err)
 	}
-	otherWorkspace, _ := normalizeListInput(otherWorkspaceID, ListInput{
-		Statuses: []Status{StatusOpen},
-		TagsAll:  []string{"Work"},
-		Query:    "desk",
-	})
-	if _, err := decodeCursor(cursor, otherWorkspace); !errors.Is(err, platform.ErrInvalidCursor) {
-		t.Fatalf("mismatched workspace error = %v, want invalid cursor", err)
-	}
-
 	decoded, _ := base64.RawURLEncoding.DecodeString(cursor)
 	decoded[0] ^= 0xff
 	tampered := base64.RawURLEncoding.EncodeToString(decoded)
@@ -156,11 +144,10 @@ func TestCursorIsBoundToFilterSortAndWorkspace(t *testing.T) {
 }
 
 func TestDueSortCursorSupportsNullValue(t *testing.T) {
-	workspaceID, _ := testIDs(t)
 	item := validTodo(t)
 	item.Due = Due{Kind: DueDate, Day: ptrInt64(20000)}
 
-	query, err := normalizeListInput(workspaceID, ListInput{
+	query, err := normalizeListInput(ListInput{
 		Sort:  Sort{Field: SortDueAt, Direction: SortAsc},
 		Limit: 5,
 	})

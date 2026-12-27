@@ -34,7 +34,6 @@ Flanker 是一个个人 Agent 工作台。当前处于产品与交互设计阶�
 - 功能介绍草稿：`docs/drafts/feature-overview.md`
 - 数据与数据库调研：`docs/drafts/database-design.md`
 - Todo 表结构基准：`docs/drafts/todo-schema.md`
-- Workspace 与身份表结构：`docs/drafts/workspace-schema.md`
 - REST API 规范：`docs/drafts/api-design.md`
 - 交互骨架与 Todo 开发计划：`docs/drafts/development-plan.md`
 - 可交互原型：`docs/drafts/ui/index.html`

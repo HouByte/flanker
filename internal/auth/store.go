@@ -13,7 +13,6 @@ import (
 
 	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/identity"
-	"github.com/HouByte/flanker/internal/platform"
 )
 
 const maxAPIKeyLength = 512
@@ -27,7 +26,7 @@ type Grant struct {
 	Scopes    []capability.Scope
 }
 
-// Validate checks principal, workspace, and scope invariants.
+// Validate checks principal and scope invariants.
 func (g Grant) Validate() error {
 	if err := g.Principal.Validate(); err != nil {
 		return err
@@ -70,8 +69,6 @@ func (g Grant) ScopeStrings() []string {
 // Fingerprint returns a stable non-secret identifier for the grant.
 func (g Grant) Fingerprint() string {
 	var builder strings.Builder
-	builder.WriteString(g.Principal.WorkspaceID().String())
-	builder.WriteByte('|')
 	builder.WriteString(g.Principal.User.ID.String())
 	builder.WriteByte('|')
 	builder.WriteString(string(g.Principal.Actor.Type))
@@ -230,7 +227,7 @@ func NormalizeScopes(scopes []capability.Scope) ([]capability.Scope, error) {
 	seen := make(map[capability.Scope]struct{}, len(scopes))
 	for _, scope := range scopes {
 		if !scope.Valid() {
-			return nil, errors.New("unsupported workspace scope")
+			return nil, errors.New("unsupported scope")
 		}
 		seen[scope] = struct{}{}
 	}
@@ -252,7 +249,7 @@ func ParseScopes(raw string) ([]capability.Scope, error) {
 	for _, field := range fields {
 		scope := capability.Scope(field)
 		if !scope.Valid() {
-			return nil, errors.New("unsupported workspace scope")
+			return nil, errors.New("unsupported scope")
 		}
 		scopes = append(scopes, scope)
 	}
@@ -276,9 +273,4 @@ func GrantFromContext(ctx context.Context) (Grant, bool) {
 		return Grant{}, false
 	}
 	return grant.Clone(), true
-}
-
-// WorkspaceMatches reports whether the grant is bound to workspaceID.
-func (g Grant) WorkspaceMatches(workspaceID platform.ID) bool {
-	return workspaceID.Valid() && g.Principal.WorkspaceID() == workspaceID
 }

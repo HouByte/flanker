@@ -9,23 +9,20 @@ import (
 )
 
 func TestNewEventEncodesStablePayload(t *testing.T) {
-	workspaceID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	eventID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAW")
 	at := time.Date(2026, 12, 22, 1, 2, 3, 456789000, time.UTC)
 
 	event, err := NewEvent(
 		eventID,
-		&workspaceID,
 		TopicTodoCreated,
 		AggregateTodo,
 		"01ARZ3NDEKTSV4RRFFQ69G5FAX",
 		TodoEventPayload{
-			WorkspaceID: workspaceID.String(),
-			TodoID:      "01ARZ3NDEKTSV4RRFFQ69G5FAX",
-			Revision:    1,
-			Status:      "open",
-			ActorType:   "user",
-			ActorID:     "user-1",
+			TodoID:    "01ARZ3NDEKTSV4RRFFQ69G5FAX",
+			Revision:  1,
+			Status:    "open",
+			ActorType: "user",
+			ActorID:   "user-1",
 		},
 		at,
 	)
@@ -49,17 +46,16 @@ func TestNewEventEncodesStablePayload(t *testing.T) {
 }
 
 func TestNewEventRejectsInvalidInput(t *testing.T) {
-	workspaceID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	eventID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAW")
 	now := time.Now().UTC()
 
-	if _, err := NewEvent("bad", &workspaceID, TopicTodoCreated, AggregateTodo, "id", map[string]string{"x": "y"}, now); err == nil {
+	if _, err := NewEvent("bad", TopicTodoCreated, AggregateTodo, "id", map[string]string{"x": "y"}, now); err == nil {
 		t.Fatal("NewEvent() accepted invalid event ID")
 	}
-	if _, err := NewEvent(eventID, &workspaceID, "", AggregateTodo, "id", map[string]string{"x": "y"}, now); err == nil {
+	if _, err := NewEvent(eventID, "", AggregateTodo, "id", map[string]string{"x": "y"}, now); err == nil {
 		t.Fatal("NewEvent() accepted empty topic")
 	}
-	if _, err := NewEvent(eventID, &workspaceID, TopicTodoCreated, AggregateTodo, "id", func() {}, now); err == nil {
+	if _, err := NewEvent(eventID, TopicTodoCreated, AggregateTodo, "id", func() {}, now); err == nil {
 		t.Fatal("NewEvent() accepted non-JSON payload")
 	}
 }

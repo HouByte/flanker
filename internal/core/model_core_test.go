@@ -48,13 +48,11 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	t.Cleanup(func() {
 		_ = local.Shutdown(ctx)
 	})
-	workspaceID := local.Principal().WorkspaceID()
 
 	catalogResponse := invokeRaw(t, local, gateway.Request{
-		RequestID:   "req_model_catalog",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.catalog.get",
-		Input:       json.RawMessage(`{}`),
+		RequestID:  "req_model_catalog",
+		Capability: "model.catalog.get",
+		Input:      json.RawMessage(`{}`),
 	})
 	var catalog struct {
 		Groups    []string `json:"groups"`
@@ -73,10 +71,9 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	}
 
 	createResponse := invokeRaw(t, local, gateway.Request{
-		RequestID:   "req_model_create",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.connection.create",
-		Input:       json.RawMessage(`{"provider_key":"kimi","variant_key":"cn","api_key":"sk-local-test-value"}`),
+		RequestID:  "req_model_create",
+		Capability: "model.connection.create",
+		Input:      json.RawMessage(`{"provider_key":"kimi","variant_key":"cn","api_key":"sk-local-test-value"}`),
 	})
 	var created modelConnectionPayload
 	if err := json.Unmarshal(createResponse.Data, &created); err != nil {
@@ -87,10 +84,9 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	}
 
 	settingsResponse := invokeRaw(t, local, gateway.Request{
-		RequestID:   "req_model_settings",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.settings.get",
-		Input:       json.RawMessage(`{}`),
+		RequestID:  "req_model_settings",
+		Capability: "model.settings.get",
+		Input:      json.RawMessage(`{}`),
 	})
 	var settings modelSettingsPayload
 	if err := json.Unmarshal(settingsResponse.Data, &settings); err != nil {
@@ -104,10 +100,9 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	}
 
 	modelsResponse := invokeRaw(t, local, gateway.Request{
-		RequestID:   "req_model_models",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.connection.update_models",
-		Input:       json.RawMessage(`{"connection_id":"` + created.ID + `","expected_revision":1,"models":[{"remote_model_id":"kimi-k3.2"}]}`),
+		RequestID:  "req_model_models",
+		Capability: "model.connection.update_models",
+		Input:      json.RawMessage(`{"connection_id":"` + created.ID + `","expected_revision":1,"models":[{"remote_model_id":"kimi-k3.2"}]}`),
 	})
 	var bindings struct {
 		Items []struct {
@@ -123,10 +118,9 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	}
 
 	verifyResponse := invokeRaw(t, local, gateway.Request{
-		RequestID:   "req_model_verify",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.binding.verify",
-		Input:       json.RawMessage(`{"connection_id":"` + created.ID + `","model_binding_id":"` + bindings.Items[0].ID + `"}`),
+		RequestID:  "req_model_verify",
+		Capability: "model.binding.verify",
+		Input:      json.RawMessage(`{"connection_id":"` + created.ID + `","model_binding_id":"` + bindings.Items[0].ID + `"}`),
 	})
 	var verified struct {
 		Connection struct {
@@ -144,10 +138,9 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	}
 
 	slotResponse := invokeRaw(t, local, gateway.Request{
-		RequestID:   "req_model_slot",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.slot.set",
-		Input:       json.RawMessage(`{"slot_key":"assistant","connection_id":"` + created.ID + `","model_binding_id":"` + bindings.Items[0].ID + `"}`),
+		RequestID:  "req_model_slot",
+		Capability: "model.slot.set",
+		Input:      json.RawMessage(`{"slot_key":"assistant","connection_id":"` + created.ID + `","model_binding_id":"` + bindings.Items[0].ID + `"}`),
 	})
 	var slot struct {
 		SlotKey     string  `json:"slot_key"`
@@ -159,7 +152,7 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 	if slot.SlotKey != "assistant" || slot.DisplayName == nil {
 		t.Fatalf("slot = %+v, want the assistant model", slot)
 	}
-	runtimeModel, err := local.ModelRuntime().ChatModelForSlot(ctx, workspaceID, model.SlotAssistant)
+	runtimeModel, err := local.ModelRuntime().ChatModelForSlot(ctx, model.SlotAssistant)
 	if err != nil {
 		t.Fatalf("ChatModelForSlot() error = %v", err)
 	}
@@ -175,10 +168,9 @@ func TestCoreServesModelCapabilitiesWithoutNetworkAccess(t *testing.T) {
 		t.Fatalf("marshal remove input: %v", err)
 	}
 	removeResponse := local.InvokeJSON(ctx, mustEncode(t, gateway.Request{
-		RequestID:   "req_model_remove",
-		WorkspaceID: workspaceID.String(),
-		Capability:  "model.connection.remove",
-		Input:       removeInput,
+		RequestID:  "req_model_remove",
+		Capability: "model.connection.remove",
+		Input:      removeInput,
 	}), "req_model_remove")
 	if removeResponse.Error == nil {
 		t.Fatal("remove(referenced connection) error = nil, want a slot protection error")

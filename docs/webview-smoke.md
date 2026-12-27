@@ -65,7 +65,7 @@ Windows 使用 `build/bin/flanker.exe`。`FLANKER_WEBVIEW_SMOKE_TIMEOUT` 接受�
 21. `settings_pane_escape`：390px 窄屏下设置分类栏以覆盖层打开，`Esc` 关闭面板并移除遮罩。
 22. `preferences_restored`：脚本开始前保存 `flanker.workbench.preferences.v1` 原始值，结束或失败后恢复并校验。
 
-测试用临时数据目录可能包含新建 Todo，但不会写入生产 Workspace。
+测试用临时数据目录可能包含新建 Todo，但不会写入生产数据目录。
 
 ## CI 与诊断
 

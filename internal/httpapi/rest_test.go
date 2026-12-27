@@ -57,14 +57,17 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 		t.Fatalf("session status = %d, body = %s", status, body)
 	}
 	var sessionData struct {
-		Workspace struct {
+		User struct {
 			ID string `json:"id"`
-		} `json:"workspace"`
+		} `json:"user"`
 		Scopes []string `json:"scopes"`
 	}
 	decodeDataEnvelope(t, body, &sessionData)
-	if sessionData.Workspace.ID != h.workspaceID.String() || len(sessionData.Scopes) != 8 {
+	if sessionData.User.ID == "" || len(sessionData.Scopes) != 8 {
 		t.Fatalf("session data = %+v", sessionData)
+	}
+	if strings.Contains(string(body), "\"role\"") {
+		t.Fatalf("session payload must not expose role: %s", body)
 	}
 
 	preflightHeaders := map[string]string{
@@ -109,23 +112,23 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 
 func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	h := newTestHarness(t)
-	workspaceBase := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
-	workspacePath := workspaceBase + "/todos"
+	base := "/flanker/api/v1"
+	todoPath := base + "/todos"
 	jsonHeaders := map[string]string{"Content-Type": "application/json; charset=utf-8"}
 
 	oversized := `{"title":"` + strings.Repeat("a", 5000) + `"}`
-	status, _, body := h.request(http.MethodPost, workspacePath, fullToken, map[string]string{
+	status, _, body := h.request(http.MethodPost, todoPath, fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "oversized",
 	}, oversized)
 	if status != http.StatusRequestEntityTooLarge || decodeProblem(t, body)["code"] != "request_too_large" {
 		t.Fatalf("oversized body status = %d, body = %s", status, body)
 	}
 
-	status, _, body = h.request(http.MethodPost, workspacePath, fullToken, jsonHeaders, map[string]any{"title": "Missing key"})
+	status, _, body = h.request(http.MethodPost, todoPath, fullToken, jsonHeaders, map[string]any{"title": "Missing key"})
 	if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "idempotency_key_required" {
 		t.Fatalf("missing idempotency status = %d, body = %s", status, body)
 	}
-	status, _, body = h.request(http.MethodPost, workspacePath, limitedToken, jsonHeaders, map[string]any{"title": "Denied"})
+	status, _, body = h.request(http.MethodPost, todoPath, limitedToken, jsonHeaders, map[string]any{"title": "Denied"})
 	if status != http.StatusForbidden || decodeProblem(t, body)["code"] != "permission_denied" {
 		t.Fatalf("limited create status = %d, body = %s", status, body)
 	}
@@ -134,11 +137,11 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 		"Content-Type":    "application/json; charset=utf-8",
 		"Idempotency-Key": "todo-create-key-1",
 	}
-	status, headers, body := h.request(http.MethodPost, workspacePath, fullToken, createHeaders, map[string]any{"title": "First Todo", "note": "initial"})
+	status, headers, body := h.request(http.MethodPost, todoPath, fullToken, createHeaders, map[string]any{"title": "First Todo", "note": "initial"})
 	if status != http.StatusCreated {
 		t.Fatalf("create status = %d, body = %s", status, body)
 	}
-	if headers.Get("ETag") != `"rev-1"` || !strings.HasPrefix(headers.Get("Location"), workspaceBase+"/todos/") {
+	if headers.Get("ETag") != `"rev-1"` || !strings.HasPrefix(headers.Get("Location"), base+"/todos/") {
 		t.Fatalf("create headers = %v", headers)
 	}
 	var created todo.TodoDTO
@@ -147,7 +150,7 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 		t.Fatalf("created Todo = %+v", created)
 	}
 	firstBody := append([]byte(nil), body...)
-	status, headers, body = h.request(http.MethodPost, workspacePath, fullToken, createHeaders, map[string]any{"title": "First Todo", "note": "initial"})
+	status, headers, body = h.request(http.MethodPost, todoPath, fullToken, createHeaders, map[string]any{"title": "First Todo", "note": "initial"})
 	if status != http.StatusCreated || headers.Get("ETag") != `"rev-1"` {
 		t.Fatalf("idempotent replay status = %d, headers = %v, body = %s", status, headers, body)
 	}
@@ -160,21 +163,21 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 		t.Fatalf("first body missing created ID")
 	}
 
-	status, _, body = h.request(http.MethodPost, workspacePath, fullToken, createHeaders, map[string]any{"title": "Different title"})
+	status, _, body = h.request(http.MethodPost, todoPath, fullToken, createHeaders, map[string]any{"title": "Different title"})
 	if status != http.StatusConflict || decodeProblem(t, body)["code"] != "idempotency_conflict" {
 		t.Fatalf("idempotency conflict status = %d, body = %s", status, body)
 	}
 
 	time.Sleep(2 * time.Millisecond)
 	secondHeaders := map[string]string{"Content-Type": "application/json", "Idempotency-Key": "todo-create-key-2"}
-	status, _, body = h.request(http.MethodPost, workspacePath, fullToken, secondHeaders, map[string]any{"title": "Second Todo"})
+	status, _, body = h.request(http.MethodPost, todoPath, fullToken, secondHeaders, map[string]any{"title": "Second Todo"})
 	if status != http.StatusCreated {
 		t.Fatalf("second create status = %d, body = %s", status, body)
 	}
 	var second todo.TodoDTO
 	decodeDataEnvelope(t, body, &second)
 
-	status, _, body = h.request(http.MethodGet, workspacePath+"?status=open&limit=1", fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, todoPath+"?status=open&limit=1", fullToken, nil, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list status = %d, body = %s", status, body)
 	}
@@ -183,7 +186,7 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	if len(page.Items) != 1 || !page.HasMore || page.NextCursor == nil {
 		t.Fatalf("first page = %+v", page)
 	}
-	status, _, body = h.request(http.MethodGet, workspacePath+"?status=open&limit=1&cursor="+*page.NextCursor, fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, todoPath+"?status=open&limit=1&cursor="+*page.NextCursor, fullToken, nil, nil)
 	if status != http.StatusOK {
 		t.Fatalf("second page status = %d, body = %s", status, body)
 	}
@@ -193,45 +196,27 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 		t.Fatalf("second page = %+v", page2)
 	}
 
-	status, _, body = h.request(http.MethodGet, workspacePath+"?statuses=open", fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, todoPath+"?statuses=open", fullToken, nil, nil)
 	if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
 		t.Fatalf("unknown query status = %d, body = %s", status, body)
 	}
-	status, _, body = h.request(http.MethodGet, workspacePath+"?limit=1&limit=2", fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, todoPath+"?limit=1&limit=2", fullToken, nil, nil)
 	if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
 		t.Fatalf("repeated scalar query status = %d, body = %s", status, body)
 	}
 	for _, query := range []string{"limit=0", "limit=-1", "limit=201", "limit="} {
-		status, _, body = h.request(http.MethodGet, workspacePath+"?"+query, fullToken, nil, nil)
+		status, _, body = h.request(http.MethodGet, todoPath+"?"+query, fullToken, nil, nil)
 		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
 			t.Fatalf("invalid explicit query %q status = %d, body = %s", query, status, body)
 		}
 	}
-	status, _, body = h.request(http.MethodGet, workspacePath+"?limit=200", fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, todoPath+"?limit=200", fullToken, nil, nil)
 	if status != http.StatusOK {
 		t.Fatalf("maximum limit status = %d, body = %s", status, body)
 	}
 
-	itemPath := workspaceBase + "/todos/" + created.ID
-	for _, shortCase := range []struct {
-		method string
-		path   string
-	}{
-		{http.MethodGet, "/flanker/api/v1/todos"},
-		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID},
-		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID + "/tags"},
-		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID + "/links"},
-		{http.MethodGet, "/flanker/api/v1/todos/" + created.ID + "/activities"},
-		{http.MethodPost, "/flanker/api/v1/todos/" + created.ID + "/reopen"},
-		{http.MethodGet, "/flanker/api/v1/tags"},
-		{http.MethodPatch, "/flanker/api/v1/tags/" + created.ID},
-		{http.MethodPost, "/flanker/api/v1/tag-merges"},
-	} {
-		status, _, body = h.request(shortCase.method, shortCase.path, fullToken, jsonHeaders, map[string]any{})
-		if status != http.StatusNotFound {
-			t.Fatalf("short non-workspace path %s %s status = %d, body = %s", shortCase.method, shortCase.path, status, body)
-		}
-	}
+	itemPath := base + "/todos/" + created.ID
+
 	status, headers, body = h.request(http.MethodGet, itemPath, fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-1"` {
 		t.Fatalf("get status = %d, headers = %v, body = %s", status, headers, body)
@@ -240,17 +225,9 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate unknown ID: %v", err)
 	}
-	status, _, body = h.request(http.MethodGet, workspaceBase+"/todos/"+unknownID.String(), fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, base+"/todos/"+unknownID.String(), fullToken, nil, nil)
 	if status != http.StatusNotFound || decodeProblem(t, body)["code"] != "not_found" {
 		t.Fatalf("missing Todo status = %d, body = %s", status, body)
-	}
-	otherWorkspace, err := platform.NewULIDGenerator().NewID()
-	if err != nil {
-		t.Fatalf("generate workspace ID: %v", err)
-	}
-	status, _, body = h.request(http.MethodGet, "/flanker/api/v1/workspaces/"+otherWorkspace.String()+"/todos", fullToken, nil, nil)
-	if status != http.StatusNotFound || decodeProblem(t, body)["code"] != "workspace_not_found" {
-		t.Fatalf("cross-workspace status = %d, body = %s", status, body)
 	}
 
 	status, _, body = h.request(http.MethodPatch, itemPath, fullToken, jsonHeaders, map[string]any{"title": "No precondition"})
@@ -319,15 +296,15 @@ func TestRESTTodoLifecycleConcurrencyAndValidation(t *testing.T) {
 
 func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	h := newTestHarness(t)
-	workspaceBase := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+	base := "/flanker/api/v1"
 	for _, query := range []string{"limit=0", "limit=201"} {
-		status, _, body := h.request(http.MethodGet, workspaceBase+"/tags?"+query, fullToken, nil, nil)
+		status, _, body := h.request(http.MethodGet, base+"/tags?"+query, fullToken, nil, nil)
 		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
 			t.Fatalf("invalid tag limit %q status = %d, body = %s", query, status, body)
 		}
 	}
 
-	status, headers, body := h.request(http.MethodPost, workspaceBase+"/tags", fullToken, map[string]string{
+	status, headers, body := h.request(http.MethodPost, base+"/tags", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "tag-create-1",
 	}, map[string]any{"name": "Alpha"})
 	if status != http.StatusCreated || headers.Get("ETag") != `"rev-1"` {
@@ -335,10 +312,10 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	}
 	var alpha todo.TagDTO
 	decodeDataEnvelope(t, body, &alpha)
-	if !strings.HasPrefix(headers.Get("Location"), workspaceBase+"/tags/") {
+	if !strings.HasPrefix(headers.Get("Location"), base+"/tags/") {
 		t.Fatalf("tag Location = %q", headers.Get("Location"))
 	}
-	status, _, body = h.request(http.MethodPost, workspaceBase+"/tags", fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPost, base+"/tags", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "tag-create-2",
 	}, map[string]any{"name": "Beta"})
 	if status != http.StatusCreated {
@@ -347,14 +324,14 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	var beta todo.TagDTO
 	decodeDataEnvelope(t, body, &beta)
 
-	status, _, body = h.request(http.MethodPost, workspaceBase+"/tags", fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPost, base+"/tags", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "tag-create-too-long",
 	}, map[string]any{"name": strings.Repeat("x", 25)})
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("overlong tag status = %d, body = %s", status, body)
 	}
 
-	status, headers, body = h.request(http.MethodGet, workspaceBase+"/tags?limit=200", fullToken, nil, nil)
+	status, headers, body = h.request(http.MethodGet, base+"/tags?limit=200", fullToken, nil, nil)
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-3"` {
 		t.Fatalf("list tags before reorder status = %d, headers = %v, body = %s", status, headers, body)
 	}
@@ -366,7 +343,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	reorderHeaders := map[string]string{
 		"Content-Type": "application/json", "If-Match": headers.Get("ETag"), "Idempotency-Key": "tags-reorder-1",
 	}
-	status, headers, body = h.request(http.MethodPut, workspaceBase+"/tags/order", fullToken, reorderHeaders, map[string]any{
+	status, headers, body = h.request(http.MethodPut, base+"/tags/order", fullToken, reorderHeaders, map[string]any{
 		"tag_ids": []string{beta.ID, alpha.ID},
 	})
 	if status != http.StatusOK || headers.Get("ETag") != `"rev-4"` {
@@ -377,7 +354,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	if reordered.Revision != 4 || len(reordered.Items) != 2 || reordered.Items[0].ID != beta.ID || reordered.Items[1].ID != alpha.ID {
 		t.Fatalf("reordered tags = %+v", reordered)
 	}
-	status, _, body = h.request(http.MethodPut, workspaceBase+"/tags/order", fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPut, base+"/tags/order", fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-3"`, "Idempotency-Key": "tags-reorder-2",
 	}, map[string]any{
 		"tag_ids": []string{alpha.ID, beta.ID},
@@ -386,7 +363,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("stale reorder tags status = %d, body = %s", status, body)
 	}
 
-	status, _, body = h.request(http.MethodGet, workspaceBase+"/tags?q=alp&limit=10", fullToken, nil, nil)
+	status, _, body = h.request(http.MethodGet, base+"/tags?q=alp&limit=10", fullToken, nil, nil)
 	if status != http.StatusOK {
 		t.Fatalf("list tags status = %d, body = %s", status, body)
 	}
@@ -396,7 +373,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("tag list = %+v", tagList)
 	}
 
-	status, _, body = h.request(http.MethodPost, workspaceBase+"/todos", fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPost, base+"/todos", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "todo-for-tags",
 	}, map[string]any{"title": "Tagged Todo"})
 	if status != http.StatusCreated {
@@ -404,7 +381,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 	}
 	var item todo.TodoDTO
 	decodeDataEnvelope(t, body, &item)
-	itemPath := workspaceBase + "/todos/" + item.ID
+	itemPath := base + "/todos/" + item.ID
 	for _, query := range []string{"limit=0", "limit=201"} {
 		status, _, body := h.request(http.MethodGet, itemPath+"/activities?"+query, fullToken, nil, nil)
 		if status != http.StatusBadRequest || decodeProblem(t, body)["code"] != "invalid_query" {
@@ -444,7 +421,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("repeat remove status = %d, headers = %v", status, headers)
 	}
 
-	status, _, body = h.request(http.MethodPatch, workspaceBase+"/tags/"+alpha.ID, fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPatch, base+"/tags/"+alpha.ID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": `"rev-1"`,
 	}, map[string]any{"name": "Renamed"})
 	if status != http.StatusOK {
@@ -456,7 +433,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("renamed tag = %+v", renamed)
 	}
 
-	status, _, body = h.request(http.MethodPost, workspaceBase+"/tag-merges", fullToken, map[string]string{
+	status, _, body = h.request(http.MethodPost, base+"/tag-merges", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "merge-tags-1",
 	}, map[string]any{
 		"source_ids":       []string{beta.ID},
@@ -540,7 +517,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 		t.Fatalf("reopened Todo = %+v", reopened)
 	}
 
-	status, _, body = h.request(http.MethodDelete, workspaceBase+"/tags/"+alpha.ID, fullToken, map[string]string{"If-Match": `"rev-2"`}, nil)
+	status, _, body = h.request(http.MethodDelete, base+"/tags/"+alpha.ID, fullToken, map[string]string{"If-Match": `"rev-2"`}, nil)
 	if status != http.StatusNoContent || len(body) != 0 {
 		t.Fatalf("delete tag status = %d, body = %s", status, body)
 	}
@@ -548,7 +525,7 @@ func TestRESTTagsActivitiesAndReopen(t *testing.T) {
 
 func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
 	h := newTestHarness(t)
-	workspaceBase := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+	base := "/flanker/api/v1"
 	nonNullable := []string{
 		"title", "status", "priority", "due_kind", "due_day", "due_at_ms",
 		"remind_at_ms", "owner_user_id", "tag_names", "source_type", "source_id",
@@ -564,7 +541,7 @@ func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
 			"Content-Type":    "application/json",
 			"Idempotency-Key": fmt.Sprintf("null-field-%d", index),
 		}
-		status, _, responseBody := h.request(http.MethodPost, workspaceBase+"/todos", fullToken, headers, body)
+		status, _, responseBody := h.request(http.MethodPost, base+"/todos", fullToken, headers, body)
 		if status != http.StatusUnprocessableEntity {
 			t.Fatalf("null %s status = %d, body = %s", field, status, responseBody)
 		}
@@ -579,7 +556,7 @@ func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
 			t.Fatalf("marshal Wails null %s: %v", field, err)
 		}
 		response := invokeCoreEnvelope(t, h, gateway.Request{
-			RequestID: fmt.Sprintf("req_null_%d", index), WorkspaceID: h.workspaceID.String(),
+			RequestID:  fmt.Sprintf("req_null_%d", index),
 			Capability: todo.CapabilityTodoCreate, Input: encoded,
 			IdempotencyKey: fmt.Sprintf("wails-null-field-%d", index),
 		})
@@ -588,7 +565,7 @@ func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
 		}
 	}
 
-	status, _, responseBody := h.request(http.MethodPost, workspaceBase+"/todos", fullToken, map[string]string{
+	status, _, responseBody := h.request(http.MethodPost, base+"/todos", fullToken, map[string]string{
 		"Content-Type": "application/json", "Idempotency-Key": "nullable-create",
 	}, map[string]any{
 		"title": "Nullable fields", "note": nil, "next_action": nil,
@@ -604,7 +581,7 @@ func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
 	}
 
 	wailsExisting := invokeCoreEnvelope(t, h, gateway.Request{
-		RequestID: "req_wails_existing_create", WorkspaceID: h.workspaceID.String(),
+		RequestID:  "req_wails_existing_create",
 		Capability: todo.CapabilityTodoCreate, Input: json.RawMessage(`{"title":"Wails existing path"}`),
 		IdempotencyKey: "wails-existing-create",
 	})
@@ -612,7 +589,7 @@ func TestRESTCreateStrictNullabilityAndWailsCompatibility(t *testing.T) {
 		t.Fatalf("Wails title-only create error = %+v", wailsExisting.Error)
 	}
 	wailsUnknown := invokeCoreEnvelope(t, h, gateway.Request{
-		RequestID: "req_wails_unknown_field", WorkspaceID: h.workspaceID.String(),
+		RequestID:  "req_wails_unknown_field",
 		Capability: todo.CapabilityTodoCreate, Input: json.RawMessage(`{"title":"Unknown field","bogus":true}`),
 		IdempotencyKey: "wails-unknown-create",
 	})
@@ -634,7 +611,7 @@ func firstProblemError(problem map[string]any) (string, string) {
 
 func TestRESTTagCategoriesColorAndCustomStatusLabels(t *testing.T) {
 	h := newTestHarness(t)
-	base := "/flanker/api/v1/workspaces/" + h.workspaceID.String()
+	base := "/flanker/api/v1"
 
 	status, _, body := h.request(http.MethodPost, base+"/todo-statuses", fullToken,
 		map[string]string{"Content-Type": "application/json; charset=utf-8"}, map[string]any{

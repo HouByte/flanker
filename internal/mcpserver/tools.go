@@ -189,7 +189,6 @@ func (s toolSpec) tool() *mcp.Tool {
 				"conditional_scopes": conditionalScopes,
 				"idempotency":        string(s.Descriptor.Idempotency),
 				"mutating":           s.Descriptor.Mutating,
-				"workspace_scoped":   s.Descriptor.WorkspaceScoped,
 				"emitted_events":     emitted,
 				"allowed_actors":     allowedActors,
 				"output_schema":      s.Descriptor.OutputSchema,
@@ -231,7 +230,6 @@ func (s *Server) handleToolCall(
 		}
 	}
 
-	workspaceID := grant.Principal.WorkspaceID()
 	clientID := mcpActorID(grant, req.ClientInfo())
 	idempotencyKey := ""
 	if rawKey, exists := raw["idempotency_key"]; exists {
@@ -259,7 +257,7 @@ func (s *Server) handleToolCall(
 		}), nil
 	}
 
-	response := s.invoke(ctx, grant, clientID, spec.Capability, workspaceID.String(), encoded, idempotencyKey)
+	response := s.invoke(ctx, grant, clientID, spec.Capability, encoded, idempotencyKey)
 	if response.Error != nil {
 		return toolErrorResult(*response.Error), nil
 	}

@@ -29,26 +29,20 @@ func (c *mutableClock) Advance(delta time.Duration) {
 }
 
 type fakeOutboxSource struct {
-	mu               sync.Mutex
-	events           []outbox.Event
-	published        []platform.ID
-	pendingWorkspace platform.ID
-	markedWorkspace  platform.ID
+	mu        sync.Mutex
+	events    []outbox.Event
+	published []platform.ID
 }
 
-func (s *fakeOutboxSource) Pending(_ context.Context, workspaceID platform.ID, _ time.Time, _ int) ([]outbox.Event, error) {
+func (s *fakeOutboxSource) Pending(_ context.Context, _ time.Time, _ int) ([]outbox.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pendingWorkspace = workspaceID
 	published := make(map[platform.ID]struct{}, len(s.published))
 	for _, id := range s.published {
 		published[id] = struct{}{}
 	}
 	result := make([]outbox.Event, 0, len(s.events))
 	for _, event := range s.events {
-		if event.WorkspaceID == nil || *event.WorkspaceID != workspaceID {
-			continue
-		}
 		if _, done := published[event.ID]; !done {
 			result = append(result, event)
 		}
@@ -56,10 +50,9 @@ func (s *fakeOutboxSource) Pending(_ context.Context, workspaceID platform.ID, _
 	return result, nil
 }
 
-func (s *fakeOutboxSource) MarkPublished(_ context.Context, workspaceID platform.ID, ids []platform.ID, _ time.Time) error {
+func (s *fakeOutboxSource) MarkPublished(_ context.Context, ids []platform.ID, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.markedWorkspace = workspaceID
 	s.published = append(s.published, ids...)
 	return nil
 }
@@ -89,17 +82,16 @@ func (s *fakeSink) snapshot() []Batch {
 
 func TestDispatcherMergesBeforePublishingAndRetriesSinkFailure(t *testing.T) {
 	ids := testIDSequence(t, 8)
-	workspaceID := ids[0]
 	todoID := ids[1]
 	base := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
 	clock := &mutableClock{now: base}
-	firstEvent := testTodoEvent(t, ids[2], workspaceID, todoID, outbox.TopicTodoUpdated, 2, base)
+	firstEvent := testTodoEvent(t, ids[2], todoID, outbox.TopicTodoUpdated, 2, base)
 	firstEvent.Sequence = 1
-	secondEvent := testTodoEvent(t, ids[3], workspaceID, todoID, outbox.TopicTodoCompleted, 3, base)
+	secondEvent := testTodoEvent(t, ids[3], todoID, outbox.TopicTodoCompleted, 3, base)
 	secondEvent.Sequence = 2
 	source := &fakeOutboxSource{events: []outbox.Event{firstEvent, secondEvent}}
 	sink := &fakeSink{}
-	dispatcher, err := NewDispatcher(source, NewMerger(40*time.Millisecond), sink, DispatchConfig{WorkspaceID: workspaceID, Clock: clock})
+	dispatcher, err := NewDispatcher(source, NewMerger(40*time.Millisecond), sink, DispatchConfig{Clock: clock})
 	if err != nil {
 		t.Fatalf("NewDispatcher() error = %v", err)
 	}
@@ -142,9 +134,6 @@ func TestDispatcherMergesBeforePublishingAndRetriesSinkFailure(t *testing.T) {
 	if len(source.published) != 2 {
 		t.Fatalf("published event IDs = %v, want 2", source.published)
 	}
-	if source.pendingWorkspace != workspaceID || source.markedWorkspace != workspaceID {
-		t.Fatalf("dispatcher workspace calls = pending:%s marked:%s, want %s", source.pendingWorkspace, source.markedWorkspace, workspaceID)
-	}
 	if err := dispatcher.DispatchOnce(context.Background()); err != nil {
 		t.Fatalf("DispatchOnce(after publish) error = %v", err)
 	}
@@ -156,7 +145,7 @@ func TestDispatcherMergesBeforePublishingAndRetriesSinkFailure(t *testing.T) {
 func TestDispatcherRunStopsCleanlyOnContextCancellation(t *testing.T) {
 	clock := &mutableClock{now: time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)}
 	dispatcher, err := NewDispatcher(&fakeOutboxSource{}, NewMerger(40*time.Millisecond), &fakeSink{}, DispatchConfig{
-		WorkspaceID: platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAV"), Clock: clock, PollInterval: 5 * time.Millisecond,
+		Clock: clock, PollInterval: 5 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewDispatcher() error = %v", err)

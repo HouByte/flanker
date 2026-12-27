@@ -13,10 +13,8 @@ const (
 	CodeInvalidRequest = "invalid_request"
 	// CodeUnauthenticated identifies a missing or inactive principal.
 	CodeUnauthenticated = "unauthenticated"
-	// CodePermissionDenied identifies a missing Scope or denied workspace capability.
+	// CodePermissionDenied identifies a missing Scope or denied capability.
 	CodePermissionDenied = "permission_denied"
-	// CodeWorkspaceNotFound hides cross-workspace access and missing workspaces alike.
-	CodeWorkspaceNotFound = "workspace_not_found"
 	// CodeCapabilityNotFound identifies an unknown capability name.
 	CodeCapabilityNotFound = "capability_not_found"
 	// CodeActorNotAllowed identifies a caller type forbidden for a capability.
@@ -31,7 +29,7 @@ const (
 	CodeIdempotencyConflict = "idempotency_conflict"
 	// CodeValidationFailed identifies invalid capability input or domain state.
 	CodeValidationFailed = "validation_failed"
-	// CodeNotFound identifies a missing or cross-workspace target without leaking existence.
+	// CodeNotFound identifies a missing target without leaking existence.
 	CodeNotFound = "not_found"
 	// CodeRevisionConflict identifies a stale expected revision.
 	CodeRevisionConflict = "revision_conflict"

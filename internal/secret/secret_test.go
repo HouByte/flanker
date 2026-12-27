@@ -9,17 +9,15 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-const testWorkspace = platform.ID("01J0000000000000000000000A")
-
 func TestMemoryStoreRoundTrip(t *testing.T) {
 	store := NewMemoryStore()
 	ctx := context.Background()
-	ref, err := store.Put(ctx, testWorkspace, "secret-value")
+	ref, err := store.Put(ctx, "secret-value")
 	if err != nil {
 		t.Fatalf("Put() error = %v", err)
 	}
-	if !strings.HasPrefix(ref, "secret:"+testWorkspace.String()+":") {
-		t.Fatalf("reference = %q, want a workspace-scoped opaque reference", ref)
+	if !strings.HasPrefix(ref, "secret:") {
+		t.Fatalf("reference = %q, want an opaque reference", ref)
 	}
 	if strings.Contains(ref, "secret-value") {
 		t.Fatal("reference must not contain the credential value")
@@ -82,7 +80,7 @@ func TestKeyringStoreRoundTripAndUnavailableFailure(t *testing.T) {
 	backend := &fakeKeyring{}
 	store := newKeyringStore("FlankerTest", backend)
 	ctx := context.Background()
-	ref, err := store.Put(ctx, testWorkspace, "keyring-value")
+	ref, err := store.Put(ctx, "keyring-value")
 	if err != nil {
 		t.Fatalf("Put() error = %v", err)
 	}
@@ -95,7 +93,7 @@ func TestKeyringStoreRoundTripAndUnavailableFailure(t *testing.T) {
 	}
 
 	unavailable := newKeyringStore("FlankerTest", &fakeKeyring{fail: errors.New("locked")})
-	if _, err := unavailable.Put(ctx, testWorkspace, "value"); err == nil {
+	if _, err := unavailable.Put(ctx, "value"); err == nil {
 		t.Fatal("Put() error = nil, want explicit keyring unavailability")
 	} else {
 		var validation *platform.ValidationError

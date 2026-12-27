@@ -15,7 +15,6 @@ import (
 
 type sseEvent struct {
 	ID            string          `json:"id"`
-	WorkspaceID   string          `json:"workspace_id"`
 	Sequence      int64           `json:"sequence"`
 	Topic         string          `json:"topic"`
 	AggregateType string          `json:"aggregate_type"`
@@ -24,7 +23,7 @@ type sseEvent struct {
 	OccurredAtMs  int64           `json:"occurred_at_ms"`
 }
 
-func (s *Server) handleEvents(route routeContext, workspaceID platform.ID) {
+func (s *Server) handleEvents(route routeContext) {
 	if _, err := parseQuery(route.req, nil); err != nil {
 		writeRequestError(route.resp, route.req, route.requestID, err)
 		return
@@ -46,7 +45,7 @@ func (s *Server) handleEvents(route routeContext, workspaceID platform.ID) {
 	var cursor int64
 	switch len(lastEventValues) {
 	case 0:
-		latest, err := s.events.LatestSequence(route.req.Context(), workspaceID)
+		latest, err := s.events.LatestSequence(route.req.Context())
 		if err != nil {
 			s.logSSEError(route, "load latest event sequence", err)
 			s.writeInternal(route)
@@ -60,7 +59,7 @@ func (s *Server) handleEvents(route routeContext, workspaceID platform.ID) {
 			writeEventCursorProblem(route)
 			return
 		}
-		exists, err := s.events.SequenceExists(route.req.Context(), workspaceID, parsed)
+		exists, err := s.events.SequenceExists(route.req.Context(), parsed)
 		if err != nil {
 			s.logSSEError(route, "verify last event ID", err)
 			s.writeInternal(route)
@@ -93,7 +92,7 @@ func (s *Server) handleEvents(route routeContext, workspaceID platform.ID) {
 	defer keepAliveTimer.Stop()
 
 	for {
-		events, err := s.events.ListEventsAfter(ctx, workspaceID, cursor, defaultSSEBatchSize)
+		events, err := s.events.ListEventsAfter(ctx, cursor, defaultSSEBatchSize)
 		if err != nil {
 			s.logSSEError(route, "read outbox events", err)
 			return
@@ -130,9 +129,6 @@ func writeSSEEvent(w http.ResponseWriter, event outbox.Event) error {
 		AggregateType: event.AggregateType, AggregateID: event.AggregateID,
 		Payload:      append(json.RawMessage(nil), event.Payload...),
 		OccurredAtMs: platform.UnixMillis(event.OccurredAt),
-	}
-	if event.WorkspaceID != nil {
-		payload.WorkspaceID = event.WorkspaceID.String()
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -176,7 +172,7 @@ func acceptsEventStream(r *http.Request) bool {
 func writeEventCursorProblem(route routeContext) {
 	writeProblem(route.resp, route.req, route.requestID, problemSpec{
 		status: http.StatusBadRequest, code: gateway.CodeInvalidCursor,
-		title: "Invalid event cursor", detail: "Last-Event-ID must identify a committed event in this workspace",
+		title: "Invalid event cursor", detail: "Last-Event-ID must identify a committed event",
 		field: "Last-Event-ID", fieldCode: "invalid_cursor",
 	})
 }
@@ -185,5 +181,5 @@ func (s *Server) logSSEError(route routeContext, message string, err error) {
 	if s.logger == nil {
 		return
 	}
-	s.logger.Error(message, "request_id", route.requestID, "workspace_id", route.workspace.String(), "error", err)
+	s.logger.Error(message, "request_id", route.requestID, "error", err)
 }

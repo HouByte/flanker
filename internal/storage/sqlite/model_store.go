@@ -13,19 +13,19 @@ import (
 )
 
 const modelConnectionColumns = `
-	id, workspace_id, provider_key, variant_key, name, name_key, name_locked,
+	id, provider_key, variant_key, name, name_key, name_locked,
 	endpoint_url, credential_ref, auth_type, extra_headers_json, enabled, verify_status,
 	last_verified_at_ms, last_error_code, revision, created_at_ms, updated_at_ms, deleted_at_ms`
 
 const modelBindingColumns = `
-	id, workspace_id, connection_id, remote_model_id, display_name, alias,
+	id, connection_id, remote_model_id, display_name, alias,
 	native_formats_json, recommended_format, upstream_format, resolved_base_url,
 	capabilities_json, supports_tools, supports_stream, supports_vision, context_window,
 	max_output_tokens, verify_status, last_verified_at_ms, revision, created_at_ms,
 	updated_at_ms, deleted_at_ms`
 
 const modelVerificationColumns = `
-	id, workspace_id, connection_id, binding_id, upstream_format, status, error_code,
+	id, connection_id, binding_id, upstream_format, status, error_code,
 	latency_ms, checks_json, checked_at_ms, revision`
 
 // ModelStore persists model connections, bindings, verification state, and usage slots.
@@ -39,13 +39,10 @@ func NewModelStore(db *DB, ids platform.Generator) *ModelStore {
 	return &ModelStore{db: db, ids: ids}
 }
 
-// ListConnections returns the active connections of one workspace.
-func (s *ModelStore) ListConnections(ctx context.Context, workspaceID platform.ID) ([]model.Connection, error) {
+// ListConnections returns all active model connections.
+func (s *ModelStore) ListConnections(ctx context.Context) ([]model.Connection, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	var result []model.Connection
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
@@ -53,9 +50,8 @@ func (s *ModelStore) ListConnections(ctx context.Context, workspaceID platform.I
 			ctx,
 			`SELECT `+modelConnectionColumns+`
 			 FROM model_connections
-			 WHERE workspace_id = ? AND deleted_at_ms IS NULL
+			 WHERE deleted_at_ms IS NULL
 			 ORDER BY created_at_ms, id`,
-			workspaceID.String(),
 		)
 		if err != nil {
 			return fault.Wrap(err, "query model connections")
@@ -81,17 +77,17 @@ func (s *ModelStore) ListConnections(ctx context.Context, workspaceID platform.I
 	return result, nil
 }
 
-// GetConnection loads one active connection of a workspace.
-func (s *ModelStore) GetConnection(ctx context.Context, workspaceID, connectionID platform.ID) (model.Connection, error) {
+// GetConnection loads one active model connection.
+func (s *ModelStore) GetConnection(ctx context.Context, connectionID platform.ID) (model.Connection, error) {
 	if s == nil || s.db == nil {
 		return model.Connection{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !connectionID.Valid() {
-		return model.Connection{}, platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !connectionID.Valid() {
+		return model.Connection{}, platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
 	var result model.Connection
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		item, err := loadModelConnection(ctx, tx, workspaceID, connectionID)
+		item, err := loadModelConnection(ctx, tx, connectionID)
 		if err != nil {
 			return err
 		}
@@ -110,8 +106,8 @@ func (s *ModelStore) CreateConnection(ctx context.Context, params model.CreateCo
 		return model.Connection{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
 	connection := params.Connection
-	if !connection.ID.Valid() || !connection.WorkspaceID.Valid() {
-		return model.Connection{}, platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !connection.ID.Valid() {
+		return model.Connection{}, platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
 	extraHeaders, err := encodeHeaders(connection.ExtraHeaders)
 	if err != nil {
@@ -122,8 +118,7 @@ func (s *ModelStore) CreateConnection(ctx context.Context, params model.CreateCo
 		if err := tx.QueryRowContext(
 			ctx,
 			`SELECT count(*) FROM model_connections
-			 WHERE workspace_id = ? AND name_key = ? AND deleted_at_ms IS NULL`,
-			connection.WorkspaceID.String(),
+			 WHERE name_key = ? AND deleted_at_ms IS NULL`,
 			connection.NameKey,
 		).Scan(&conflict); err != nil {
 			return fault.Wrap(err, "check model connection name conflict")
@@ -134,12 +129,11 @@ func (s *ModelStore) CreateConnection(ctx context.Context, params model.CreateCo
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO model_connections
-			 (id, workspace_id, provider_key, variant_key, name, name_key, name_locked,
+			 (id, provider_key, variant_key, name, name_key, name_locked,
 			  endpoint_url, credential_ref, auth_type, extra_headers_json, enabled, verify_status,
 			  last_verified_at_ms, last_error_code, revision, created_at_ms, updated_at_ms, deleted_at_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 			connection.ID.String(),
-			connection.WorkspaceID.String(),
 			connection.ProviderKey,
 			connection.VariantKey,
 			connection.Name,
@@ -172,15 +166,15 @@ func (s *ModelStore) UpdateConnection(ctx context.Context, params model.UpdateCo
 	if s == nil || s.db == nil {
 		return model.Connection{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.ConnectionID.Valid() {
-		return model.Connection{}, platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !params.ConnectionID.Valid() {
+		return model.Connection{}, platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return model.Connection{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
 	connection := params.Connection
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := updateConnectionTx(ctx, tx, params.WorkspaceID, params.ConnectionID, params.ExpectedRevision, connection); err != nil {
+		if err := updateConnectionTx(ctx, tx, params.ConnectionID, params.ExpectedRevision, connection); err != nil {
 			return err
 		}
 		if params.ResetBindingVerification {
@@ -189,9 +183,8 @@ func (s *ModelStore) UpdateConnection(ctx context.Context, params model.UpdateCo
 				`UPDATE model_bindings
 				 SET verify_status = 'unverified', supports_tools = 0, supports_stream = 0,
 				     last_verified_at_ms = NULL, revision = revision + 1, updated_at_ms = ?
-				 WHERE workspace_id = ? AND connection_id = ? AND deleted_at_ms IS NULL`,
+				 WHERE connection_id = ? AND deleted_at_ms IS NULL`,
 				platform.UnixMillis(connection.UpdatedAt),
-				params.WorkspaceID.String(),
 				params.ConnectionID.String(),
 			); err != nil {
 				return fault.Wrap(err, "reset model binding verification")
@@ -210,8 +203,8 @@ func (s *ModelStore) DeleteConnection(ctx context.Context, params model.DeleteCo
 	if s == nil || s.db == nil {
 		return platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.ConnectionID.Valid() {
-		return platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !params.ConnectionID.Valid() {
+		return platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -222,9 +215,8 @@ func (s *ModelStore) DeleteConnection(ctx context.Context, params model.DeleteCo
 			ctx,
 			`UPDATE model_connections
 			 SET deleted_at_ms = ?, revision = revision + 1
-			 WHERE workspace_id = ? AND id = ? AND revision = ? AND deleted_at_ms IS NULL`,
+			 WHERE id = ? AND revision = ? AND deleted_at_ms IS NULL`,
 			now,
-			params.WorkspaceID.String(),
 			params.ConnectionID.String(),
 			params.ExpectedRevision,
 		)
@@ -236,7 +228,7 @@ func (s *ModelStore) DeleteConnection(ctx context.Context, params model.DeleteCo
 			return fault.Wrap(err, "read deleted model connection count")
 		}
 		if affected == 0 {
-			current, err := loadModelConnection(ctx, tx, params.WorkspaceID, params.ConnectionID)
+			current, err := loadModelConnection(ctx, tx, params.ConnectionID)
 			if err != nil {
 				return err
 			}
@@ -246,9 +238,8 @@ func (s *ModelStore) DeleteConnection(ctx context.Context, params model.DeleteCo
 			ctx,
 			`UPDATE model_bindings
 			 SET deleted_at_ms = ?, revision = revision + 1
-			 WHERE workspace_id = ? AND connection_id = ? AND deleted_at_ms IS NULL`,
+			 WHERE connection_id = ? AND deleted_at_ms IS NULL`,
 			now,
-			params.WorkspaceID.String(),
 			params.ConnectionID.String(),
 		); err != nil {
 			return fault.Wrap(err, "delete model bindings")
@@ -261,13 +252,10 @@ func (s *ModelStore) DeleteConnection(ctx context.Context, params model.DeleteCo
 	return nil
 }
 
-// ListBindings returns the active model bindings of one workspace.
-func (s *ModelStore) ListBindings(ctx context.Context, workspaceID platform.ID) ([]model.Binding, error) {
+// ListBindings returns all active model bindings.
+func (s *ModelStore) ListBindings(ctx context.Context) ([]model.Binding, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	var result []model.Binding
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
@@ -275,9 +263,8 @@ func (s *ModelStore) ListBindings(ctx context.Context, workspaceID platform.ID) 
 			ctx,
 			`SELECT `+modelBindingColumns+`
 			 FROM model_bindings
-			 WHERE workspace_id = ? AND deleted_at_ms IS NULL
+			 WHERE deleted_at_ms IS NULL
 			 ORDER BY connection_id, created_at_ms, id`,
-			workspaceID.String(),
 		)
 		if err != nil {
 			return fault.Wrap(err, "query model bindings")
@@ -303,17 +290,17 @@ func (s *ModelStore) ListBindings(ctx context.Context, workspaceID platform.ID) 
 	return result, nil
 }
 
-// GetBinding loads one active model binding of a workspace.
-func (s *ModelStore) GetBinding(ctx context.Context, workspaceID, bindingID platform.ID) (model.Binding, error) {
+// GetBinding loads one active model binding.
+func (s *ModelStore) GetBinding(ctx context.Context, bindingID platform.ID) (model.Binding, error) {
 	if s == nil || s.db == nil {
 		return model.Binding{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !bindingID.Valid() {
-		return model.Binding{}, platform.NewValidation("model_binding_id", "invalid", "workspace and binding IDs must be canonical ULIDs")
+	if !bindingID.Valid() {
+		return model.Binding{}, platform.NewValidation("model_binding_id", "invalid", "binding ID must be a canonical ULID")
 	}
 	var result model.Binding
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		item, err := loadModelBinding(ctx, tx, workspaceID, bindingID)
+		item, err := loadModelBinding(ctx, tx, bindingID)
 		if err != nil {
 			return err
 		}
@@ -331,16 +318,15 @@ func (s *ModelStore) ReplaceBindings(ctx context.Context, params model.ReplaceBi
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.ConnectionID.Valid() {
-		return nil, platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !params.ConnectionID.Valid() {
+		return nil, platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
 	now := platform.UnixMillis(params.Now)
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(
 			ctx,
 			`SELECT id, remote_model_id FROM model_bindings
-			 WHERE workspace_id = ? AND connection_id = ? AND deleted_at_ms IS NULL`,
-			params.WorkspaceID.String(),
+			 WHERE connection_id = ? AND deleted_at_ms IS NULL`,
 			params.ConnectionID.String(),
 		)
 		if err != nil {
@@ -385,7 +371,7 @@ func (s *ModelStore) ReplaceBindings(ctx context.Context, params model.ReplaceBi
 					     supports_tools = ?, supports_stream = ?, supports_vision = ?, context_window = ?,
 					     max_output_tokens = ?, verify_status = ?, last_verified_at_ms = ?, revision = ?,
 					     updated_at_ms = ?
-					 WHERE workspace_id = ? AND id = ? AND revision = ? AND deleted_at_ms IS NULL`,
+					 WHERE id = ? AND revision = ? AND deleted_at_ms IS NULL`,
 					binding.DisplayName,
 					binding.Alias,
 					string(formats),
@@ -402,7 +388,6 @@ func (s *ModelStore) ReplaceBindings(ctx context.Context, params model.ReplaceBi
 					nullableUnixMillis(binding.LastVerifiedAt),
 					binding.Revision,
 					platform.UnixMillis(binding.UpdatedAt),
-					params.WorkspaceID.String(),
 					existing[binding.RemoteModelID],
 					expectedRevision,
 				)
@@ -421,14 +406,13 @@ func (s *ModelStore) ReplaceBindings(ctx context.Context, params model.ReplaceBi
 			if _, err := tx.ExecContext(
 				ctx,
 				`INSERT INTO model_bindings
-				 (id, workspace_id, connection_id, remote_model_id, display_name, alias,
+				 (id, connection_id, remote_model_id, display_name, alias,
 				  native_formats_json, recommended_format, upstream_format, resolved_base_url,
 				  capabilities_json, supports_tools, supports_stream, supports_vision, context_window,
 				  max_output_tokens, verify_status, last_verified_at_ms, revision, created_at_ms,
 				  updated_at_ms, deleted_at_ms)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 				binding.ID.String(),
-				params.WorkspaceID.String(),
 				params.ConnectionID.String(),
 				binding.RemoteModelID,
 				binding.DisplayName,
@@ -461,9 +445,8 @@ func (s *ModelStore) ReplaceBindings(ctx context.Context, params model.ReplaceBi
 				ctx,
 				`UPDATE model_bindings
 				 SET deleted_at_ms = ?, revision = revision + 1
-				 WHERE workspace_id = ? AND id = ? AND deleted_at_ms IS NULL`,
+				 WHERE id = ? AND deleted_at_ms IS NULL`,
 				now,
-				params.WorkspaceID.String(),
 				id,
 			); err != nil {
 				return fault.Wrap(err, "delete model binding")
@@ -477,23 +460,18 @@ func (s *ModelStore) ReplaceBindings(ctx context.Context, params model.ReplaceBi
 	return params.Bindings, nil
 }
 
-// ListSlots returns the usage slot assignments of one workspace.
-func (s *ModelStore) ListSlots(ctx context.Context, workspaceID platform.ID) ([]model.SlotAssignment, error) {
+// ListSlots returns all usage slot assignments.
+func (s *ModelStore) ListSlots(ctx context.Context) ([]model.SlotAssignment, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	var result []model.SlotAssignment
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT workspace_id, slot_key, connection_id, model_binding_id, revision, updated_at_ms
+			`SELECT slot_key, connection_id, model_binding_id, revision, updated_at_ms
 			 FROM model_slot_assignments
-			 WHERE workspace_id = ?
 			 ORDER BY slot_key`,
-			workspaceID.String(),
 		)
 		if err != nil {
 			return fault.Wrap(err, "query model slot assignments")
@@ -524,9 +502,6 @@ func (s *ModelStore) SetSlot(ctx context.Context, params model.SetSlotParams) (m
 	if s == nil || s.db == nil {
 		return model.SlotAssignment{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !params.WorkspaceID.Valid() {
-		return model.SlotAssignment{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	if !params.SlotKey.Valid() {
 		return model.SlotAssignment{}, platform.NewValidation("slot_key", "unsupported", "slot_key is not supported")
 	}
@@ -535,8 +510,7 @@ func (s *ModelStore) SetSlot(ctx context.Context, params model.SetSlotParams) (m
 		if params.ModelBindingID == nil {
 			if _, err := tx.ExecContext(
 				ctx,
-				`DELETE FROM model_slot_assignments WHERE workspace_id = ? AND slot_key = ?`,
-				params.WorkspaceID.String(),
+				`DELETE FROM model_slot_assignments WHERE slot_key = ?`,
 				string(params.SlotKey),
 			); err != nil {
 				return fault.Wrap(err, "clear model slot assignment")
@@ -546,14 +520,13 @@ func (s *ModelStore) SetSlot(ctx context.Context, params model.SetSlotParams) (m
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO model_slot_assignments
-			 (workspace_id, slot_key, connection_id, model_binding_id, revision, updated_at_ms)
-			 VALUES (?, ?, ?, ?, 1, ?)
-			 ON CONFLICT (workspace_id, slot_key) DO UPDATE
+			 (slot_key, connection_id, model_binding_id, revision, updated_at_ms)
+			 VALUES (?, ?, ?, 1, ?)
+			 ON CONFLICT (slot_key) DO UPDATE
 			 SET connection_id = excluded.connection_id,
 			     model_binding_id = excluded.model_binding_id,
 			     revision = model_slot_assignments.revision + 1,
 			     updated_at_ms = excluded.updated_at_ms`,
-			params.WorkspaceID.String(),
 			string(params.SlotKey),
 			params.ConnectionID,
 			params.ModelBindingID,
@@ -567,10 +540,9 @@ func (s *ModelStore) SetSlot(ctx context.Context, params model.SetSlotParams) (m
 		return model.SlotAssignment{}, err
 	}
 	assignment := model.SlotAssignment{
-		WorkspaceID: params.WorkspaceID,
-		SlotKey:     params.SlotKey,
-		Revision:    platform.InitialRevision,
-		UpdatedAt:   params.Now,
+		SlotKey:   params.SlotKey,
+		Revision:  platform.InitialRevision,
+		UpdatedAt: params.Now,
 	}
 	if params.ConnectionID != nil {
 		assignment.ConnectionID = params.ConnectionID
@@ -586,17 +558,17 @@ func (s *ModelStore) UpdateVerificationState(ctx context.Context, params model.U
 	if s == nil || s.db == nil {
 		return model.Connection{}, model.Binding{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if err := validateVerificationTarget(params.WorkspaceID, params.ConnectionID, params.BindingID); err != nil {
+	if err := validateVerificationTarget(params.ConnectionID, params.BindingID); err != nil {
 		return model.Connection{}, model.Binding{}, err
 	}
 	if !params.ExpectedConnectionRevision.Valid() || !params.ExpectedBindingRevision.Valid() {
 		return model.Connection{}, model.Binding{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := updateConnectionTx(ctx, tx, params.WorkspaceID, params.ConnectionID, params.ExpectedConnectionRevision, params.Connection); err != nil {
+		if err := updateConnectionTx(ctx, tx, params.ConnectionID, params.ExpectedConnectionRevision, params.Connection); err != nil {
 			return err
 		}
-		return updateBindingTx(ctx, tx, params.WorkspaceID, params.BindingID, params.ExpectedBindingRevision, params.Binding)
+		return updateBindingTx(ctx, tx, params.BindingID, params.ExpectedBindingRevision, params.Binding)
 	})
 	if err != nil {
 		return model.Connection{}, model.Binding{}, err
@@ -609,14 +581,14 @@ func (s *ModelStore) CompleteVerification(ctx context.Context, params model.Comp
 	if s == nil || s.db == nil {
 		return model.VerificationRun{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if err := validateVerificationTarget(params.WorkspaceID, params.ConnectionID, params.BindingID); err != nil {
+	if err := validateVerificationTarget(params.ConnectionID, params.BindingID); err != nil {
 		return model.VerificationRun{}, err
 	}
 	if !params.ExpectedConnectionRevision.Valid() || !params.ExpectedBindingRevision.Valid() {
 		return model.VerificationRun{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
 	}
 	run := params.Run
-	if !run.ID.Valid() || run.WorkspaceID != params.WorkspaceID || run.ConnectionID != params.ConnectionID {
+	if !run.ID.Valid() || run.ConnectionID != params.ConnectionID {
 		return model.VerificationRun{}, platform.NewValidation("verification_run", "invalid", "verification run identity is invalid")
 	}
 	if run.BindingID == nil || *run.BindingID != params.BindingID {
@@ -630,20 +602,19 @@ func (s *ModelStore) CompleteVerification(ctx context.Context, params model.Comp
 		run.Revision = platform.InitialRevision
 	}
 	err = s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := updateConnectionTx(ctx, tx, params.WorkspaceID, params.ConnectionID, params.ExpectedConnectionRevision, params.Connection); err != nil {
+		if err := updateConnectionTx(ctx, tx, params.ConnectionID, params.ExpectedConnectionRevision, params.Connection); err != nil {
 			return err
 		}
-		if err := updateBindingTx(ctx, tx, params.WorkspaceID, params.BindingID, params.ExpectedBindingRevision, params.Binding); err != nil {
+		if err := updateBindingTx(ctx, tx, params.BindingID, params.ExpectedBindingRevision, params.Binding); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO model_verification_runs
-			 (id, workspace_id, connection_id, binding_id, upstream_format, status, error_code,
+			 (id, connection_id, binding_id, upstream_format, status, error_code,
 			  latency_ms, checks_json, checked_at_ms, revision)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			run.ID.String(),
-			run.WorkspaceID.String(),
 			run.ConnectionID.String(),
 			params.BindingID.String(),
 			run.UpstreamFormat,
@@ -665,12 +636,9 @@ func (s *ModelStore) CompleteVerification(ctx context.Context, params model.Comp
 }
 
 // ListVerificationRuns returns recent verification runs in reverse chronological order.
-func (s *ModelStore) ListVerificationRuns(ctx context.Context, workspaceID platform.ID) ([]model.VerificationRun, error) {
+func (s *ModelStore) ListVerificationRuns(ctx context.Context) ([]model.VerificationRun, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	var result []model.VerificationRun
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
@@ -678,10 +646,8 @@ func (s *ModelStore) ListVerificationRuns(ctx context.Context, workspaceID platf
 			ctx,
 			`SELECT `+modelVerificationColumns+`
 			 FROM model_verification_runs
-			 WHERE workspace_id = ?
 			 ORDER BY checked_at_ms DESC, id DESC
 			 LIMIT 200`,
-			workspaceID.String(),
 		)
 		if err != nil {
 			return fault.Wrap(err, "query verification runs")
@@ -713,8 +679,8 @@ func (s *ModelStore) SaveProviderCatalogCache(ctx context.Context, params model.
 		return model.ProviderCatalogCache{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
 	cache := params.Cache
-	if !cache.WorkspaceID.Valid() || !cache.ConnectionID.Valid() {
-		return model.ProviderCatalogCache{}, platform.NewValidation("connection_id", "invalid", "workspace and connection IDs must be canonical ULIDs")
+	if !cache.ConnectionID.Valid() {
+		return model.ProviderCatalogCache{}, platform.NewValidation("connection_id", "invalid", "connection ID must be a canonical ULID")
 	}
 	payload, err := json.Marshal(nonNilRemoteModels(cache.Models))
 	if err != nil {
@@ -727,13 +693,12 @@ func (s *ModelStore) SaveProviderCatalogCache(ctx context.Context, params model.
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO model_provider_catalog_cache
-			 (workspace_id, connection_id, payload_json, synced_at_ms, revision)
-			 VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT (workspace_id, connection_id) DO UPDATE
+			 (connection_id, payload_json, synced_at_ms, revision)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT (connection_id) DO UPDATE
 			 SET payload_json = excluded.payload_json,
 			     synced_at_ms = excluded.synced_at_ms,
 			     revision = model_provider_catalog_cache.revision + 1`,
-			cache.WorkspaceID.String(),
 			cache.ConnectionID.String(),
 			string(payload),
 			platform.UnixMillis(cache.SyncedAt),
@@ -749,23 +714,18 @@ func (s *ModelStore) SaveProviderCatalogCache(ctx context.Context, params model.
 	return cache, nil
 }
 
-// ListProviderCatalogCaches returns all catalog snapshots of one workspace.
-func (s *ModelStore) ListProviderCatalogCaches(ctx context.Context, workspaceID platform.ID) ([]model.ProviderCatalogCache, error) {
+// ListProviderCatalogCaches returns all catalog snapshots.
+func (s *ModelStore) ListProviderCatalogCaches(ctx context.Context) ([]model.ProviderCatalogCache, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	var result []model.ProviderCatalogCache
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT workspace_id, connection_id, payload_json, synced_at_ms, revision
+			`SELECT connection_id, payload_json, synced_at_ms, revision
 			 FROM model_provider_catalog_cache
-			 WHERE workspace_id = ?
 			 ORDER BY connection_id`,
-			workspaceID.String(),
 		)
 		if err != nil {
 			return fault.Wrap(err, "query provider catalog caches")
@@ -796,8 +756,8 @@ func (s *ModelStore) RecordUsage(ctx context.Context, usage model.ModelUsage) (m
 	if s == nil || s.db == nil {
 		return model.ModelUsage{}, platform.NewValidation("model_store", "unconfigured", "database is required")
 	}
-	if !usage.WorkspaceID.Valid() || !usage.ConnectionID.Valid() || !usage.BindingID.Valid() {
-		return model.ModelUsage{}, platform.NewValidation("model_usage", "invalid", "workspace, connection, and binding IDs are required")
+	if !usage.ConnectionID.Valid() || !usage.BindingID.Valid() {
+		return model.ModelUsage{}, platform.NewValidation("model_usage", "invalid", "connection and binding IDs are required")
 	}
 	if !usage.ID.Valid() {
 		if s.ids == nil {
@@ -819,11 +779,10 @@ func (s *ModelStore) RecordUsage(ctx context.Context, usage model.ModelUsage) (m
 		_, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO model_usage_records
-			 (id, workspace_id, connection_id, binding_id, prompt_tokens, completion_tokens,
+			 (id, connection_id, binding_id, prompt_tokens, completion_tokens,
 			  total_tokens, recorded_at_ms, revision)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			usage.ID.String(),
-			usage.WorkspaceID.String(),
 			usage.ConnectionID.String(),
 			usage.BindingID.String(),
 			usage.PromptTokens,
@@ -844,12 +803,9 @@ func (s *ModelStore) RecordUsage(ctx context.Context, usage model.ModelUsage) (m
 }
 
 // ReferencedBindings returns every binding currently used by another domain object.
-func (s *ModelStore) ReferencedBindings(ctx context.Context, workspaceID platform.ID) (map[platform.ID][]model.Reference, error) {
+func (s *ModelStore) ReferencedBindings(ctx context.Context) (map[platform.ID][]model.Reference, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("model_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	result := map[platform.ID][]model.Reference{}
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
@@ -857,8 +813,7 @@ func (s *ModelStore) ReferencedBindings(ctx context.Context, workspaceID platfor
 			ctx,
 			`SELECT model_binding_id, slot_key
 			 FROM model_slot_assignments
-			 WHERE workspace_id = ? AND model_binding_id IS NOT NULL`,
-			workspaceID.String(),
+			 WHERE model_binding_id IS NOT NULL`,
 		)
 		if err != nil {
 			return fault.Wrap(err, "query binding slot references")
@@ -895,7 +850,7 @@ func (s *ModelStore) ReferencedBindings(ctx context.Context, workspaceID platfor
 func updateConnectionTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	workspaceID, connectionID platform.ID,
+	connectionID platform.ID,
 	expected platform.Revision,
 	connection model.Connection,
 ) error {
@@ -909,7 +864,7 @@ func updateConnectionTx(
 		 SET name = ?, name_key = ?, name_locked = ?, endpoint_url = ?, credential_ref = ?,
 		     auth_type = ?, extra_headers_json = ?, enabled = ?, verify_status = ?,
 		     last_verified_at_ms = ?, last_error_code = ?, revision = ?, updated_at_ms = ?
-		 WHERE workspace_id = ? AND id = ? AND revision = ? AND deleted_at_ms IS NULL`,
+		 WHERE id = ? AND revision = ? AND deleted_at_ms IS NULL`,
 		connection.Name,
 		connection.NameKey,
 		boolToInt(connection.NameLocked),
@@ -923,7 +878,6 @@ func updateConnectionTx(
 		connection.LastErrorCode,
 		connection.Revision,
 		platform.UnixMillis(connection.UpdatedAt),
-		workspaceID.String(),
 		connectionID.String(),
 		expected,
 	)
@@ -935,7 +889,7 @@ func updateConnectionTx(
 		return fault.Wrap(err, "read updated model connection count")
 	}
 	if affected == 0 {
-		current, err := loadModelConnection(ctx, tx, workspaceID, connectionID)
+		current, err := loadModelConnection(ctx, tx, connectionID)
 		if err != nil {
 			return err
 		}
@@ -947,7 +901,7 @@ func updateConnectionTx(
 func updateBindingTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	workspaceID, bindingID platform.ID,
+	bindingID platform.ID,
 	expected platform.Revision,
 	binding model.Binding,
 ) error {
@@ -966,7 +920,7 @@ func updateBindingTx(
 		     upstream_format = ?, resolved_base_url = ?, capabilities_json = ?, supports_tools = ?,
 		     supports_stream = ?, supports_vision = ?, context_window = ?, max_output_tokens = ?,
 		     verify_status = ?, last_verified_at_ms = ?, revision = ?, updated_at_ms = ?
-		 WHERE workspace_id = ? AND id = ? AND revision = ? AND deleted_at_ms IS NULL`,
+		 WHERE id = ? AND revision = ? AND deleted_at_ms IS NULL`,
 		binding.DisplayName,
 		binding.Alias,
 		string(formats),
@@ -983,7 +937,6 @@ func updateBindingTx(
 		nullableUnixMillis(binding.LastVerifiedAt),
 		binding.Revision,
 		platform.UnixMillis(binding.UpdatedAt),
-		workspaceID.String(),
 		bindingID.String(),
 		expected,
 	)
@@ -995,7 +948,7 @@ func updateBindingTx(
 		return fault.Wrap(err, "read updated model binding count")
 	}
 	if affected == 0 {
-		current, err := loadModelBinding(ctx, tx, workspaceID, bindingID)
+		current, err := loadModelBinding(ctx, tx, bindingID)
 		if err != nil {
 			return err
 		}
@@ -1004,13 +957,12 @@ func updateBindingTx(
 	return nil
 }
 
-func loadModelConnection(ctx context.Context, tx *sql.Tx, workspaceID, connectionID platform.ID) (model.Connection, error) {
+func loadModelConnection(ctx context.Context, tx *sql.Tx, connectionID platform.ID) (model.Connection, error) {
 	row := tx.QueryRowContext(
 		ctx,
 		`SELECT `+modelConnectionColumns+`
 		 FROM model_connections
-		 WHERE workspace_id = ? AND id = ? AND deleted_at_ms IS NULL`,
-		workspaceID.String(),
+		 WHERE id = ? AND deleted_at_ms IS NULL`,
 		connectionID.String(),
 	)
 	connection, err := scanModelConnection(row)
@@ -1023,13 +975,12 @@ func loadModelConnection(ctx context.Context, tx *sql.Tx, workspaceID, connectio
 	return connection, nil
 }
 
-func loadModelBinding(ctx context.Context, tx *sql.Tx, workspaceID, bindingID platform.ID) (model.Binding, error) {
+func loadModelBinding(ctx context.Context, tx *sql.Tx, bindingID platform.ID) (model.Binding, error) {
 	row := tx.QueryRowContext(
 		ctx,
 		`SELECT `+modelBindingColumns+`
 		 FROM model_bindings
-		 WHERE workspace_id = ? AND id = ? AND deleted_at_ms IS NULL`,
-		workspaceID.String(),
+		 WHERE id = ? AND deleted_at_ms IS NULL`,
 		bindingID.String(),
 	)
 	binding, err := scanModelBinding(row)
@@ -1044,13 +995,13 @@ func loadModelBinding(ctx context.Context, tx *sql.Tx, workspaceID, bindingID pl
 
 func scanModelConnection(row rowScanner) (model.Connection, error) {
 	var (
-		id, workspaceID, providerKey, variantKey, name, nameKey, endpointURL sql.NullString
-		credentialRef, authType, extraHeaders, verifyStatus, lastErrorCode   sql.NullString
-		nameLocked, enabled, revision, createdAt, updatedAt                  sql.NullInt64
-		lastVerifiedAt, deletedAt                                            sql.NullInt64
+		id, providerKey, variantKey, name, nameKey, endpointURL            sql.NullString
+		credentialRef, authType, extraHeaders, verifyStatus, lastErrorCode sql.NullString
+		nameLocked, enabled, revision, createdAt, updatedAt                sql.NullInt64
+		lastVerifiedAt, deletedAt                                          sql.NullInt64
 	)
 	if err := row.Scan(
-		&id, &workspaceID, &providerKey, &variantKey, &name, &nameKey, &nameLocked,
+		&id, &providerKey, &variantKey, &name, &nameKey, &nameLocked,
 		&endpointURL, &credentialRef, &authType, &extraHeaders, &enabled, &verifyStatus,
 		&lastVerifiedAt, &lastErrorCode, &revision, &createdAt, &updatedAt, &deletedAt,
 	); err != nil {
@@ -1060,17 +1011,12 @@ func scanModelConnection(row rowScanner) (model.Connection, error) {
 	if err != nil {
 		return model.Connection{}, err
 	}
-	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
-	if err != nil {
-		return model.Connection{}, err
-	}
 	headers, err := decodeHeaders(extraHeaders)
 	if err != nil {
 		return model.Connection{}, fault.Wrap(err, "read stored model connection headers")
 	}
 	return model.Connection{
 		ID:             parsedID,
-		WorkspaceID:    parsedWorkspace,
 		ProviderKey:    providerKey.String,
 		VariantKey:     variantKey.String,
 		Name:           name.String,
@@ -1093,7 +1039,7 @@ func scanModelConnection(row rowScanner) (model.Connection, error) {
 
 func scanModelBinding(row rowScanner) (model.Binding, error) {
 	var (
-		id, workspaceID, connectionID, remoteModelID, displayName sql.NullString
+		id, connectionID, remoteModelID, displayName              sql.NullString
 		alias, recommendedFormat, upstreamFormat, resolvedBaseURL sql.NullString
 		nativeFormats, capabilities, verifyStatus                 sql.NullString
 		supportsTools, supportsStream, supportsVision             sql.NullInt64
@@ -1101,7 +1047,7 @@ func scanModelBinding(row rowScanner) (model.Binding, error) {
 		lastVerifiedAt, createdAt, updatedAt, deletedAt           sql.NullInt64
 	)
 	if err := row.Scan(
-		&id, &workspaceID, &connectionID, &remoteModelID, &displayName, &alias,
+		&id, &connectionID, &remoteModelID, &displayName, &alias,
 		&nativeFormats, &recommendedFormat, &upstreamFormat, &resolvedBaseURL,
 		&capabilities, &supportsTools, &supportsStream, &supportsVision, &contextWindow,
 		&maxOutputTokens, &verifyStatus, &lastVerifiedAt, &revision, &createdAt,
@@ -1110,10 +1056,6 @@ func scanModelBinding(row rowScanner) (model.Binding, error) {
 		return model.Binding{}, err
 	}
 	parsedID, err := parseStoredID("model binding", id)
-	if err != nil {
-		return model.Binding{}, err
-	}
-	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
 	if err != nil {
 		return model.Binding{}, err
 	}
@@ -1131,7 +1073,6 @@ func scanModelBinding(row rowScanner) (model.Binding, error) {
 	}
 	return model.Binding{
 		ID:                parsedID,
-		WorkspaceID:       parsedWorkspace,
 		ConnectionID:      parsedConnection,
 		RemoteModelID:     remoteModelID.String,
 		DisplayName:       displayName.String,
@@ -1157,23 +1098,18 @@ func scanModelBinding(row rowScanner) (model.Binding, error) {
 
 func scanModelSlot(row rowScanner) (model.SlotAssignment, error) {
 	var (
-		workspaceID, slotKey, connectionID, bindingID sql.NullString
-		revision, updatedAt                           sql.NullInt64
+		slotKey, connectionID, bindingID sql.NullString
+		revision, updatedAt              sql.NullInt64
 	)
 	if err := row.Scan(
-		&workspaceID, &slotKey, &connectionID, &bindingID, &revision, &updatedAt,
+		&slotKey, &connectionID, &bindingID, &revision, &updatedAt,
 	); err != nil {
 		return model.SlotAssignment{}, err
 	}
-	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
-	if err != nil {
-		return model.SlotAssignment{}, err
-	}
 	assignment := model.SlotAssignment{
-		WorkspaceID: parsedWorkspace,
-		SlotKey:     model.SlotKey(slotKey.String),
-		Revision:    platform.Revision(revision.Int64),
-		UpdatedAt:   platform.TimeFromMillis(updatedAt.Int64),
+		SlotKey:   model.SlotKey(slotKey.String),
+		Revision:  platform.Revision(revision.Int64),
+		UpdatedAt: platform.TimeFromMillis(updatedAt.Int64),
 	}
 	if connectionID.Valid {
 		parsed, err := platform.ParseID(connectionID.String)
@@ -1194,20 +1130,16 @@ func scanModelSlot(row rowScanner) (model.SlotAssignment, error) {
 
 func scanVerificationRun(row rowScanner) (model.VerificationRun, error) {
 	var (
-		id, workspaceID, connectionID, bindingID, upstreamFormat, status, errorCode, checks sql.NullString
-		latencyMs, checkedAt, revision                                                      sql.NullInt64
+		id, connectionID, bindingID, upstreamFormat, status, errorCode, checks sql.NullString
+		latencyMs, checkedAt, revision                                         sql.NullInt64
 	)
 	if err := row.Scan(
-		&id, &workspaceID, &connectionID, &bindingID, &upstreamFormat, &status, &errorCode,
+		&id, &connectionID, &bindingID, &upstreamFormat, &status, &errorCode,
 		&latencyMs, &checks, &checkedAt, &revision,
 	); err != nil {
 		return model.VerificationRun{}, err
 	}
 	parsedID, err := parseStoredID("verification run", id)
-	if err != nil {
-		return model.VerificationRun{}, err
-	}
-	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
 	if err != nil {
 		return model.VerificationRun{}, err
 	}
@@ -1229,7 +1161,6 @@ func scanVerificationRun(row rowScanner) (model.VerificationRun, error) {
 	}
 	return model.VerificationRun{
 		ID:             parsedID,
-		WorkspaceID:    parsedWorkspace,
 		ConnectionID:   parsedConnection,
 		BindingID:      parsedBinding,
 		UpstreamFormat: upstreamFormat.String,
@@ -1244,14 +1175,10 @@ func scanVerificationRun(row rowScanner) (model.VerificationRun, error) {
 
 func scanProviderCatalogCache(row rowScanner) (model.ProviderCatalogCache, error) {
 	var (
-		workspaceID, connectionID, payload sql.NullString
-		syncedAt, revision                 sql.NullInt64
+		connectionID, payload sql.NullString
+		syncedAt, revision    sql.NullInt64
 	)
-	if err := row.Scan(&workspaceID, &connectionID, &payload, &syncedAt, &revision); err != nil {
-		return model.ProviderCatalogCache{}, err
-	}
-	parsedWorkspace, err := parseStoredID("workspace", workspaceID)
-	if err != nil {
+	if err := row.Scan(&connectionID, &payload, &syncedAt, &revision); err != nil {
 		return model.ProviderCatalogCache{}, err
 	}
 	parsedConnection, err := parseStoredID("model connection", connectionID)
@@ -1268,7 +1195,6 @@ func scanProviderCatalogCache(row rowScanner) (model.ProviderCatalogCache, error
 		models = []model.RemoteModel{}
 	}
 	return model.ProviderCatalogCache{
-		WorkspaceID:  parsedWorkspace,
 		ConnectionID: parsedConnection,
 		Models:       models,
 		SyncedAt:     platform.TimeFromMillis(syncedAt.Int64),
@@ -1276,9 +1202,9 @@ func scanProviderCatalogCache(row rowScanner) (model.ProviderCatalogCache, error
 	}, nil
 }
 
-func validateVerificationTarget(workspaceID, connectionID, bindingID platform.ID) error {
-	if !workspaceID.Valid() || !connectionID.Valid() || !bindingID.Valid() {
-		return platform.NewValidation("model_binding_id", "invalid", "workspace, connection, and binding IDs must be canonical ULIDs")
+func validateVerificationTarget(connectionID, bindingID platform.ID) error {
+	if !connectionID.Valid() || !bindingID.Valid() {
+		return platform.NewValidation("model_binding_id", "invalid", "connection and binding IDs must be canonical ULIDs")
 	}
 	return nil
 }

@@ -24,7 +24,6 @@ const (
 // Link is a generic reference attached to a Todo without owning the target domain.
 type Link struct {
 	ID             platform.ID
-	WorkspaceID    platform.ID
 	TodoID         platform.ID
 	Relation       string
 	TargetType     string
@@ -46,7 +45,6 @@ type AddLinkInput struct {
 
 // AddLinkParams atomically persists a link, its Todo revision, activity, and outbox event.
 type AddLinkParams struct {
-	WorkspaceID      platform.ID
 	TodoID           platform.ID
 	ExpectedRevision platform.Revision
 	Todo             Todo
@@ -58,7 +56,6 @@ type AddLinkParams struct {
 
 // RemoveLinkParams atomically removes a link with its Todo revision, activity, and outbox event.
 type RemoveLinkParams struct {
-	WorkspaceID      platform.ID
 	TodoID           platform.ID
 	LinkID           platform.ID
 	ExpectedRevision platform.Revision
@@ -70,8 +67,8 @@ type RemoveLinkParams struct {
 
 // LinkRepository is the persistence contract for generic Todo links.
 type LinkRepository interface {
-	GetTodoWithLinks(ctx context.Context, workspaceID, todoID platform.ID) (Todo, []Link, error)
-	ListLinks(ctx context.Context, workspaceID, todoID platform.ID) ([]Link, error)
+	GetTodoWithLinks(ctx context.Context, todoID platform.ID) (Todo, []Link, error)
+	ListLinks(ctx context.Context, todoID platform.ID) ([]Link, error)
 	AddLink(ctx context.Context, params AddLinkParams) (Todo, Link, error)
 	RemoveLink(ctx context.Context, params RemoveLinkParams) (Todo, error)
 }
@@ -81,8 +78,8 @@ func ValidateLink(link Link) error {
 	if !link.ID.Valid() {
 		return platform.NewValidation("link_id", "invalid", "link ID must be a canonical ULID")
 	}
-	if !link.WorkspaceID.Valid() || !link.TodoID.Valid() {
-		return platform.NewValidation("link", "invalid", "link workspace and Todo IDs must be canonical ULIDs")
+	if !link.TodoID.Valid() {
+		return platform.NewValidation("link", "invalid", "link Todo ID must be a canonical ULID")
 	}
 	if _, err := normalizeLinkToken("relation", link.Relation); err != nil {
 		return err

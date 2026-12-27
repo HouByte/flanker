@@ -1,11 +1,10 @@
 import type { Tag, Todo, TodoStatus } from "../workbench/client";
 
 export const TODO_CACHE_VERSION = 1;
-export const TODO_CACHE_PREFIX = "flanker.todo.cache.v1";
+export const TODO_CACHE_PREFIX = "flanker.todo.cache.v2";
 
 export interface TodoCacheSnapshot {
   version: typeof TODO_CACHE_VERSION;
-  workspace_id: string;
   user_id: string;
   saved_at_ms: number;
   incomplete_count: number | null;
@@ -36,21 +35,20 @@ function resolveStorage(storage?: Storage): Storage | null {
   }
 }
 
-export function todoCacheKey(workspaceId: string, userId: string): string {
-  return `${TODO_CACHE_PREFIX}:${workspaceId}:${userId}`;
+export function todoCacheKey(userId: string): string {
+  return `${TODO_CACHE_PREFIX}:${userId}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isValidTag(value: unknown, expectedWorkspaceId: string): value is Tag {
+function isValidTag(value: unknown): value is Tag {
   if (!isRecord(value)) {
     return false;
   }
   return (
     typeof value.id === "string" &&
-    value.workspace_id === expectedWorkspaceId &&
     typeof value.name === "string" &&
     typeof value.normalized_key === "string" &&
     typeof value.revision === "number" &&
@@ -59,13 +57,12 @@ function isValidTag(value: unknown, expectedWorkspaceId: string): value is Tag {
   );
 }
 
-function isValidTodo(value: unknown, expectedWorkspaceId: string): value is Todo {
+function isValidTodo(value: unknown): value is Todo {
   if (!isRecord(value)) {
     return false;
   }
   return (
     typeof value.id === "string" &&
-    value.workspace_id === expectedWorkspaceId &&
     typeof value.title === "string" &&
     typeof value.status === "string" &&
     VALID_STATUSES.has(value.status as TodoStatus) &&
@@ -74,21 +71,20 @@ function isValidTodo(value: unknown, expectedWorkspaceId: string): value is Todo
     typeof value.created_at_ms === "number" &&
     typeof value.updated_at_ms === "number" &&
     Array.isArray(value.tags) &&
-    value.tags.every((tag) => isValidTag(tag, expectedWorkspaceId))
+    value.tags.every((tag) => isValidTag(tag))
   );
 }
 
 export function readTodoCache(
-  workspaceId: string,
   userId: string,
   storage?: Storage,
 ): TodoCacheSnapshot | null {
   const target = resolveStorage(storage);
-  if (!target || !workspaceId || !userId) {
+  if (!target || !userId) {
     return null;
   }
   try {
-    const raw = target.getItem(todoCacheKey(workspaceId, userId));
+    const raw = target.getItem(todoCacheKey(userId));
     if (!raw) {
       return null;
     }
@@ -98,14 +94,13 @@ export function readTodoCache(
     }
     if (
       parsed.version !== TODO_CACHE_VERSION ||
-      parsed.workspace_id !== workspaceId ||
       parsed.user_id !== userId ||
       typeof parsed.saved_at_ms !== "number" ||
       !Number.isFinite(parsed.saved_at_ms) ||
       !Array.isArray(parsed.todos) ||
-      !parsed.todos.every((todo) => isValidTodo(todo, workspaceId)) ||
+      !parsed.todos.every((todo) => isValidTodo(todo)) ||
       !Array.isArray(parsed.tags) ||
-      !parsed.tags.every((tag) => isValidTag(tag, workspaceId))
+      !parsed.tags.every((tag) => isValidTag(tag))
     ) {
       return null;
     }
@@ -119,7 +114,6 @@ export function readTodoCache(
     }
     return {
       version: TODO_CACHE_VERSION,
-      workspace_id: workspaceId,
       user_id: userId,
       saved_at_ms: parsed.saved_at_ms,
       incomplete_count: parsed.incomplete_count as number | null,
@@ -132,18 +126,16 @@ export function readTodoCache(
 }
 
 export function writeTodoCache(
-  snapshot: Omit<TodoCacheSnapshot, "version" | "workspace_id" | "user_id">,
-  workspaceId: string,
+  snapshot: Omit<TodoCacheSnapshot, "version" | "user_id">,
   userId: string,
   storage?: Storage,
 ): void {
   const target = resolveStorage(storage);
-  if (!target || !workspaceId || !userId) {
+  if (!target || !userId) {
     return;
   }
   const payload: TodoCacheSnapshot = {
     version: TODO_CACHE_VERSION,
-    workspace_id: workspaceId,
     user_id: userId,
     saved_at_ms: snapshot.saved_at_ms,
     incomplete_count: snapshot.incomplete_count,
@@ -151,23 +143,22 @@ export function writeTodoCache(
     tags: snapshot.tags.slice(0, 200),
   };
   try {
-    target.setItem(todoCacheKey(workspaceId, userId), JSON.stringify(payload));
+    target.setItem(todoCacheKey(userId), JSON.stringify(payload));
   } catch {
     // Cache writes are best-effort and must not block Todo operations.
   }
 }
 
 export function clearTodoCache(
-  workspaceId: string,
   userId: string,
   storage?: Storage,
 ): void {
   const target = resolveStorage(storage);
-  if (!target || !workspaceId || !userId) {
+  if (!target || !userId) {
     return;
   }
   try {
-    target.removeItem(todoCacheKey(workspaceId, userId));
+    target.removeItem(todoCacheKey(userId));
   } catch {
     // Cache cleanup is best-effort.
   }

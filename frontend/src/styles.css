@@ -699,7 +699,7 @@ button {
   font-size: 11px;
 }
 
-.account-menu-workspace {
+.account-menu-meta {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -708,14 +708,14 @@ button {
   font-size: 10.5px;
 }
 
-.account-menu-workspace span:nth-child(2) {
+.account-menu-meta span:nth-child(2) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.account-menu-workspace .status-dot {
+.account-menu-meta .status-dot {
   margin-left: auto;
 }
 
@@ -1114,7 +1114,7 @@ button {
 }
 
 /* Topbar */
-.workspace-main {
+.workbench-main {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1319,8 +1319,8 @@ button {
   color: #ffffff;
 }
 
-/* Workspace content */
-.workspace-scroll {
+/* Workbench content */
+.workbench-scroll {
   flex: 1;
   min-height: 0;
   padding: 28px 28px 56px;
@@ -2388,7 +2388,7 @@ button {
     grid-template-columns: 1fr;
   }
 
-  .workspace-scroll {
+  .workbench-scroll {
     padding: 24px 20px 48px;
   }
 }
@@ -2485,7 +2485,7 @@ button {
     margin-left: 0;
   }
 
-  .workspace-scroll {
+  .workbench-scroll {
     padding: 18px 14px 44px;
   }
 
@@ -5534,7 +5534,7 @@ button.model-cap:hover{border-color:var(--action-line);color:var(--action)}
 .model-endpoint-meta{display:flex;align-items:center;gap:7px;min-width:0;font-family:var(--mono);font-size:9.5px;color:var(--text-3)}
 .model-endpoint-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .model-endpoint-meta em{font-style:normal;flex:none;padding:1px 5px;border:1px solid var(--border);border-radius:5px;background:var(--surface-2);color:var(--text-2);font-family:var(--sans);font-size:9px}
-/* Model add flow: centered workspace, compact config card */
+/* Model add flow: centered panel, compact config card */
 .model-add-flow{width:100%;max-width:none;margin:0}
 .model-add-flow .model-provider-picker,.model-add-flow .model-wizard-pane,.model-add-flow .model-wizard-pane .model-pane-body{max-width:none}
 .model-add-flow .model-provider-picker{margin-top:0}

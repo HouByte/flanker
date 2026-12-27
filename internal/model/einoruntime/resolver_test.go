@@ -19,44 +19,42 @@ type resolverRepo struct {
 	slots       []model.SlotAssignment
 }
 
-func (r *resolverRepo) ListConnections(context.Context, platform.ID) ([]model.Connection, error) {
+func (r *resolverRepo) ListConnections(context.Context) ([]model.Connection, error) {
 	return r.connections, nil
 }
 
-func (r *resolverRepo) GetConnection(_ context.Context, workspaceID, connectionID platform.ID) (model.Connection, error) {
+func (r *resolverRepo) GetConnection(_ context.Context, connectionID platform.ID) (model.Connection, error) {
 	for _, connection := range r.connections {
-		if connection.WorkspaceID == workspaceID && connection.ID == connectionID {
+		if connection.ID == connectionID {
 			return connection, nil
 		}
 	}
 	return model.Connection{}, platform.ErrNotFound
 }
 
-func (r *resolverRepo) ListBindings(context.Context, platform.ID) ([]model.Binding, error) {
+func (r *resolverRepo) ListBindings(context.Context) ([]model.Binding, error) {
 	return r.bindings, nil
 }
 
-func (r *resolverRepo) GetBinding(_ context.Context, workspaceID, bindingID platform.ID) (model.Binding, error) {
+func (r *resolverRepo) GetBinding(_ context.Context, bindingID platform.ID) (model.Binding, error) {
 	for _, binding := range r.bindings {
-		if binding.WorkspaceID == workspaceID && binding.ID == bindingID {
+		if binding.ID == bindingID {
 			return binding, nil
 		}
 	}
 	return model.Binding{}, platform.ErrNotFound
 }
 
-func (r *resolverRepo) ListSlots(context.Context, platform.ID) ([]model.SlotAssignment, error) {
+func (r *resolverRepo) ListSlots(context.Context) ([]model.SlotAssignment, error) {
 	return r.slots, nil
 }
 
 func TestResolverFailureSemantics(t *testing.T) {
-	workspaceID := platform.ID("01J0000000000000000000000A")
 	connectionID := platform.ID("01J0000000000000000000000B")
 	bindingID := platform.ID("01J0000000000000000000000C")
 	verifiedAt := time.UnixMilli(1000).UTC()
 	baseConnection := model.Connection{
 		ID:           connectionID,
-		WorkspaceID:  workspaceID,
 		ProviderKey:  "minimax",
 		VariantKey:   "cn",
 		EndpointURL:  "https://api.minimaxi.com/v1/chat/completions",
@@ -67,7 +65,6 @@ func TestResolverFailureSemantics(t *testing.T) {
 	}
 	baseBinding := model.Binding{
 		ID:                bindingID,
-		WorkspaceID:       workspaceID,
 		ConnectionID:      connectionID,
 		RemoteModelID:     "MiniMax-M3",
 		UpstreamFormat:    stringPointer(catalog.FormatChat),
@@ -77,7 +74,6 @@ func TestResolverFailureSemantics(t *testing.T) {
 		LastVerifiedAt:    &verifiedAt,
 	}
 	assistant := model.SlotAssignment{
-		WorkspaceID:    workspaceID,
 		SlotKey:        model.SlotAssistant,
 		ConnectionID:   &connectionID,
 		ModelBindingID: &bindingID,
@@ -127,7 +123,7 @@ func TestResolverFailureSemantics(t *testing.T) {
 				slots:       test.slots,
 			}
 			resolver := NewResolver(repo, test.secrets)
-			_, err := resolver.ResolveSlot(context.Background(), workspaceID, model.SlotAssistant)
+			_, err := resolver.ResolveSlot(context.Background(), model.SlotAssistant)
 			if err == nil {
 				t.Fatal("ResolveSlot() error = nil, want failure")
 			}
@@ -140,19 +136,17 @@ func TestResolverFailureSemantics(t *testing.T) {
 }
 
 func TestResolverBuildsVerifiedTargetWithSecret(t *testing.T) {
-	workspaceID := platform.ID("01J0000000000000000000000A")
 	connectionID := platform.ID("01J0000000000000000000000B")
 	bindingID := platform.ID("01J0000000000000000000000C")
 	verifiedAt := time.UnixMilli(1000).UTC()
 	secrets := secret.NewMemoryStore()
-	ref, err := secrets.Put(context.Background(), workspaceID, "runtime-key")
+	ref, err := secrets.Put(context.Background(), "runtime-key")
 	if err != nil {
 		t.Fatalf("Put() error = %v", err)
 	}
 	repo := &resolverRepo{
 		connections: []model.Connection{{
 			ID:            connectionID,
-			WorkspaceID:   workspaceID,
 			ProviderKey:   "minimax",
 			VariantKey:    "cn",
 			EndpointURL:   "https://api.minimaxi.com/v1/chat/completions",
@@ -164,7 +158,6 @@ func TestResolverBuildsVerifiedTargetWithSecret(t *testing.T) {
 		}},
 		bindings: []model.Binding{{
 			ID:                bindingID,
-			WorkspaceID:       workspaceID,
 			ConnectionID:      connectionID,
 			RemoteModelID:     "MiniMax-M3",
 			UpstreamFormat:    stringPointer(catalog.FormatChat),
@@ -174,13 +167,12 @@ func TestResolverBuildsVerifiedTargetWithSecret(t *testing.T) {
 			LastVerifiedAt:    &verifiedAt,
 		}},
 		slots: []model.SlotAssignment{{
-			WorkspaceID:    workspaceID,
 			SlotKey:        model.SlotAssistant,
 			ConnectionID:   &connectionID,
 			ModelBindingID: &bindingID,
 		}},
 	}
-	target, err := NewResolver(repo, secrets).ResolveSlot(context.Background(), workspaceID, model.SlotQuick)
+	target, err := NewResolver(repo, secrets).ResolveSlot(context.Background(), model.SlotQuick)
 	if err != nil {
 		t.Fatalf("ResolveSlot(quick fallback) error = %v", err)
 	}

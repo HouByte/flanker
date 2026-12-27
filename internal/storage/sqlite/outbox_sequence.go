@@ -8,21 +8,14 @@ import (
 	"github.com/HouByte/flanker/internal/platform"
 )
 
-// LatestSequence returns the highest committed Workspace outbox sequence.
-func (s *OutboxStore) LatestSequence(ctx context.Context, workspaceID platform.ID) (int64, error) {
+// LatestSequence returns the highest committed outbox sequence.
+func (s *OutboxStore) LatestSequence(ctx context.Context) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, platform.NewValidation("outbox_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() {
-		return 0, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	var latest sql.NullInt64
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(
-			ctx,
-			`SELECT MAX(sequence) FROM outbox_events WHERE workspace_id = ?`,
-			workspaceID.String(),
-		).Scan(&latest); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT MAX(sequence) FROM outbox_events`).Scan(&latest); err != nil {
 			return fault.Wrap(err, "load latest outbox sequence")
 		}
 		return nil
@@ -36,13 +29,10 @@ func (s *OutboxStore) LatestSequence(ctx context.Context, workspaceID platform.I
 	return latest.Int64, nil
 }
 
-// SequenceExists reports whether sequence identifies a committed outbox event in the workspace.
-func (s *OutboxStore) SequenceExists(ctx context.Context, workspaceID platform.ID, sequence int64) (bool, error) {
+// SequenceExists reports whether sequence identifies a committed outbox event.
+func (s *OutboxStore) SequenceExists(ctx context.Context, sequence int64) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return false, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if sequence <= 0 {
 		return false, platform.NewValidation("sequence", "invalid", "outbox sequence must be positive")
@@ -51,8 +41,7 @@ func (s *OutboxStore) SequenceExists(ctx context.Context, workspaceID platform.I
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT count(*) FROM outbox_events WHERE workspace_id = ? AND sequence = ?`,
-			workspaceID.String(),
+			`SELECT count(*) FROM outbox_events WHERE sequence = ?`,
 			sequence,
 		).Scan(&count); err != nil {
 			return fault.Wrap(err, "check outbox sequence membership")

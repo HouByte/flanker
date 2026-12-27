@@ -38,16 +38,13 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 	if params.Now.IsZero() {
 		return todo.Todo{}, platform.NewValidation("now", "required", "write timestamp is required")
 	}
-	if !params.WorkspaceID.Valid() || params.Todo.WorkspaceID != params.WorkspaceID {
-		return todo.Todo{}, platform.NewValidation("workspace_id", "invalid", "Todo and workspace identifiers must match")
-	}
 	if params.Todo.Revision != platform.InitialRevision {
 		return todo.Todo{}, platform.NewValidation("revision", "invalid", "new Todos must start at revision 1")
 	}
 	if err := todo.ValidateTodo(params.Todo); err != nil {
 		return todo.Todo{}, err
 	}
-	if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.Todo.ID); err != nil {
+	if err := validateActivityForTodo(params.Activity, params.Todo.ID); err != nil {
 		return todo.Todo{}, err
 	}
 	if err := params.Event.Validate(); err != nil {
@@ -56,10 +53,10 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 
 	var created todo.Todo
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := validateOwnerTx(ctx, tx, params.WorkspaceID, params.Todo.OwnerUserID); err != nil {
+		if err := validateOwnerTx(ctx, tx, params.Todo.OwnerUserID); err != nil {
 			return err
 		}
-		resolvedTags, err := resolveTagSpecsTx(ctx, tx, params.WorkspaceID, params.TagSpecs, params.Now, params.AllowTagCreation)
+		resolvedTags, err := resolveTagSpecsTx(ctx, tx, params.TagSpecs, params.Now, params.AllowTagCreation)
 		if err != nil {
 			return err
 		}
@@ -69,8 +66,7 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 		for _, tag := range resolvedTags {
 			if _, err := tx.ExecContext(
 				ctx,
-				`INSERT INTO todo_tags (workspace_id, todo_id, tag_id, created_at_ms) VALUES (?, ?, ?, ?)`,
-				params.WorkspaceID.String(),
+				`INSERT INTO todo_tags (todo_id, tag_id, created_at_ms) VALUES (?, ?, ?)`,
 				params.Todo.ID.String(),
 				tag.ID.String(),
 				platform.UnixMillis(params.Now),
@@ -84,18 +80,18 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
-		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.Todo.ID); err != nil {
+		if err := refreshTodoFTSTx(ctx, tx, params.Todo.ID); err != nil {
 			return err
 		}
 		if err := syncTodoReminderTx(ctx, tx, s.ids, params.Todo, params.Now); err != nil {
 			return err
 		}
 
-		loaded, err := loadTodo(ctx, tx, params.WorkspaceID, params.Todo.ID, false)
+		loaded, err := loadTodo(ctx, tx, params.Todo.ID, false)
 		if err != nil {
 			return err
 		}
-		tags, err := loadTodoTags(ctx, tx, params.WorkspaceID, params.Todo.ID)
+		tags, err := loadTodoTags(ctx, tx, params.Todo.ID)
 		if err != nil {
 			return err
 		}
@@ -109,17 +105,17 @@ func (s *TodoStore) Create(ctx context.Context, params todo.CreateParams) (todo.
 	return created, nil
 }
 
-// Get loads one active Todo in the workspace.
-func (s *TodoStore) Get(ctx context.Context, workspaceID, todoID platform.ID) (todo.Todo, error) {
+// Get loads one active Todo.
+func (s *TodoStore) Get(ctx context.Context, todoID platform.ID) (todo.Todo, error) {
 	if s == nil || s.db == nil {
 		return todo.Todo{}, platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() || !todoID.Valid() {
-		return todo.Todo{}, platform.NewValidation("todo", "invalid", "workspace and Todo IDs must be canonical ULIDs")
+	if !todoID.Valid() {
+		return todo.Todo{}, platform.NewValidation("todo", "invalid", "Todo ID must be a canonical ULID")
 	}
 	var item todo.Todo
 	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
-		loaded, err := loadActiveTodoWithTags(ctx, tx, workspaceID, todoID)
+		loaded, err := loadActiveTodoWithTags(ctx, tx, todoID)
 		if err != nil {
 			return err
 		}
@@ -141,8 +137,8 @@ func (s *TodoStore) Save(ctx context.Context, params todo.SaveParams) (todo.Todo
 	if params.Now.IsZero() {
 		return todo.Todo{}, platform.NewValidation("now", "required", "write timestamp is required")
 	}
-	if !params.WorkspaceID.Valid() || !params.Todo.ID.Valid() || params.Todo.WorkspaceID != params.WorkspaceID {
-		return todo.Todo{}, platform.NewValidation("todo", "invalid", "Todo and workspace identifiers must match")
+	if !params.Todo.ID.Valid() {
+		return todo.Todo{}, platform.NewValidation("todo", "invalid", "Todo ID must be a canonical ULID")
 	}
 	if !params.ExpectedRevision.Valid() {
 		return todo.Todo{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
@@ -150,7 +146,7 @@ func (s *TodoStore) Save(ctx context.Context, params todo.SaveParams) (todo.Todo
 	if err := todo.ValidateTodo(params.Todo); err != nil {
 		return todo.Todo{}, err
 	}
-	if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.Todo.ID); err != nil {
+	if err := validateActivityForTodo(params.Activity, params.Todo.ID); err != nil {
 		return todo.Todo{}, err
 	}
 	if err := params.Event.Validate(); err != nil {
@@ -164,7 +160,7 @@ func (s *TodoStore) Save(ctx context.Context, params todo.SaveParams) (todo.Todo
 
 	var saved todo.Todo
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTodo(ctx, tx, params.WorkspaceID, params.Todo.ID, false)
+		existing, err := loadTodo(ctx, tx, params.Todo.ID, false)
 		if err != nil {
 			return err
 		}
@@ -174,18 +170,18 @@ func (s *TodoStore) Save(ctx context.Context, params todo.SaveParams) (todo.Todo
 		if params.Todo.Revision != existing.Revision.Next() {
 			return platform.NewValidation("revision", "invalid", "revision must increment by exactly one")
 		}
-		if err := validateOwnerTx(ctx, tx, params.WorkspaceID, params.Todo.OwnerUserID); err != nil {
+		if err := validateOwnerTx(ctx, tx, params.Todo.OwnerUserID); err != nil {
 			return err
 		}
 		if err := updateTodoTx(ctx, tx, params); err != nil {
 			return err
 		}
 		if params.ReplaceTags != nil {
-			tagIDs, err := normalizeAndVerifyTagIDsTx(ctx, tx, params.WorkspaceID, *params.ReplaceTags)
+			tagIDs, err := normalizeAndVerifyTagIDsTx(ctx, tx, *params.ReplaceTags)
 			if err != nil {
 				return err
 			}
-			if err := replaceTodoTagsTx(ctx, tx, params.WorkspaceID, params.Todo.ID, tagIDs, params.Now); err != nil {
+			if err := replaceTodoTagsTx(ctx, tx, params.Todo.ID, tagIDs, params.Now); err != nil {
 				return err
 			}
 		}
@@ -200,18 +196,18 @@ func (s *TodoStore) Save(ctx context.Context, params todo.SaveParams) (todo.Todo
 				return err
 			}
 		}
-		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.Todo.ID); err != nil {
+		if err := refreshTodoFTSTx(ctx, tx, params.Todo.ID); err != nil {
 			return err
 		}
 		if err := syncTodoReminderTx(ctx, tx, s.ids, params.Todo, params.Now); err != nil {
 			return err
 		}
 
-		loaded, err := loadTodo(ctx, tx, params.WorkspaceID, params.Todo.ID, false)
+		loaded, err := loadTodo(ctx, tx, params.Todo.ID, false)
 		if err != nil {
 			return err
 		}
-		tags, err := loadTodoTags(ctx, tx, params.WorkspaceID, params.Todo.ID)
+		tags, err := loadTodoTags(ctx, tx, params.Todo.ID)
 		if err != nil {
 			return err
 		}
@@ -233,14 +229,13 @@ func (s *TodoStore) Delete(ctx context.Context, params todo.DeleteParams) (todo.
 	if params.Todo.DeletedAt == nil {
 		return todo.Todo{}, platform.NewValidation("deleted_at_ms", "required", "soft delete requires deleted_at_ms")
 	}
-	if params.Todo.ID != params.TodoID || params.Todo.WorkspaceID != params.WorkspaceID {
+	if params.Todo.ID != params.TodoID {
 		return todo.Todo{}, platform.NewValidation("todo", "invalid", "Todo identifiers must match the deletion request")
 	}
-	if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.TodoID); err != nil {
+	if err := validateActivityForTodo(params.Activity, params.TodoID); err != nil {
 		return todo.Todo{}, err
 	}
 	saveParams := todo.SaveParams{
-		WorkspaceID:      params.WorkspaceID,
 		ExpectedRevision: params.ExpectedRevision,
 		Todo:             params.Todo,
 		Activity:         params.Activity,
@@ -250,7 +245,7 @@ func (s *TodoStore) Delete(ctx context.Context, params todo.DeleteParams) (todo.
 
 	var deleted todo.Todo
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		existing, err := loadTodo(ctx, tx, params.WorkspaceID, params.TodoID, false)
+		existing, err := loadTodo(ctx, tx, params.TodoID, false)
 		if err != nil {
 			return err
 		}
@@ -263,7 +258,7 @@ func (s *TodoStore) Delete(ctx context.Context, params todo.DeleteParams) (todo.
 		if err := todo.ValidateTodo(params.Todo); err != nil {
 			return err
 		}
-		if err := validateActivityForTodo(params.Activity, params.WorkspaceID, params.TodoID); err != nil {
+		if err := validateActivityForTodo(params.Activity, params.TodoID); err != nil {
 			return err
 		}
 		if err := params.Event.Validate(); err != nil {
@@ -278,13 +273,13 @@ func (s *TodoStore) Delete(ctx context.Context, params todo.DeleteParams) (todo.
 		if _, err := insertOutboxTx(ctx, tx, params.Event); err != nil {
 			return err
 		}
-		if err := refreshTodoFTSTx(ctx, tx, params.WorkspaceID, params.TodoID); err != nil {
+		if err := refreshTodoFTSTx(ctx, tx, params.TodoID); err != nil {
 			return err
 		}
 		if err := syncTodoReminderTx(ctx, tx, s.ids, params.Todo, params.Now); err != nil {
 			return err
 		}
-		tags, err := loadTodoTags(ctx, tx, params.WorkspaceID, params.TodoID)
+		tags, err := loadTodoTags(ctx, tx, params.TodoID)
 		if err != nil {
 			return err
 		}
@@ -301,13 +296,10 @@ func (s *TodoStore) Delete(ctx context.Context, params todo.DeleteParams) (todo.
 	return deleted, nil
 }
 
-// List executes a validated, workspace-scoped filter with keyset pagination.
+// List executes a validated filter with keyset pagination.
 func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListResult, error) {
 	if s == nil || s.db == nil {
 		return todo.ListResult{}, platform.NewValidation("todo_store", "unconfigured", "database is required")
-	}
-	if !query.WorkspaceID.Valid() {
-		return todo.ListResult{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if query.Sort.Field == "" && query.Sort.Direction == "" {
 		query.Sort = todo.DefaultSort()
@@ -322,8 +314,8 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 		return todo.ListResult{}, err
 	}
 
-	sqlQuery := `SELECT ` + todoColumns + ` FROM todos t WHERE t.workspace_id = ? AND t.deleted_at_ms IS NULL`
-	args := []any{query.WorkspaceID.String()}
+	sqlQuery := `SELECT ` + todoColumns + ` FROM todos t WHERE t.deleted_at_ms IS NULL`
+	args := []any{}
 
 	if len(query.Statuses) > 0 {
 		placeholders := make([]string, 0, len(query.Statuses))
@@ -376,8 +368,8 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 	for _, key := range query.TagsAll {
 		sqlQuery += ` AND EXISTS (
 			SELECT 1 FROM todo_tags tt
-			JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
-			WHERE tt.workspace_id = t.workspace_id AND tt.todo_id = t.id AND tg.normalized_key = ?
+			JOIN tags tg ON tg.id = tt.tag_id
+			WHERE tt.todo_id = t.id AND tg.normalized_key = ?
 		)`
 		args = append(args, key)
 	}
@@ -389,8 +381,8 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 		}
 		sqlQuery += ` AND EXISTS (
 			SELECT 1 FROM todo_tags tt
-			JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
-			WHERE tt.workspace_id = t.workspace_id AND tt.todo_id = t.id
+			JOIN tags tg ON tg.id = tt.tag_id
+			WHERE tt.todo_id = t.id
 			  AND tg.normalized_key IN (` + strings.Join(placeholders, ",") + `)
 		)`
 	}
@@ -402,13 +394,13 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 		}
 		sqlQuery += ` AND NOT EXISTS (
 			SELECT 1 FROM todo_tags tt
-			JOIN tags tg ON tg.workspace_id = tt.workspace_id AND tg.id = tt.tag_id
-			WHERE tt.workspace_id = t.workspace_id AND tt.todo_id = t.id
+			JOIN tags tg ON tg.id = tt.tag_id
+			WHERE tt.todo_id = t.id
 			  AND tg.normalized_key IN (` + strings.Join(placeholders, ",") + `)
 		)`
 	}
 
-	searchClause, searchArgs := buildSearchClause(query.WorkspaceID, query.SearchTerms)
+	searchClause, searchArgs := buildSearchClause(query.SearchTerms)
 	if searchClause != "" {
 		sqlQuery += searchClause
 		args = append(args, searchArgs...)
@@ -478,10 +470,10 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 		if s.beforeAttachTags != nil {
 			s.beforeAttachTags()
 		}
-		if err := attachTags(ctx, tx, query.WorkspaceID, items); err != nil {
+		if err := attachTags(ctx, tx, items); err != nil {
 			return err
 		}
-		if err := attachLinks(ctx, tx, query.WorkspaceID, items); err != nil {
+		if err := attachLinks(ctx, tx, items); err != nil {
 			return err
 		}
 		result = todo.ListResult{Items: items, HasMore: hasMore}
@@ -493,16 +485,13 @@ func (s *TodoStore) List(ctx context.Context, query todo.ListQuery) (todo.ListRe
 	return result, nil
 }
 
-// RebuildSearch rebuilds the FTS projection for one workspace or for all workspaces.
-func (s *TodoStore) RebuildSearch(ctx context.Context, workspaceID *platform.ID) error {
+// RebuildSearch rebuilds the FTS projection.
+func (s *TodoStore) RebuildSearch(ctx context.Context) error {
 	if s == nil || s.db == nil {
 		return platform.NewValidation("todo_store", "unconfigured", "database is required")
 	}
-	if workspaceID != nil && !workspaceID.Valid() {
-		return platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		return rebuildSearchTx(ctx, tx, workspaceID)
+		return rebuildSearchTx(ctx, tx)
 	})
 }
 
@@ -510,13 +499,12 @@ func insertTodoTx(ctx context.Context, tx *sql.Tx, item todo.Todo) error {
 	_, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO todos
-		 (id, workspace_id, owner_user_id, title, note, next_action, acceptance_criteria,
+		 (id, owner_user_id, title, note, next_action, acceptance_criteria,
 		  status, status_label_id, status_reason, priority, due_kind, due_day, due_at_ms, remind_at_ms,
 		  source_type, source_id, created_by_type, created_by_id, revision,
 		  created_at_ms, updated_at_ms, closed_at_ms, deleted_at_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.ID.String(),
-		item.WorkspaceID.String(),
 		idArg(item.OwnerUserID),
 		item.Title,
 		stringArg(item.Note),
@@ -554,7 +542,7 @@ func updateTodoTx(ctx context.Context, tx *sql.Tx, params todo.SaveParams) error
 		     status = ?, status_label_id = ?, status_reason = ?, priority = ?, due_kind = ?, due_day = ?, due_at_ms = ?,
 		     remind_at_ms = ?, revision = ?, updated_at_ms = ?,
 		     closed_at_ms = ?, deleted_at_ms = ?
-		 WHERE workspace_id = ? AND id = ? AND deleted_at_ms IS NULL AND revision = ?`,
+		 WHERE id = ? AND deleted_at_ms IS NULL AND revision = ?`,
 		idArg(params.Todo.OwnerUserID),
 		params.Todo.Title,
 		stringArg(params.Todo.Note),
@@ -572,7 +560,6 @@ func updateTodoTx(ctx context.Context, tx *sql.Tx, params todo.SaveParams) error
 		platform.UnixMillis(params.Todo.UpdatedAt),
 		timeArg(params.Todo.ClosedAt),
 		timeArg(params.Todo.DeletedAt),
-		params.WorkspaceID.String(),
 		params.Todo.ID.String(),
 		params.ExpectedRevision,
 	)
@@ -589,7 +576,7 @@ func updateTodoTx(ctx context.Context, tx *sql.Tx, params todo.SaveParams) error
 	return nil
 }
 
-func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, specs []todo.TagSpec, now time.Time, allowCreate bool) ([]todo.Tag, error) {
+func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, specs []todo.TagSpec, now time.Time, allowCreate bool) ([]todo.Tag, error) {
 	if len(specs) == 0 {
 		return []todo.Tag{}, nil
 	}
@@ -605,7 +592,7 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		}
 		seen[spec.NormalizedKey] = struct{}{}
 
-		tag, err := findTagByKeyTx(ctx, tx, workspaceID, spec.NormalizedKey)
+		tag, err := findTagByKeyTx(ctx, tx, spec.NormalizedKey)
 		if err == nil {
 			tags = append(tags, tag)
 			continue
@@ -621,7 +608,7 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		}
 		color := spec.Color
 		if spec.CategoryKey != "" {
-			groupColor, err := categoryColorTx(ctx, tx, workspaceID, spec.CategoryKey)
+			groupColor, err := categoryColorTx(ctx, tx, spec.CategoryKey)
 			if err != nil {
 				return nil, err
 			}
@@ -634,7 +621,6 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		}
 		tag = todo.Tag{
 			ID:            spec.ID,
-			WorkspaceID:   workspaceID,
 			Name:          spec.Name,
 			NormalizedKey: spec.NormalizedKey,
 			CategoryName:  spec.CategoryName,
@@ -646,11 +632,10 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		}
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO tags (id, workspace_id, name, normalized_key, category_name, category_key, color,
+			`INSERT INTO tags (id, name, normalized_key, category_name, category_key, color,
 			                   revision, created_at_ms, updated_at_ms, sort_order)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags WHERE workspace_id = ?))`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM tags))`,
 			tag.ID.String(),
-			workspaceID.String(),
 			tag.Name,
 			tag.NormalizedKey,
 			nullableTagText(tag.CategoryName),
@@ -659,7 +644,6 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 			tag.Revision,
 			platform.UnixMillis(now),
 			platform.UnixMillis(now),
-			workspaceID.String(),
 		); err != nil {
 			return nil, fault.Wrap(err, "insert tag")
 		}
@@ -670,19 +654,18 @@ func resolveTagSpecsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID,
 		tags = append(tags, tag)
 	}
 	if createdAny {
-		if _, err := bumpTagOrderRevisionTx(ctx, tx, workspaceID, now); err != nil {
+		if _, err := bumpTagOrderRevisionTx(ctx, tx, now); err != nil {
 			return nil, err
 		}
 	}
 	return tags, nil
 }
 
-func findTagByKeyTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, key string) (todo.Tag, error) {
+func findTagByKeyTx(ctx context.Context, tx *sql.Tx, key string) (todo.Tag, error) {
 	tag, err := scanTag(tx.QueryRowContext(
 		ctx,
-		`SELECT id, workspace_id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
-		 FROM tags WHERE workspace_id = ? AND normalized_key = ?`,
-		workspaceID.String(),
+		`SELECT id, name, normalized_key, category_name, category_key, color, revision, created_at_ms, updated_at_ms
+		 FROM tags WHERE normalized_key = ?`,
 		key,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -694,7 +677,7 @@ func findTagByKeyTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, ke
 	return tag, nil
 }
 
-func normalizeAndVerifyTagIDsTx(ctx context.Context, tx *sql.Tx, workspaceID platform.ID, ids []platform.ID) ([]platform.ID, error) {
+func normalizeAndVerifyTagIDsTx(ctx context.Context, tx *sql.Tx, ids []platform.ID) ([]platform.ID, error) {
 	if len(ids) == 0 {
 		return []platform.ID{}, nil
 	}
@@ -712,8 +695,7 @@ func normalizeAndVerifyTagIDsTx(ctx context.Context, tx *sql.Tx, workspaceID pla
 		var count int
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT count(*) FROM tags WHERE workspace_id = ? AND id = ?`,
-			workspaceID.String(),
+			`SELECT count(*) FROM tags WHERE id = ?`,
 			id.String(),
 		).Scan(&count); err != nil {
 			return nil, fault.Wrap(err, "verify Todo tag")
@@ -726,11 +708,10 @@ func normalizeAndVerifyTagIDsTx(ctx context.Context, tx *sql.Tx, workspaceID pla
 	return out, nil
 }
 
-func replaceTodoTagsTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID platform.ID, tagIDs []platform.ID, now time.Time) error {
+func replaceTodoTagsTx(ctx context.Context, tx *sql.Tx, todoID platform.ID, tagIDs []platform.ID, now time.Time) error {
 	if _, err := tx.ExecContext(
 		ctx,
-		`DELETE FROM todo_tags WHERE workspace_id = ? AND todo_id = ?`,
-		workspaceID.String(),
+		`DELETE FROM todo_tags WHERE todo_id = ?`,
 		todoID.String(),
 	); err != nil {
 		return fault.Wrap(err, "clear Todo tag associations")
@@ -738,8 +719,7 @@ func replaceTodoTagsTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID plat
 	for _, tagID := range tagIDs {
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO todo_tags (workspace_id, todo_id, tag_id, created_at_ms) VALUES (?, ?, ?, ?)`,
-			workspaceID.String(),
+			`INSERT INTO todo_tags (todo_id, tag_id, created_at_ms) VALUES (?, ?, ?)`,
 			todoID.String(),
 			tagID.String(),
 			platform.UnixMillis(now),
@@ -750,7 +730,7 @@ func replaceTodoTagsTx(ctx context.Context, tx *sql.Tx, workspaceID, todoID plat
 	return nil
 }
 
-func buildSearchClause(workspaceID platform.ID, terms []string) (string, []any) {
+func buildSearchClause(terms []string) (string, []any) {
 	if len(terms) == 0 {
 		return "", nil
 	}
@@ -771,19 +751,18 @@ func buildSearchClause(workspaceID platform.ID, terms []string) (string, []any) 
 		for _, term := range long {
 			phrases = append(phrases, quoteFTSPhrase(term))
 		}
-		clause.WriteString(` AND t.id IN (SELECT todo_id FROM todo_fts WHERE workspace_id = ? AND todo_fts MATCH ?)`)
-		args = append(args, workspaceID.String(), strings.Join(phrases, " AND "))
+		clause.WriteString(` AND t.id IN (SELECT todo_id FROM todo_fts WHERE todo_fts MATCH ?)`)
+		args = append(args, strings.Join(phrases, " AND "))
 	}
 	for _, term := range short {
 		pattern := likePattern(term)
 		clause.WriteString(` AND t.id IN (
 			SELECT todo_id FROM todo_fts
-			WHERE workspace_id = ?
-			  AND (title LIKE ? ESCAPE '\' OR note LIKE ? ESCAPE '\'
+			WHERE (title LIKE ? ESCAPE '\' OR note LIKE ? ESCAPE '\'
 			       OR next_action LIKE ? ESCAPE '\' OR acceptance_criteria LIKE ? ESCAPE '\'
 			       OR tags LIKE ? ESCAPE '\')
 		)`)
-		args = append(args, workspaceID.String(), pattern, pattern, pattern, pattern, pattern)
+		args = append(args, pattern, pattern, pattern, pattern, pattern)
 	}
 	return clause.String(), args
 }
@@ -817,11 +796,11 @@ func priorityArg(value *todo.Priority) any {
 	return string(*value)
 }
 
-func validateActivityForTodo(activity todo.Activity, workspaceID, todoID platform.ID) error {
+func validateActivityForTodo(activity todo.Activity, todoID platform.ID) error {
 	if err := todo.ValidateActivity(activity); err != nil {
 		return err
 	}
-	if activity.WorkspaceID != workspaceID || activity.TodoID != todoID {
+	if activity.TodoID != todoID {
 		return platform.NewValidation("activity", "invalid", "activity identifiers must match the Todo")
 	}
 	return nil

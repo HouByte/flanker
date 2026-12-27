@@ -13,7 +13,7 @@ const (
 	CapabilitySettingsGet = "settings.get"
 	// CapabilitySettingsSetFeatureEnabled toggles one local feature.
 	CapabilitySettingsSetFeatureEnabled = "settings.set_feature_enabled"
-	// CapabilitySettingsRotateFeatureKey rotates the API key for one workspace feature.
+	// CapabilitySettingsRotateFeatureKey rotates the API key for one local feature.
 	CapabilitySettingsRotateFeatureKey = "settings.rotate_feature_key"
 )
 
@@ -42,37 +42,35 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 	return []capability.Definition{
 		{
 			Descriptor: capability.Descriptor{
-				Name:            CapabilitySettingsGet,
-				Title:           "Read Local Settings",
-				Description:     "Return generic local feature toggles, runtime status, and the current Workspace API key.",
-				TargetType:      "settings",
-				InputSchema:     capability.ObjectSchema(map[string]any{}),
-				OutputSchema:    snapshotSchema,
-				RequiredScope:   capability.ScopeWorkspaceRead,
-				Idempotency:     capability.IdempotencyNone,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				Name:          CapabilitySettingsGet,
+				Title:         "Read Local Settings",
+				Description:   "Return generic local feature toggles, runtime status, and the current local API key.",
+				TargetType:    "settings",
+				InputSchema:   capability.ObjectSchema(map[string]any{}),
+				OutputSchema:  snapshotSchema,
+				RequiredScope: capability.ScopeSystemRead,
+				Idempotency:   capability.IdempotencyNone,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(_ context.Context, call capability.Call) (any, error) {
-				return service.Snapshot(call.Principal.WorkspaceID()), nil
+				return service.Snapshot(), nil
 			},
 		},
 		{
 			Descriptor: capability.Descriptor{
 				Name:        CapabilitySettingsSetFeatureEnabled,
 				Title:       "Toggle Local Feature",
-				Description: "Start or stop one local feature and persist its desired state for the current Workspace.",
+				Description: "Start or stop one local feature and persist its desired state.",
 				TargetType:  "settings",
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"feature_id": capability.StringSchema(),
 					"enabled":    capability.BooleanSchema(),
 				}, "feature_id", "enabled"),
-				OutputSchema:    commandSchema,
-				RequiredScope:   capability.ScopeWorkspaceRead,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  commandSchema,
+				RequiredScope: capability.ScopeSystemRead,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input struct {
@@ -98,17 +96,16 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 			Descriptor: capability.Descriptor{
 				Name:        CapabilitySettingsRotateFeatureKey,
 				Title:       "Rotate Local API Key",
-				Description: "Replace the current Workspace API key used by a local feature.",
+				Description: "Replace the current API key used by a local feature.",
 				TargetType:  "settings",
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"feature_id": capability.StringSchema(),
 				}, "feature_id"),
-				OutputSchema:    commandSchema,
-				RequiredScope:   capability.ScopeWorkspaceRead,
-				Idempotency:     capability.IdempotencyOptional,
-				Mutating:        true,
-				WorkspaceScoped: true,
-				AllowedActors:   allowedActors,
+				OutputSchema:  commandSchema,
+				RequiredScope: capability.ScopeSystemRead,
+				Idempotency:   capability.IdempotencyOptional,
+				Mutating:      true,
+				AllowedActors: allowedActors,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				var input struct {

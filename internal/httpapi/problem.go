@@ -108,13 +108,11 @@ func gatewayErrorStatus(apiErr *gateway.Error) (int, string, string) {
 	case gateway.CodeUnauthenticated:
 		return http.StatusUnauthorized, "Authentication required", "a valid X-API-Key header is required"
 	case gateway.CodePermissionDenied:
-		return http.StatusForbidden, "Permission denied", "the token lacks the required workspace scope"
+		return http.StatusForbidden, "Permission denied", "the token lacks the required scope"
 	case gateway.CodeActorNotAllowed:
 		return http.StatusForbidden, "Actor not allowed", "the authenticated actor cannot perform this operation"
 	case gateway.CodeApprovalRequired:
 		return http.StatusForbidden, "Approval required", "this operation requires an approval workflow"
-	case gateway.CodeWorkspaceNotFound:
-		return http.StatusNotFound, "Workspace not found", "workspace was not found"
 	case gateway.CodeNotFound:
 		return http.StatusNotFound, "Resource not found", "resource was not found"
 	case gateway.CodeRevisionConflict:

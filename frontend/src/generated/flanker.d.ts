@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Read authenticated session
-         * @description Returns the API key-bound Workspace, principal, role, and effective server-owned scopes.
+         * @description Returns the authenticated principal and effective server-owned scopes.
          */
         get: operations["getSession"];
         put?: never;
@@ -24,14 +24,11 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/tag-merges": {
+    "/tag-merges": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         get?: never;
@@ -47,17 +44,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/tags": {
+    "/tags": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
-        /** List or search Workspace tags */
+        /** List or search tags */
         get: operations["listTags"];
         put?: never;
         /** Ensure Tag */
@@ -68,15 +62,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/tags/{tag_id}": {
+    "/tags/{tag_id}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -91,15 +83,13 @@ export interface paths {
         patch: operations["renameTag"];
         trace?: never;
     };
-    "/workspaces/{workspace_id}/tags/{tag_id}/color": {
+    "/tags/{tag_id}/color": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -116,20 +106,17 @@ export interface paths {
         patch: operations["setTagColor"];
         trace?: never;
     };
-    "/workspaces/{workspace_id}/tags/order": {
+    "/tags/order": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         get?: never;
         /**
-         * Reorder Workspace Tags
-         * @description Replaces the complete Workspace tag order with optimistic revision locking.
+         * Reorder Tags
+         * @description Replaces the complete tag order with optimistic revision locking.
          */
         put: operations["reorderTags"];
         post?: never;
@@ -139,14 +126,11 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todo-statuses": {
+    "/todo-statuses": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         /** List custom Todo status labels */
@@ -160,15 +144,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todo-statuses/{status_label_id}": {
+    "/todo-statuses/{status_label_id}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+                /** @description Canonical ULID of a custom Todo status label. */
                 status_label_id: components["parameters"]["StatusLabelID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -183,26 +165,23 @@ export interface paths {
         patch: operations["renameTodoStatusLabel"];
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos": {
+    "/todos": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         /**
          * List Todos
-         * @description Cursor-paginated Workspace Todo query with repeated filters, tag matrices, and search.
+         * @description Cursor-paginated Todo query with repeated filters, tag matrices, and search.
          */
         get: operations["listTodos"];
         put?: never;
         /**
          * Create Todo
          * @description Creates a Todo and returns its initial revision. Idempotency-Key is required.
-         *     A caller using tag_names also needs workspace.tag.write for tag creation.
+         *     A caller using tag_names also needs tag.write for tag creation.
          */
         post: operations["createTodo"];
         delete?: never;
@@ -211,15 +190,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/{todo_id}": {
+    "/todos/{todo_id}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -235,15 +212,13 @@ export interface paths {
         patch: operations["updateTodo"];
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/{todo_id}/activities": {
+    "/todos/{todo_id}/activities": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -258,15 +233,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/{todo_id}/links": {
+    "/todos/{todo_id}/links": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -280,15 +253,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/{todo_id}/reopen": {
+    "/todos/{todo_id}/reopen": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -305,15 +276,13 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/{todo_id}/tags": {
+    "/todos/{todo_id}/tags": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -328,17 +297,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}": {
+    "/todos/{todo_id}/tags/{tag_id}": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -352,19 +319,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/workspaces/{workspace_id}/todos/events": {
+    "/todos/events": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         /**
          * Stream Todo change events
-         * @description Server-Sent Events stream backed by the durable Workspace outbox. Each event
+         * @description Server-Sent Events stream backed by the durable outbox. Each event
          *     uses `id: <sequence>`, `event: <topic>`, and a JSON data payload matching
          *     SSEEvent. Without Last-Event-ID the stream begins at the current committed
          *     sequence; reconnects with Last-Event-ID resume strictly after that event.
@@ -466,20 +430,12 @@ export interface components {
             tag_ids: string[];
         };
         Session: {
-            role: string;
             scopes: string[];
             user: {
                 display_name: string;
                 id: string;
                 locale: string;
                 timezone: string | null;
-            };
-            workspace: {
-                default_timezone: string;
-                id: string;
-                name: string;
-                slug: string;
-                status: string;
             };
         };
         SessionEnvelope: {
@@ -499,7 +455,6 @@ export interface components {
             payload: unknown;
             sequence: number;
             topic: string;
-            workspace_id: string;
         };
         Tag: {
             category: string | null;
@@ -511,7 +466,14 @@ export interface components {
             revision: number;
             updated_at_ms: number;
             value: string;
-            workspace_id: string;
+        };
+        TagCollection: {
+            items: components["schemas"]["Tag"][];
+            revision: number;
+        };
+        TagCollectionEnvelope: {
+            data: components["schemas"]["TagCollection"];
+            request_id: string;
         };
         TagEnvelope: {
             data: components["schemas"]["Tag"];
@@ -551,7 +513,6 @@ export interface components {
             tags: components["schemas"]["Tag"][];
             title: string;
             updated_at_ms: number;
-            workspace_id: string;
         };
         TodoActivity: {
             actor_id: string;
@@ -562,7 +523,6 @@ export interface components {
             id: string;
             kind: string;
             todo_id: string;
-            workspace_id: string;
         };
         TodoActivityList: {
             items: components["schemas"]["TodoActivity"][];
@@ -586,7 +546,6 @@ export interface components {
             target_revision: number | null;
             target_type: string;
             todo_id: string;
-            workspace_id: string;
         };
         TodoLinkList: {
             items: components["schemas"]["TodoLink"][];
@@ -615,7 +574,6 @@ export interface components {
             normalized_key: string;
             revision: number;
             updated_at_ms: number;
-            workspace_id: string;
         };
         TodoStatusLabelEnvelope: {
             data: components["schemas"]["TodoStatusLabel"];
@@ -643,14 +601,6 @@ export interface components {
             status_reason?: string | null;
             title?: string;
         };
-        WorkspaceTagList: {
-            items: components["schemas"]["Tag"][];
-            revision: number;
-        };
-        WorkspaceTagListEnvelope: {
-            data: components["schemas"]["WorkspaceTagList"];
-            request_id: string;
-        };
     };
     responses: {
         /** @description Malformed JSON, invalid query parameter, or unknown field. */
@@ -671,7 +621,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Authenticated API key lacks a required Workspace scope or actor permission. */
+        /** @description Authenticated API key lacks a required scope or actor permission. */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -689,7 +639,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Missing target or target outside the API key's Workspace. */
+        /** @description Missing target resource. */
         NotFound: {
             headers: {
                 [name: string]: unknown;
@@ -745,7 +695,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description Opaque cursor bound to the current Workspace, filter set, and sort. */
+        /** @description Opaque cursor bound to the filter set and sort. */
         Cursor: string;
         /** @description Inclusive UTC Unix millisecond lower bound. */
         DueAtFromMs: number;
@@ -757,10 +707,7 @@ export interface components {
         DueDayTo: number;
         /** @description Filter by due field representation. */
         DueKind: components["schemas"]["DueKind"];
-        /**
-         * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-         *     normalized input. Replaying the same key and input returns the stored result.
-         */
+        /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
         IdempotencyKey: string;
         /** @description Required opaque idempotency key for replay-safe creation. */
         IdempotencyKeyRequired: string;
@@ -787,9 +734,9 @@ export interface components {
         SourceTypeFilter: components["schemas"]["SourceType"][];
         /** @description Repeat to select multiple Todo statuses. */
         StatusFilter: components["schemas"]["TodoStatus"][];
-        /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+        /** @description Canonical ULID of a custom Todo status label. */
         StatusLabelID: string;
-        /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+        /** @description Canonical ULID of a Tag. */
         TagID: string;
         /** @description Repeat to require all listed normalized tag names. */
         TagsAll: string[];
@@ -797,10 +744,8 @@ export interface components {
         TagsAny: string[];
         /** @description Repeat to exclude listed normalized tag names. */
         TagsNone: string[];
-        /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+        /** @description Canonical ULID of a Todo. */
         TodoID: string;
-        /** @description Workspace bound to the authenticated API key. */
-        WorkspaceID: string;
     };
     requestBodies: never;
     headers: {
@@ -841,16 +786,10 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -888,22 +827,19 @@ export interface operations {
                 q?: components["parameters"]["Q"];
             };
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Matching Workspace tags in configured order. */
+            /** @description Matching tags in configured order. */
             200: {
                 headers: {
                     ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceTagListEnvelope"];
+                    "application/json": components["schemas"]["TagCollectionEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -916,16 +852,10 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -958,19 +888,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -995,19 +920,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1042,19 +962,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1088,18 +1003,12 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -1115,7 +1024,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkspaceTagListEnvelope"];
+                    "application/json": components["schemas"]["TagCollectionEnvelope"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1133,10 +1042,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1160,16 +1066,10 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -1202,19 +1102,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+                /** @description Canonical ULID of a custom Todo status label. */
                 status_label_id: components["parameters"]["StatusLabelID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1240,19 +1135,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a custom Todo status label in the authenticated Workspace. */
+                /** @description Canonical ULID of a custom Todo status label. */
                 status_label_id: components["parameters"]["StatusLabelID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1286,7 +1176,7 @@ export interface operations {
     listTodos: {
         parameters: {
             query?: {
-                /** @description Opaque cursor bound to the current Workspace, filter set, and sort. */
+                /** @description Opaque cursor bound to the filter set and sort. */
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Inclusive UTC Unix millisecond lower bound. */
                 due_at_from_ms?: components["parameters"]["DueAtFromMs"];
@@ -1322,10 +1212,7 @@ export interface operations {
                 tags_none?: components["parameters"]["TagsNone"];
             };
             header?: never;
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1353,10 +1240,7 @@ export interface operations {
                 /** @description Required opaque idempotency key for replay-safe creation. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKeyRequired"];
             };
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -1391,16 +1275,14 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Todo resource in the API key-bound Workspace. */
+            /** @description Todo resource. */
             200: {
                 headers: {
                     ETag: components["headers"]["ETag"];
@@ -1420,19 +1302,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1458,19 +1335,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1509,10 +1381,8 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1543,10 +1413,8 @@ export interface operations {
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1582,10 +1450,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1610,19 +1476,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1653,10 +1514,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1682,19 +1541,14 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1728,21 +1582,16 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /**
-                 * @description Opaque idempotency key scoped to Workspace, principal, capability, and
-                 *     normalized input. Replaying the same key and input returns the stored result.
-                 */
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
                 /** @description Strong revision precondition, for example "rev-7". */
                 "If-Match": components["parameters"]["IfMatch"];
             };
             path: {
-                /** @description Canonical ULID of a Tag in the authenticated Workspace. */
+                /** @description Canonical ULID of a Tag. */
                 tag_id: components["parameters"]["TagID"];
-                /** @description Canonical ULID of a Todo in the authenticated Workspace. */
+                /** @description Canonical ULID of a Todo. */
                 todo_id: components["parameters"]["TodoID"];
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
             };
             cookie?: never;
         };
@@ -1774,10 +1623,7 @@ export interface operations {
                  */
                 "Last-Event-ID"?: components["parameters"]["LastEventID"];
             };
-            path: {
-                /** @description Workspace bound to the authenticated API key. */
-                workspace_id: components["parameters"]["WorkspaceID"];
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

@@ -37,14 +37,14 @@ func TestLocalMCPRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
 	if err := service.AttachRuntime(settings.FeatureMCPServer, newLocalMCPRuntime(localCore, "127.0.0.1:0", nil)); err != nil {
 		t.Fatalf("AttachRuntime(): %v", err)
 	}
-	if _, err := service.EnsureKey(principal); err != nil {
+	if _, err := service.EnsureKey(); err != nil {
 		t.Fatalf("EnsureKey(): %v", err)
 	}
 
 	if err := service.SetFeatureEnabled(ctx, principal, settings.FeatureMCPServer, true); err != nil {
 		t.Fatalf("SetFeatureEnabled(true): %v", err)
 	}
-	feature := service.Snapshot(principal.WorkspaceID()).Features[0]
+	feature := service.Snapshot().Features[0]
 	if !feature.Enabled || feature.Status != settings.FeatureRunning || feature.Endpoint == "" || feature.APIKey == "" {
 		t.Fatalf("enabled MCP feature = %+v", feature)
 	}
@@ -95,7 +95,7 @@ func TestLocalMCPRuntimeFollowsFeatureToggleAndReplacesKey(t *testing.T) {
 	if err := service.RotateFeatureKey(ctx, principal, settings.FeatureMCPServer); err != nil {
 		t.Fatalf("RotateFeatureKey(): %v", err)
 	}
-	feature = service.Snapshot(principal.WorkspaceID()).Features[0]
+	feature = service.Snapshot().Features[0]
 	if feature.APIKey == oldKey {
 		t.Fatal("API key did not rotate")
 	}

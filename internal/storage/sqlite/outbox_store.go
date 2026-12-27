@@ -13,7 +13,7 @@ import (
 )
 
 const outboxColumns = `
-	sequence, id, workspace_id, topic, aggregate_type, aggregate_id, payload, event_version,
+	sequence, id, topic, aggregate_type, aggregate_id, payload, event_version,
 	status, attempts, occurred_at_ms, available_at_ms, published_at_ms, created_at_ms, updated_at_ms`
 
 // OutboxStore provides read access to the transactional outbox for workers and tests.
@@ -26,19 +26,16 @@ func NewOutboxStore(db *DB) *OutboxStore {
 	return &OutboxStore{db: db}
 }
 
-// List returns workspace events ordered by committed Workspace sequence. An empty topic returns all topics.
-func (s *OutboxStore) List(ctx context.Context, workspaceID platform.ID, topic string) ([]outbox.Event, error) {
+// List returns events ordered by committed sequence. An empty topic returns all topics.
+func (s *OutboxStore) List(ctx context.Context, topic string) ([]outbox.Event, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("outbox_store", "unconfigured", "database is required")
 	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
-	}
 
-	query := `SELECT ` + outboxColumns + ` FROM outbox_events WHERE workspace_id = ?`
-	args := []any{workspaceID.String()}
+	query := `SELECT ` + outboxColumns + ` FROM outbox_events`
+	args := []any{}
 	if strings.TrimSpace(topic) != "" {
-		query += ` AND topic = ?`
+		query += ` WHERE topic = ?`
 		args = append(args, topic)
 	}
 	query += ` ORDER BY sequence, id`
@@ -63,21 +60,17 @@ func (s *OutboxStore) List(ctx context.Context, workspaceID platform.ID, topic s
 	return events, nil
 }
 
-// Get returns one outbox event within a workspace.
-func (s *OutboxStore) Get(ctx context.Context, workspaceID, eventID platform.ID) (outbox.Event, error) {
+// Get returns one outbox event by ID.
+func (s *OutboxStore) Get(ctx context.Context, eventID platform.ID) (outbox.Event, error) {
 	if s == nil || s.db == nil {
 		return outbox.Event{}, platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return outbox.Event{}, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if !eventID.Valid() {
 		return outbox.Event{}, platform.NewValidation("event_id", "invalid", "event ID must be a canonical ULID")
 	}
 	event, err := scanOutboxEvent(s.db.Reader().QueryRowContext(
 		ctx,
-		`SELECT `+outboxColumns+` FROM outbox_events WHERE workspace_id = ? AND id = ?`,
-		workspaceID.String(),
+		`SELECT `+outboxColumns+` FROM outbox_events WHERE id = ?`,
 		eventID.String(),
 	))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -89,35 +82,10 @@ func (s *OutboxStore) Get(ctx context.Context, workspaceID, eventID platform.ID)
 	return event, nil
 }
 
-// GetGlobal returns one global outbox event (workspace_id IS NULL) by ID.
-func (s *OutboxStore) GetGlobal(ctx context.Context, eventID platform.ID) (outbox.Event, error) {
-	if s == nil || s.db == nil {
-		return outbox.Event{}, platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !eventID.Valid() {
-		return outbox.Event{}, platform.NewValidation("event_id", "invalid", "event ID must be a canonical ULID")
-	}
-	event, err := scanOutboxEvent(s.db.Reader().QueryRowContext(
-		ctx,
-		`SELECT `+outboxColumns+` FROM outbox_events WHERE workspace_id IS NULL AND id = ?`,
-		eventID.String(),
-	))
-	if errors.Is(err, sql.ErrNoRows) {
-		return outbox.Event{}, platform.ErrNotFound
-	}
-	if err != nil {
-		return outbox.Event{}, fault.Wrap(err, "load global outbox event")
-	}
-	return event, nil
-}
-
-// Pending returns workspace outbox events ready for dispatch in stable order.
-func (s *OutboxStore) Pending(ctx context.Context, workspaceID platform.ID, now time.Time, limit int) ([]outbox.Event, error) {
+// Pending returns outbox events ready for dispatch in stable order.
+func (s *OutboxStore) Pending(ctx context.Context, now time.Time, limit int) ([]outbox.Event, error) {
 	if s == nil || s.db == nil {
 		return nil, platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return nil, platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if limit <= 0 {
 		return []outbox.Event{}, nil
@@ -129,10 +97,9 @@ func (s *OutboxStore) Pending(ctx context.Context, workspaceID platform.ID, now 
 		ctx,
 		`SELECT `+outboxColumns+`
 		 FROM outbox_events
-		 WHERE workspace_id = ? AND status = ? AND available_at_ms <= ?
+		 WHERE status = ? AND available_at_ms <= ?
 		 ORDER BY sequence
 		 LIMIT ?`,
-		workspaceID.String(),
 		string(outbox.StatusPending),
 		platform.UnixMillis(platform.NormalizeTime(now)),
 		limit,
@@ -157,12 +124,9 @@ func (s *OutboxStore) Pending(ctx context.Context, workspaceID platform.ID, now 
 }
 
 // MarkPublished marks events as delivered to the event sink.
-func (s *OutboxStore) MarkPublished(ctx context.Context, workspaceID platform.ID, eventIDs []platform.ID, now time.Time) error {
+func (s *OutboxStore) MarkPublished(ctx context.Context, eventIDs []platform.ID, now time.Time) error {
 	if s == nil || s.db == nil {
 		return platform.NewValidation("outbox_store", "unconfigured", "database is required")
-	}
-	if !workspaceID.Valid() {
-		return platform.NewValidation("workspace_id", "invalid", "workspace ID must be a canonical ULID")
 	}
 	if len(eventIDs) == 0 {
 		return nil
@@ -180,11 +144,10 @@ func (s *OutboxStore) MarkPublished(ctx context.Context, workspaceID platform.ID
 				ctx,
 				`UPDATE outbox_events
 				 SET status = ?, published_at_ms = ?, updated_at_ms = ?, attempts = attempts + 1
-				 WHERE workspace_id = ? AND id = ? AND status IN (?, ?)`,
+				 WHERE id = ? AND status IN (?, ?)`,
 				string(outbox.StatusPublished),
 				nowMs,
 				nowMs,
-				workspaceID.String(),
 				eventID.String(),
 				string(outbox.StatusPending),
 				string(outbox.StatusLeased),

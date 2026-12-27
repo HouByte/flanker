@@ -9,30 +9,30 @@ const examplesDir = new URL("api/examples/", root);
 const contract = YAML.parse(fs.readFileSync(contractPath, "utf8"));
 const expected = {
   "/session": ["get"],
-  "/workspaces/{workspace_id}/todos": ["get", "post"],
-  "/workspaces/{workspace_id}/todos/events": ["get"],
-  "/workspaces/{workspace_id}/todos/{todo_id}": ["get", "patch", "delete"],
-  "/workspaces/{workspace_id}/todos/{todo_id}/reopen": ["post"],
-  "/workspaces/{workspace_id}/todos/{todo_id}/tags": ["get", "put"],
-  "/workspaces/{workspace_id}/todos/{todo_id}/tags/{tag_id}": ["delete"],
-  "/workspaces/{workspace_id}/todos/{todo_id}/links": ["get"],
-  "/workspaces/{workspace_id}/todos/{todo_id}/activities": ["get", "post"],
-  "/workspaces/{workspace_id}/tags": ["get", "post"],
-  "/workspaces/{workspace_id}/tags/order": ["put"],
-  "/workspaces/{workspace_id}/tags/{tag_id}": ["patch", "delete"],
-  "/workspaces/{workspace_id}/tags/{tag_id}/color": ["patch"],
-  "/workspaces/{workspace_id}/tag-merges": ["post"],
-  "/workspaces/{workspace_id}/todo-statuses": ["get", "post"],
-  "/workspaces/{workspace_id}/todo-statuses/{status_label_id}": ["patch", "delete"],
+  "/todos": ["get", "post"],
+  "/todos/events": ["get"],
+  "/todos/{todo_id}": ["get", "patch", "delete"],
+  "/todos/{todo_id}/reopen": ["post"],
+  "/todos/{todo_id}/tags": ["get", "put"],
+  "/todos/{todo_id}/tags/{tag_id}": ["delete"],
+  "/todos/{todo_id}/links": ["get"],
+  "/todos/{todo_id}/activities": ["get", "post"],
+  "/tags": ["get", "post"],
+  "/tags/order": ["put"],
+  "/tags/{tag_id}": ["patch", "delete"],
+  "/tags/{tag_id}/color": ["patch"],
+  "/tag-merges": ["post"],
+  "/todo-statuses": ["get", "post"],
+  "/todo-statuses/{status_label_id}": ["patch", "delete"],
 };
 const methods = new Set(["get", "post", "put", "patch", "delete", "options", "head", "trace"]);
 const scopes = new Set([
-  "workspace.read",
-  "workspace.todo.read",
-  "workspace.todo.write",
-  "workspace.todo.complete",
-  "workspace.tag.read",
-  "workspace.tag.write",
+  "system.read",
+  "todo.read",
+  "todo.write",
+  "todo.complete",
+  "tag.read",
+  "tag.write",
 ]);
 
 function fail(message) {
@@ -57,14 +57,11 @@ if (JSON.stringify(actualPaths) !== JSON.stringify(expectedPaths)) {
 const operationIds = new Set();
 let operations = 0;
 for (const [apiPath, pathItem] of Object.entries(paths)) {
-  if (apiPath !== "/session") {
-    if (!apiPath.startsWith("/workspaces/{workspace_id}/")) {
-      fail(`workspace resource path must include /workspaces/{workspace_id}: ${apiPath}`);
-    }
-    const parameters = pathItem.parameters ?? [];
-    if (!parameters.some((param) => param.$ref === "#/components/parameters/WorkspaceID")) {
-      fail(`${apiPath} must declare the WorkspaceID path parameter`);
-    }
+  if (apiPath.includes("workspace")) {
+    fail(`resource path must not contain workspace scope: ${apiPath}`);
+  }
+  if ((pathItem.parameters ?? []).some((param) => String(param.$ref ?? "").includes("Workspace"))) {
+    fail(`${apiPath} must not declare a workspace path parameter`);
   }
   const actualMethods = Object.keys(pathItem).filter((key) => methods.has(key)).sort();
   const wantedMethods = [...expected[apiPath]].sort();
@@ -92,8 +89,8 @@ for (const [apiPath, pathItem] of Object.entries(paths)) {
 }
 
 for (const [apiPath, method] of [
-  ["/workspaces/{workspace_id}/todos", "post"],
-  ["/workspaces/{workspace_id}/todos/{todo_id}/activities", "post"],
+  ["/todos", "post"],
+  ["/todos/{todo_id}/activities", "post"],
 ]) {
   const params = paths[apiPath][method].parameters ?? [];
   if (!params.some((param) => param.$ref === "#/components/parameters/IdempotencyKeyRequired")) {
@@ -101,7 +98,7 @@ for (const [apiPath, method] of [
   }
 }
 
-const updateOperation = paths["/workspaces/{workspace_id}/todos/{todo_id}"].patch;
+const updateOperation = paths["/todos/{todo_id}"].patch;
 const conditionalScopes = updateOperation["x-conditional-scopes"];
 if (!Array.isArray(conditionalScopes) || conditionalScopes.length !== 1) {
   fail("todo.update must declare one x-conditional-scopes entry");
@@ -113,7 +110,7 @@ if (
   condition.in.length !== 2 ||
   !condition.in.includes("done") ||
   !condition.in.includes("canceled") ||
-  condition.scope !== "workspace.todo.complete"
+  condition.scope !== "todo.complete"
 ) {
   fail(`todo.update x-conditional-scopes drifted: ${JSON.stringify(condition)}`);
 }
@@ -163,8 +160,8 @@ const problemExample = readJSON("revision-conflict.problem.json");
 for (const key of contract.components.schemas.Problem.required ?? []) {
   if (!Object.hasOwn(problemExample, key)) fail(`problem example missing field ${key}`);
 }
-if (!problemExample.instance.startsWith("/flanker/api/v1/workspaces/")) {
-  fail(`problem example instance is not Workspace-scoped: ${problemExample.instance}`);
+if (!problemExample.instance.startsWith("/flanker/api/v1/")) {
+  fail(`problem example instance is not inside the Flanker API namespace: ${problemExample.instance}`);
 }
 
 const mcpExample = readJSON("mcp-todo-create.json");

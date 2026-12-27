@@ -86,7 +86,6 @@ func TestDescriptorActorAndScopeValidation(t *testing.T) {
 	descriptor := testDescriptor("todo.actor")
 	descriptor.Mutating = true
 	descriptor.Idempotency = IdempotencyOptional
-	descriptor.WorkspaceScoped = true
 	descriptor.RequiredScope = ScopeTodoWrite
 	descriptor.TargetType = "todo"
 	descriptor.AllowedActors = []identity.ActorType{identity.ActorUser, identity.ActorSystem}

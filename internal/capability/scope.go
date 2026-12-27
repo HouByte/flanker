@@ -1,31 +1,31 @@
 package capability
 
-// Scope identifies a workspace capability boundary checked by the gateway.
+// Scope identifies a capability authorization boundary checked by the gateway.
 type Scope string
 
 const (
-	// ScopeWorkspaceRead permits reading workspace-level streams and metadata.
-	ScopeWorkspaceRead Scope = "workspace.read"
+	// ScopeSystemRead permits reading system-level streams and metadata.
+	ScopeSystemRead Scope = "system.read"
 	// ScopeTodoRead permits reading Todos and Todo links.
-	ScopeTodoRead Scope = "workspace.todo.read"
+	ScopeTodoRead Scope = "todo.read"
 	// ScopeTodoWrite permits creating and mutating Todos and their links.
-	ScopeTodoWrite Scope = "workspace.todo.write"
+	ScopeTodoWrite Scope = "todo.write"
 	// ScopeTodoComplete permits completing and reopening Todos.
-	ScopeTodoComplete Scope = "workspace.todo.complete"
+	ScopeTodoComplete Scope = "todo.complete"
 	// ScopeTagRead permits reading and searching tags.
-	ScopeTagRead Scope = "workspace.tag.read"
+	ScopeTagRead Scope = "tag.read"
 	// ScopeTagWrite permits creating and mutating tags.
-	ScopeTagWrite Scope = "workspace.tag.write"
+	ScopeTagWrite Scope = "tag.write"
 	// ScopeModelRead permits reading model connections, bindings, and slot assignments.
-	ScopeModelRead Scope = "workspace.model.read"
+	ScopeModelRead Scope = "model.read"
 	// ScopeModelWrite permits creating and mutating model connections, bindings, and slots.
-	ScopeModelWrite Scope = "workspace.model.write"
+	ScopeModelWrite Scope = "model.write"
 )
 
-// AllScopes returns every workspace scope defined for the first release.
+// AllScopes returns every scope defined for the first release.
 func AllScopes() []Scope {
 	return []Scope{
-		ScopeWorkspaceRead,
+		ScopeSystemRead,
 		ScopeTodoRead,
 		ScopeTodoWrite,
 		ScopeTodoComplete,
@@ -36,10 +36,10 @@ func AllScopes() []Scope {
 	}
 }
 
-// Valid reports whether s is a defined workspace scope.
+// Valid reports whether s is a defined scope.
 func (s Scope) Valid() bool {
 	switch s {
-	case ScopeWorkspaceRead, ScopeTodoRead, ScopeTodoWrite, ScopeTodoComplete, ScopeTagRead, ScopeTagWrite,
+	case ScopeSystemRead, ScopeTodoRead, ScopeTodoWrite, ScopeTodoComplete, ScopeTagRead, ScopeTagWrite,
 		ScopeModelRead, ScopeModelWrite:
 		return true
 	default:

@@ -16,14 +16,6 @@ export type TodoPriority = "P0" | "P1" | "P2" | "P3";
 export type DueKind = "none" | "date" | "datetime";
 export type SourceType = "manual" | "conversation" | "agent" | "routine" | "mcp" | "import";
 
-export interface WorkspaceSummary {
-  id: string;
-  name: string;
-  slug: string;
-  status: "active" | "disabled";
-  default_timezone: string;
-}
-
 export interface UserSummary {
   id: string;
   display_name: string;
@@ -32,9 +24,7 @@ export interface UserSummary {
 }
 
 export interface Session {
-  workspace: WorkspaceSummary;
   user: UserSummary;
-  role: string;
   scopes: string[];
 }
 
@@ -50,13 +40,11 @@ export interface CapabilityDescriptor {
   idempotency_required: boolean;
   emitted_events: string[];
   mutating: boolean;
-  workspace_scoped: boolean;
   allowed_actors?: string[];
 }
 
 export interface Tag {
   id: string;
-  workspace_id: string;
   name: string;
   normalized_key: string;
   category: string | null;
@@ -69,7 +57,6 @@ export interface Tag {
 
 export interface StatusLabel {
   id: string;
-  workspace_id: string;
   name: string;
   normalized_key: string;
   bucket: TodoStatus;
@@ -81,7 +68,6 @@ export interface StatusLabel {
 
 export interface TodoLink {
   id: string;
-  workspace_id: string;
   todo_id: string;
   relation: string;
   target_type: string;
@@ -95,7 +81,6 @@ export interface TodoLink {
 
 export interface Todo {
   id: string;
-  workspace_id: string;
   owner_user_id: string | null;
   title: string;
   note: string | null;
@@ -127,7 +112,6 @@ export interface TodoDetail extends Todo {}
 
 export interface TodoActivity {
   id: string;
-  workspace_id: string;
   todo_id: string;
   kind: string;
   actor_type: string;
@@ -352,7 +336,6 @@ export type ModelSlotKey = "assistant" | "quick" | "complex";
 
 export interface ModelConnection {
   id: string;
-  workspace_id: string;
   provider_key: string;
   variant_key: string;
   provider_name: string;
@@ -374,7 +357,6 @@ export interface ModelConnection {
 
 export interface ModelBinding {
   id: string;
-  workspace_id: string;
   connection_id: string;
   remote_model_id: string;
   display_name: string;
@@ -418,7 +400,6 @@ export interface ModelVerificationCheck {
 
 export interface ModelVerificationRun {
   id: string;
-  workspace_id: string;
   connection_id: string;
   binding_id: string | null;
   upstream_format: string;
@@ -445,7 +426,6 @@ export interface ModelRemoteCatalogModel {
 }
 
 export interface ModelProviderCatalogCache {
-  workspace_id: string;
   connection_id: string;
   models: ModelRemoteCatalogModel[];
   synced_at_ms: number;

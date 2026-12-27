@@ -63,12 +63,12 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if len(activities) != 1 || activities[0].Kind != todo.ActivityCreated {
 		t.Fatalf("initial activities = %+v", activities)
 	}
-	createdEvents := env.events(created.WorkspaceID, outbox.TopicTodoCreated)
+	createdEvents := env.events(outbox.TopicTodoCreated)
 	if len(createdEvents) != 1 {
 		t.Fatalf("todo.created events = %d, want 1", len(createdEvents))
 	}
-	if len(env.events(created.WorkspaceID, outbox.TopicTagCreated)) != 2 {
-		t.Fatalf("tag.created events = %d, want 2", len(env.events(created.WorkspaceID, outbox.TopicTagCreated)))
+	if len(env.events(outbox.TopicTagCreated)) != 2 {
+		t.Fatalf("tag.created events = %d, want 2", len(env.events(outbox.TopicTagCreated)))
 	}
 	var createdPayload outbox.TodoEventPayload
 	if err := json.Unmarshal(createdEvents[0].Payload, &createdPayload); err != nil {
@@ -80,7 +80,7 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if createdPayload.ActivityID != activities[0].ID.String() || createdPayload.ActorID != env.principal.User.ID.String() {
 		t.Fatalf("todo.created payload actor/activity = %+v", createdPayload)
 	}
-	fetchedEvent, err := env.outbox.Get(ctx, created.WorkspaceID, createdEvents[0].ID)
+	fetchedEvent, err := env.outbox.Get(ctx, createdEvents[0].ID)
 	if err != nil || fetchedEvent.Topic != outbox.TopicTodoCreated || string(fetchedEvent.Payload) != string(createdEvents[0].Payload) {
 		t.Fatalf("OutboxStore.Get() = %+v, err = %v", fetchedEvent, err)
 	}
@@ -104,7 +104,7 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if len(activities) != 2 || activities[1].Kind != todo.ActivityUpdated {
 		t.Fatalf("activities after update = %+v", activities)
 	}
-	updateEvents := env.events(created.WorkspaceID, outbox.TopicTodoUpdated)
+	updateEvents := env.events(outbox.TopicTodoUpdated)
 	if len(updateEvents) != 1 {
 		t.Fatalf("todo.updated events = %d, want 1", len(updateEvents))
 	}
@@ -131,7 +131,7 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if activities[len(activities)-1].Kind != todo.ActivityCompleted {
 		t.Fatalf("last activity after complete = %+v", activities[len(activities)-1])
 	}
-	completedEvents := env.events(created.WorkspaceID, outbox.TopicTodoCompleted)
+	completedEvents := env.events(outbox.TopicTodoCompleted)
 	if len(completedEvents) != 1 {
 		t.Fatalf("todo.completed events = %d, want 1", len(completedEvents))
 	}
@@ -155,7 +155,7 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if activities[len(activities)-1].Kind != todo.ActivityReopened {
 		t.Fatalf("last activity after reopen = %+v", activities[len(activities)-1])
 	}
-	reopenedEvents := env.events(created.WorkspaceID, outbox.TopicTodoReopened)
+	reopenedEvents := env.events(outbox.TopicTodoReopened)
 	if len(reopenedEvents) != 1 {
 		t.Fatal("todo.reopened event was not written")
 	}
@@ -182,7 +182,7 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if lastActivity.Kind != todo.ActivityComment || lastActivity.Body == nil || *lastActivity.Body != "Waiting on review" {
 		t.Fatalf("last activity = %+v", lastActivity)
 	}
-	commentEvents := env.events(created.WorkspaceID, outbox.TopicTodoActivityAdded)
+	commentEvents := env.events(outbox.TopicTodoActivityAdded)
 	if len(commentEvents) != 1 {
 		t.Fatal("todo.activity-added event was not written")
 	}
@@ -205,7 +205,7 @@ func TestTodoLifecycleActivitiesAndOutbox(t *testing.T) {
 	if activities[len(activities)-1].Kind != todo.ActivityDeleted {
 		t.Fatalf("last activity after delete = %+v", activities[len(activities)-1])
 	}
-	deletedEvents := env.events(created.WorkspaceID, outbox.TopicTodoDeleted)
+	deletedEvents := env.events(outbox.TopicTodoDeleted)
 	if len(deletedEvents) != 1 {
 		t.Fatalf("todo.deleted events = %d, want 1", len(deletedEvents))
 	}
@@ -293,7 +293,7 @@ func TestFutureStatusesAndAgentLifecycleAreRejected(t *testing.T) {
 	if len(env.activities(created.ID)) != 2 {
 		t.Fatalf("activities after denied closed-state mutations = %d, want 2", len(env.activities(created.ID)))
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoUpdated)) != 0 {
+	if len(env.events(outbox.TopicTodoUpdated)) != 0 {
 		t.Fatal("denied closed-state mutations emitted todo.updated")
 	}
 
@@ -360,7 +360,7 @@ func TestTodoCreationSourceIsImmutable(t *testing.T) {
 		afterRejected.Source.ID == nil || *afterRejected.Source.ID != originalSourceID {
 		t.Fatalf("rejected PATCH changed source: %+v", afterRejected)
 	}
-	if len(env.activities(created.ID)) != 1 || len(env.events(created.WorkspaceID, outbox.TopicTodoUpdated)) != 0 {
+	if len(env.activities(created.ID)) != 1 || len(env.events(outbox.TopicTodoUpdated)) != 0 {
 		t.Fatal("rejected source PATCH changed activity or outbox state")
 	}
 
@@ -373,21 +373,18 @@ func TestTodoCreationSourceIsImmutable(t *testing.T) {
 	direct.Source = todo.Source{Type: todo.SourceImport, ID: &newSourceID}
 	activityID := env.mustID()
 	eventID := env.mustID()
-	workspaceID := env.principal.WorkspaceID()
 	event, err := outbox.NewEvent(
 		eventID,
-		&workspaceID,
 		outbox.TopicTodoUpdated,
 		outbox.AggregateTodo,
 		created.ID.String(),
 		outbox.TodoEventPayload{
-			WorkspaceID: workspaceID.String(),
-			TodoID:      created.ID.String(),
-			Revision:    2,
-			Status:      string(todo.StatusOpen),
-			ActorType:   string(env.principal.Actor.Type),
-			ActorID:     env.principal.Actor.ID,
-			ActivityID:  activityID.String(),
+			TodoID:     created.ID.String(),
+			Revision:   2,
+			Status:     string(todo.StatusOpen),
+			ActorType:  string(env.principal.Actor.Type),
+			ActorID:    env.principal.Actor.ID,
+			ActivityID: activityID.String(),
 		},
 		now,
 	)
@@ -395,16 +392,14 @@ func TestTodoCreationSourceIsImmutable(t *testing.T) {
 		t.Fatalf("NewEvent() error = %v", err)
 	}
 	saved, err := env.todos.Save(ctx, todo.SaveParams{
-		WorkspaceID:      workspaceID,
 		ExpectedRevision: 1,
 		Todo:             direct,
 		Activity: todo.Activity{
-			ID:          activityID,
-			WorkspaceID: workspaceID,
-			TodoID:      created.ID,
-			Kind:        todo.ActivityUpdated,
-			Actor:       env.principal.Actor,
-			CreatedAt:   now,
+			ID:        activityID,
+			TodoID:    created.ID,
+			Kind:      todo.ActivityUpdated,
+			Actor:     env.principal.Actor,
+			CreatedAt: now,
 		},
 		Event: event,
 		Now:   now,
@@ -440,7 +435,7 @@ func TestUpdateCanCompleteButCannotReopenClosedStatus(t *testing.T) {
 	if completed.Revision != 2 || completed.Status != todo.StatusDone || completed.ClosedAt == nil {
 		t.Fatalf("completed via patch = %+v", completed)
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoCompleted)) != 1 {
+	if len(env.events(outbox.TopicTodoCompleted)) != 1 {
 		t.Fatal("PATCH completion did not emit todo.completed")
 	}
 	if _, err := env.todoService.Update(ctx, env.principal, created.ID, 2, todo.UpdateInput{
@@ -522,8 +517,8 @@ func TestRevisionConflictAndConcurrentUpdates(t *testing.T) {
 	if len(env.activities(created2.ID)) != 2 {
 		t.Fatalf("activities after concurrency = %d, want 2", len(env.activities(created2.ID)))
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoUpdated)) != 2 {
-		t.Fatalf("todo.updated events should include one update per Todo: %d", len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoUpdated)))
+	if len(env.events(outbox.TopicTodoUpdated)) != 2 {
+		t.Fatalf("todo.updated events should include one update per Todo: %d", len(env.events(outbox.TopicTodoUpdated)))
 	}
 }
 
@@ -534,7 +529,7 @@ func TestSaveRollsBackWhenOutboxInsertFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	existingEvents := env.events(env.principal.WorkspaceID(), outbox.TopicTodoCreated)
+	existingEvents := env.events(outbox.TopicTodoCreated)
 	if len(existingEvents) != 1 {
 		t.Fatalf("todo.created events = %d, want 1", len(existingEvents))
 	}
@@ -548,28 +543,24 @@ func TestSaveRollsBackWhenOutboxInsertFails(t *testing.T) {
 
 	activityID := env.mustID()
 	activity := todo.Activity{
-		ID:          activityID,
-		WorkspaceID: created.WorkspaceID,
-		TodoID:      created.ID,
-		Kind:        todo.ActivityUpdated,
-		Actor:       env.principal.Actor,
-		CreatedAt:   now,
+		ID:        activityID,
+		TodoID:    created.ID,
+		Kind:      todo.ActivityUpdated,
+		Actor:     env.principal.Actor,
+		CreatedAt: now,
 	}
-	workspaceID := created.WorkspaceID
 	duplicateEvent, err := outbox.NewEvent(
 		existingEvents[0].ID,
-		&workspaceID,
 		outbox.TopicTodoUpdated,
 		outbox.AggregateTodo,
 		created.ID.String(),
 		outbox.TodoEventPayload{
-			WorkspaceID: created.WorkspaceID.String(),
-			TodoID:      created.ID.String(),
-			Revision:    2,
-			Status:      string(todo.StatusOpen),
-			ActorType:   string(env.principal.Actor.Type),
-			ActorID:     env.principal.Actor.ID,
-			ActivityID:  activityID.String(),
+			TodoID:     created.ID.String(),
+			Revision:   2,
+			Status:     string(todo.StatusOpen),
+			ActorType:  string(env.principal.Actor.Type),
+			ActorID:    env.principal.Actor.ID,
+			ActivityID: activityID.String(),
 		},
 		now,
 	)
@@ -578,7 +569,6 @@ func TestSaveRollsBackWhenOutboxInsertFails(t *testing.T) {
 	}
 
 	_, err = env.todos.Save(ctx, todo.SaveParams{
-		WorkspaceID:      created.WorkspaceID,
 		ExpectedRevision: 1,
 		Todo:             updated,
 		Activity:         activity,
@@ -599,7 +589,7 @@ func TestSaveRollsBackWhenOutboxInsertFails(t *testing.T) {
 	if len(env.activities(created.ID)) != 1 {
 		t.Fatalf("activities after rollback = %d, want 1", len(env.activities(created.ID)))
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoUpdated)) != 0 {
+	if len(env.events(outbox.TopicTodoUpdated)) != 0 {
 		t.Fatal("outbox update event survived failed transaction")
 	}
 }
@@ -625,15 +615,15 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 	if !tagNames["工作"] || !tagNames["Urgent"] {
 		t.Fatalf("tag names = %#v", tagNames)
 	}
-	if len(env.events(created.WorkspaceID, outbox.TopicTagCreated)) != 2 {
-		t.Fatalf("tag.created events = %d, want 2", len(env.events(created.WorkspaceID, outbox.TopicTagCreated)))
+	if len(env.events(outbox.TopicTagCreated)) != 2 {
+		t.Fatalf("tag.created events = %d, want 2", len(env.events(outbox.TopicTagCreated)))
 	}
 
-	beforeOutbox := len(env.events(created.WorkspaceID, ""))
+	beforeOutbox := len(env.events(""))
 	if _, err := env.todoService.QuickCreate(ctx, env.principal, "#one #two"); !errors.Is(err, platform.ErrValidation) {
 		t.Fatalf("QuickCreate(empty title) error = %v, want validation error", err)
 	}
-	afterOutbox := len(env.events(created.WorkspaceID, ""))
+	afterOutbox := len(env.events(""))
 	if afterOutbox != beforeOutbox {
 		t.Fatalf("outbox count changed after rejected quick create: %d -> %d", beforeOutbox, afterOutbox)
 	}
@@ -652,36 +642,32 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 	if len(second.Tags) != 1 || second.Tags[0].Name != "工作" {
 		t.Fatalf("second tags = %+v", second.Tags)
 	}
-	if len(env.events(created.WorkspaceID, outbox.TopicTagCreated)) != 2 {
+	if len(env.events(outbox.TopicTagCreated)) != 2 {
 		t.Fatal("existing tag emitted a duplicate tag.created event")
 	}
 
 	now := platform.NormalizeTime(env.clock.Now())
 	badTodo := todo.Todo{
-		ID:          created.ID,
-		WorkspaceID: env.principal.WorkspaceID(),
-		Title:       "Duplicate ID",
-		Status:      todo.StatusOpen,
-		Due:         todo.Due{Kind: todo.DueNone},
-		Source:      todo.Source{Type: todo.SourceManual},
-		CreatedBy:   env.principal.Actor,
-		Revision:    1,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:        created.ID,
+		Title:     "Duplicate ID",
+		Status:    todo.StatusOpen,
+		Due:       todo.Due{Kind: todo.DueNone},
+		Source:    todo.Source{Type: todo.SourceManual},
+		CreatedBy: env.principal.Actor,
+		Revision:  1,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 	newTagID := env.mustID()
 	activityID := env.mustID()
 	eventID := env.mustID()
 	tagEventID := env.mustID()
-	workspaceID := env.principal.WorkspaceID()
 	tagEvent, err := outbox.NewEvent(
 		tagEventID,
-		&workspaceID,
 		outbox.TopicTagCreated,
 		outbox.AggregateTag,
 		newTagID.String(),
 		outbox.TagEventPayload{
-			WorkspaceID:   workspaceID.String(),
 			TagID:         newTagID.String(),
 			Name:          "Rollback",
 			NormalizedKey: "rollback",
@@ -695,18 +681,16 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 	}
 	todoEvent, err := outbox.NewEvent(
 		eventID,
-		&workspaceID,
 		outbox.TopicTodoCreated,
 		outbox.AggregateTodo,
 		badTodo.ID.String(),
 		outbox.TodoEventPayload{
-			WorkspaceID: workspaceID.String(),
-			TodoID:      badTodo.ID.String(),
-			Revision:    1,
-			Status:      "open",
-			ActorType:   string(env.principal.Actor.Type),
-			ActorID:     env.principal.Actor.ID,
-			ActivityID:  activityID.String(),
+			TodoID:     badTodo.ID.String(),
+			Revision:   1,
+			Status:     "open",
+			ActorType:  string(env.principal.Actor.Type),
+			ActorID:    env.principal.Actor.ID,
+			ActivityID: activityID.String(),
 		},
 		now,
 	)
@@ -714,8 +698,7 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 		t.Fatalf("Todo NewEvent() error = %v", err)
 	}
 	_, err = env.todos.Create(ctx, todo.CreateParams{
-		WorkspaceID: workspaceID,
-		Todo:        badTodo,
+		Todo: badTodo,
 		TagSpecs: []todo.TagSpec{{
 			Name:          "Rollback",
 			NormalizedKey: "rollback",
@@ -723,12 +706,11 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 			CreatedEvent:  &tagEvent,
 		}},
 		Activity: todo.Activity{
-			ID:          activityID,
-			WorkspaceID: workspaceID,
-			TodoID:      badTodo.ID,
-			Kind:        todo.ActivityCreated,
-			Actor:       env.principal.Actor,
-			CreatedAt:   now,
+			ID:        activityID,
+			TodoID:    badTodo.ID,
+			Kind:      todo.ActivityCreated,
+			Actor:     env.principal.Actor,
+			CreatedAt: now,
 		},
 		Event:            todoEvent,
 		Now:              now,
@@ -744,128 +726,8 @@ func TestQuickCreateTagsAtomicallyAndRejectsEmptyTitle(t *testing.T) {
 	if len(tags) != 2 {
 		t.Fatalf("rollback left extra tags: %+v", tags)
 	}
-	if len(env.events(workspaceID, outbox.TopicTagCreated)) != 2 {
+	if len(env.events(outbox.TopicTagCreated)) != 2 {
 		t.Fatal("rollback left extra tag.created outbox event")
-	}
-}
-
-func TestCrossWorkspaceIsolationReturnsNotFound(t *testing.T) {
-	env := newTestEnv(t)
-	ctx := context.Background()
-	other := env.newOtherPrincipal("other")
-
-	created, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{
-		Title:    "Private workspace Todo",
-		TagNames: []string{"Private"},
-	})
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
-	}
-	ownTags, err := env.tagService.List(ctx, env.principal)
-	if err != nil || len(ownTags) != 1 {
-		t.Fatalf("own tags = %+v, err = %v", ownTags, err)
-	}
-	otherTag, err := env.tagService.Ensure(ctx, other, []string{"OtherTag"})
-	if err != nil || len(otherTag) != 1 {
-		t.Fatalf("other Ensure() = %+v, err = %v", otherTag, err)
-	}
-
-	badOwner := other.User.ID
-	if _, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{
-		Title:       "Invalid owner",
-		OwnerUserID: &badOwner,
-		TagNames:    []string{"NeverCreated"},
-	}); !errors.Is(err, platform.ErrValidation) {
-		t.Fatalf("Create(with foreign owner) error = %v, want validation error", err)
-	}
-	if _, exists := env.tagsByKey()["nevercreated"]; exists {
-		t.Fatal("failed Create left a tag behind")
-	}
-	if _, err := env.todoService.Update(ctx, env.principal, created.ID, 1, todo.UpdateInput{
-		OwnerUserID: todo.Some(&badOwner),
-	}); !errors.Is(err, platform.ErrValidation) {
-		t.Fatalf("Update(with foreign owner) error = %v, want validation error", err)
-	}
-
-	createdEvents := env.events(env.principal.WorkspaceID(), outbox.TopicTodoCreated)
-	if len(createdEvents) != 1 {
-		t.Fatalf("todo.created events = %d, want 1", len(createdEvents))
-	}
-	if _, err := env.outbox.Get(ctx, other.WorkspaceID(), createdEvents[0].ID); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace OutboxStore.Get() error = %v, want ErrNotFound", err)
-	}
-	if _, err := env.outbox.Get(ctx, env.principal.WorkspaceID(), createdEvents[0].ID); err != nil {
-		t.Fatalf("same-workspace OutboxStore.Get() error = %v", err)
-	}
-
-	if _, err := env.todoService.Get(ctx, other, created.ID); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace Get error = %v, want ErrNotFound", err)
-	}
-	if _, err := env.todoService.Update(ctx, other, created.ID, 1, todo.UpdateInput{Title: todo.Some("hijack")}); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace Update error = %v, want ErrNotFound", err)
-	}
-	if _, err := env.todoService.Complete(ctx, other, created.ID, 1); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace Complete error = %v, want ErrNotFound", err)
-	}
-	if err := env.todoService.Delete(ctx, other, created.ID, 1); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace Delete error = %v, want ErrNotFound", err)
-	}
-	if _, err := env.tagService.Rename(ctx, other, ownTags[0].ID, ownTags[0].Revision, "Hijacked"); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace tag Rename error = %v, want ErrNotFound", err)
-	}
-	if err := env.tagService.Delete(ctx, other, ownTags[0].ID, ownTags[0].Revision); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace tag Delete error = %v, want ErrNotFound", err)
-	}
-	if _, err := env.tagService.ListForTodo(ctx, other, created.ID); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace ListForTodo error = %v, want ErrNotFound", err)
-	}
-
-	otherPage, err := env.todoService.List(ctx, other, todo.ListInput{})
-	if err != nil {
-		t.Fatalf("other List() error = %v", err)
-	}
-	if len(otherPage.Items) != 0 {
-		t.Fatalf("other workspace sees Todos: %+v", otherPage.Items)
-	}
-	otherTags, err := env.tagService.List(ctx, other)
-	if err != nil || len(otherTags) != 1 || otherTags[0].ID != otherTag[0].ID {
-		t.Fatalf("other tags = %+v, err = %v", otherTags, err)
-	}
-
-	if _, err := env.todoService.ReplaceTags(ctx, env.principal, created.ID, 1, []platform.ID{otherTag[0].ID}); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("cross-workspace tag association error = %v, want ErrNotFound", err)
-	}
-	unchanged, err := env.todoService.Get(ctx, env.principal, created.ID)
-	if err != nil || unchanged.Revision != 1 {
-		t.Fatalf("Todo changed after rejected cross-workspace association: %+v, err = %v", unchanged, err)
-	}
-
-	otherTodo, err := env.todoService.Create(ctx, other, todo.CreateInput{Title: "Other Todo"})
-	if err != nil {
-		t.Fatalf("other Create() error = %v", err)
-	}
-	page, err := env.todoService.List(ctx, env.principal, todo.ListInput{})
-	if err != nil {
-		t.Fatalf("default List() error = %v", err)
-	}
-	if len(page.Items) != 1 || page.Items[0].ID != created.ID || page.Items[0].ID == otherTodo.ID {
-		t.Fatalf("default workspace List() = %+v", page.Items)
-	}
-
-	if err := env.todoService.Delete(ctx, env.principal, created.ID, 1); err != nil {
-		t.Fatalf("Delete() error = %v", err)
-	}
-	var tombstoneCount int
-	if err := env.db.Reader().QueryRowContext(
-		ctx,
-		`SELECT count(*) FROM todos WHERE workspace_id = ? AND id = ? AND deleted_at_ms IS NOT NULL`,
-		env.principal.WorkspaceID().String(),
-		created.ID.String(),
-	).Scan(&tombstoneCount); err != nil {
-		t.Fatalf("check soft-deleted row: %v", err)
-	}
-	if tombstoneCount != 1 {
-		t.Fatalf("soft-deleted row count = %d, want 1", tombstoneCount)
 	}
 }
 
@@ -888,7 +750,7 @@ func TestTodoPersistsAcrossDatabaseReopen(t *testing.T) {
 	env.db.Close()
 
 	reopened := openTestEnv(t, env.path)
-	if reopened.principal.Workspace.ID != env.principal.Workspace.ID || reopened.principal.User.ID != env.principal.User.ID {
+	if reopened.principal.User.ID != env.principal.User.ID {
 		t.Fatalf("bootstrap principal changed after reopen: %+v", reopened.principal)
 	}
 	got, err := reopened.todoService.Get(ctx, reopened.principal, created.ID)

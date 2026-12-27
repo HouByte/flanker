@@ -390,7 +390,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		t.Fatalf("deleted tag = %+v, err = %v", deletedTag, err)
 	}
 	activityStatus, _, activityBody := h.request(http.MethodGet,
-		"/flanker/api/v1/workspaces/"+h.workspaceID.String()+"/todos/"+created.ID+"/activities?limit=20",
+		"/flanker/api/v1/todos/"+created.ID+"/activities?limit=20",
 		fullToken, nil, nil)
 	if activityStatus != http.StatusOK {
 		t.Fatalf("read MCP activities status = %d, body = %s", activityStatus, activityBody)
@@ -437,7 +437,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 	}
 
 	result, body = callTool(t, session, "todo_search", map[string]any{
-		"scopes": []string{"workspace.todo.write"},
+		"scopes": []string{"todo.write"},
 	})
 	if !result.IsError || toolErrorCode(t, result) != "invalid_request" {
 		t.Fatalf("client scope injection = %+v, body = %s", result, body)
@@ -446,7 +446,7 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 		"workspace_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 	})
 	if !result.IsError || toolErrorCode(t, result) != "invalid_request" {
-		t.Fatalf("workspace selection argument = %+v, body = %s", result, body)
+		t.Fatalf("legacy workspace_id argument = %+v, body = %s", result, body)
 	}
 
 	collectionURI := "flanker://todos"
@@ -498,8 +498,8 @@ func TestMCPToolsResourcesScopesAndIdempotency(t *testing.T) {
 			t.Fatalf("%s without complete scope = %+v, body = %s", testCase.tool, result, body)
 		}
 	}
-	workspaceOnly, _ := h.connectMCP(workspaceToken, "", nil)
-	if _, err := workspaceOnly.ReadResource(ctx, &mcp.ReadResourceParams{URI: itemURI}); err == nil {
+	systemOnly, _ := h.connectMCP(systemToken, "", nil)
+	if _, err := systemOnly.ReadResource(ctx, &mcp.ReadResourceParams{URI: itemURI}); err == nil {
 		t.Fatal("resource read without Todo scope succeeded")
 	}
 
@@ -593,7 +593,7 @@ modernNotified:
 
 func (h *testHarness) patchTodoREST(todoID string, expectedRevision int64, title string) {
 	h.t.Helper()
-	status, _, body := h.request(http.MethodPatch, "/flanker/api/v1/workspaces/"+h.workspaceID.String()+"/todos/"+todoID, fullToken, map[string]string{
+	status, _, body := h.request(http.MethodPatch, "/flanker/api/v1/todos/"+todoID, fullToken, map[string]string{
 		"Content-Type": "application/json", "If-Match": fmt.Sprintf(`"rev-%d"`, expectedRevision),
 	}, map[string]any{"title": title})
 	if status != http.StatusOK {

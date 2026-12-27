@@ -56,7 +56,7 @@ export const SETTINGS_CATEGORIES = [
   {
     id: "general",
     label: "常规",
-    group: "工作空间",
+    group: "本地",
     icon: "settings",
     description: "外观与本地功能开关",
     available: true,
@@ -64,7 +64,7 @@ export const SETTINGS_CATEGORIES = [
   {
     id: "models",
     label: "模型",
-    group: "工作空间",
+    group: "本地",
     icon: "cpu",
     description: "模型连接、可用模型与用途槽位",
     available: false,
@@ -120,7 +120,7 @@ export const SETTINGS_CATEGORIES = [
 ] as const satisfies ReadonlyArray<{
   id: string;
   label: string;
-  group: "工作空间" | "能力" | "治理" | "应用";
+  group: "本地" | "能力" | "治理" | "应用";
   icon: IconName;
   description: string;
   available: boolean;

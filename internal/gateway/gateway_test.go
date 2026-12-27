@@ -29,7 +29,7 @@ func (s *memoryStore) WithinTx(ctx context.Context, fn func(context.Context) err
 }
 
 func memoryKey(key IdempotencyKey) string {
-	return key.WorkspaceID.String() + "|" + key.PrincipalHash + "|" + key.Capability + "|" + key.KeyHash
+	return key.PrincipalHash + "|" + key.Capability + "|" + key.KeyHash
 }
 
 func (s *memoryStore) FindIdempotency(_ context.Context, key IdempotencyKey) (IdempotencyRecord, bool, error) {
@@ -85,22 +85,12 @@ type fixedClock struct{ now time.Time }
 func (c fixedClock) Now() time.Time { return c.now }
 
 func testPrincipal() identity.Principal {
-	workspaceID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	userID := platform.ID("01ARZ3NDEKTSV4RRFFQ69G5FAW")
 	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
 	return identity.Principal{
-		Workspace: identity.Workspace{
-			ID: workspaceID, Name: "Flanker", Slug: "default",
-			Status: identity.WorkspaceActive, DefaultTimezone: "UTC",
-			Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
 		User: identity.User{
-			ID: userID, DisplayName: "Local User", Locale: "zh-CN",
-			Status: identity.UserActive, Revision: 1, CreatedAt: now, UpdatedAt: now,
-		},
-		Membership: identity.WorkspaceMember{
-			WorkspaceID: workspaceID, UserID: userID, Role: identity.RoleOwner,
-			Status: identity.MemberActive, JoinedAt: now, UpdatedAt: now,
+			ID: userID, DisplayName: "Local User", Locale: "zh-CN", Status: identity.UserActive,
+			Revision: platform.InitialRevision, CreatedAt: now, UpdatedAt: now,
 		},
 		Actor: identity.Actor{Type: identity.ActorUser, ID: userID.String()},
 	}
@@ -113,7 +103,7 @@ func testDefinition(name string, scope capability.Scope, mutating bool, idem cap
 			InputSchema:   capability.ObjectSchema(map[string]any{"message": capability.StringSchema()}),
 			OutputSchema:  capability.ObjectSchema(map[string]any{"ok": capability.BooleanSchema()}),
 			RequiredScope: scope, Idempotency: idem, EmittedEvents: []string{},
-			TargetType: "todo", Mutating: mutating, WorkspaceScoped: true,
+			TargetType: "todo", Mutating: mutating,
 		},
 		Handler: handler,
 	}
@@ -124,15 +114,14 @@ func TestBuiltinsExposeDescriptorsAndSession(t *testing.T) {
 	principal := testPrincipal()
 	gateway, err := New(nil, store, Options{
 		Clock:  fixedClock{now: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)},
-		Scopes: OwnerScopeResolver{},
+		Scopes: LocalScopeResolver{},
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
 	response := gateway.Invoke(context.Background(), principal, Request{
-		Capability: capabilitySystemCapabilities, WorkspaceID: principal.WorkspaceID().String(),
-		Input: json.RawMessage(`{}`),
+		Capability: capabilitySystemCapabilities, Input: json.RawMessage(`{}`),
 	})
 	if response.Error != nil {
 		t.Fatalf("system.capabilities error = %+v", response.Error)
@@ -151,6 +140,11 @@ func TestBuiltinsExposeDescriptorsAndSession(t *testing.T) {
 	if !names[capabilitySessionGet] || !names[capabilitySystemCapabilities] {
 		t.Fatalf("capabilities = %v, want builtins", names)
 	}
+	for _, descriptor := range caps.Capabilities {
+		if strings.Contains(string(descriptor.OutputSchema), "\"role\"") {
+			t.Fatalf("capability %s output schema still exposes role: %s", descriptor.Name, descriptor.OutputSchema)
+		}
+	}
 
 	sessionResponse := gateway.Invoke(context.Background(), principal, Request{
 		Capability: capabilitySessionGet, Input: json.RawMessage(`{}`),
@@ -162,7 +156,7 @@ func TestBuiltinsExposeDescriptorsAndSession(t *testing.T) {
 	if err := json.Unmarshal(sessionResponse.Data, &session); err != nil {
 		t.Fatalf("decode session: %v", err)
 	}
-	if session.Workspace.ID != principal.WorkspaceID().String() || session.Role != string(identity.RoleOwner) {
+	if session.User.ID != principal.User.ID.String() {
 		t.Fatalf("session = %+v", session)
 	}
 	if len(session.Scopes) != len(capability.AllScopes()) {
@@ -170,40 +164,12 @@ func TestBuiltinsExposeDescriptorsAndSession(t *testing.T) {
 	}
 }
 
-func TestGatewayEnforcesWorkspaceScopeActorApprovalAndAuditsOutcomes(t *testing.T) {
+func TestGatewayEnforcesScopeActorApprovalAndAuditsOutcomes(t *testing.T) {
 	principal := testPrincipal()
-	otherWorkspace := "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 	baseDefinition := func() capability.Definition {
 		return testDefinition("todo.test", capability.ScopeTodoWrite, true, capability.IdempotencyOptional,
 			func(_ context.Context, _ capability.Call) (any, error) { return map[string]bool{"ok": true}, nil })
 	}
-
-	t.Run("workspace mismatch is not found", func(t *testing.T) {
-		store := newMemoryStore()
-		executed := false
-		definition := baseDefinition()
-		definition.Handler = func(context.Context, capability.Call) (any, error) {
-			executed = true
-			return map[string]bool{"ok": true}, nil
-		}
-		gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
-		if err != nil {
-			t.Fatalf("New() error = %v", err)
-		}
-		response := gateway.Invoke(context.Background(), principal, Request{
-			Capability: "todo.test", WorkspaceID: otherWorkspace, Input: json.RawMessage(`{}`),
-		})
-		if response.Error == nil || response.Error.Code != CodeWorkspaceNotFound {
-			t.Fatalf("error = %+v, want workspace_not_found", response.Error)
-		}
-		if executed {
-			t.Fatal("handler executed for a mismatched workspace")
-		}
-		audits := store.auditSnapshot()
-		if len(audits) != 1 || audits[0].Outcome != OutcomeDenied || audits[0].ErrorCode != CodeWorkspaceNotFound {
-			t.Fatalf("audits = %+v", audits)
-		}
-	})
 
 	t.Run("missing scope is denied", func(t *testing.T) {
 		store := newMemoryStore()
@@ -216,7 +182,7 @@ func TestGatewayEnforcesWorkspaceScopeActorApprovalAndAuditsOutcomes(t *testing.
 			t.Fatalf("New() error = %v", err)
 		}
 		response := gateway.Invoke(context.Background(), principal, Request{
-			Capability: "todo.test", WorkspaceID: principal.WorkspaceID().String(), Input: json.RawMessage(`{}`),
+			Capability: "todo.test", Input: json.RawMessage(`{}`),
 		})
 		if response.Error == nil || response.Error.Code != CodePermissionDenied {
 			t.Fatalf("error = %+v, want permission_denied", response.Error)
@@ -231,14 +197,14 @@ func TestGatewayEnforcesWorkspaceScopeActorApprovalAndAuditsOutcomes(t *testing.
 		store := newMemoryStore()
 		definition := baseDefinition()
 		definition.Descriptor.AllowedActors = []identity.ActorType{identity.ActorUser}
-		gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+		gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: LocalScopeResolver{}})
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
 		}
 		agent := principal
 		agent.Actor = identity.Actor{Type: identity.ActorAgent, ID: "agent-1"}
 		response := gateway.Invoke(context.Background(), agent, Request{
-			Capability: "todo.test", WorkspaceID: principal.WorkspaceID().String(), Input: json.RawMessage(`{}`),
+			Capability: "todo.test", Input: json.RawMessage(`{}`),
 		})
 		if response.Error == nil || response.Error.Code != CodeActorNotAllowed {
 			t.Fatalf("error = %+v, want actor_not_allowed", response.Error)
@@ -253,12 +219,12 @@ func TestGatewayEnforcesWorkspaceScopeActorApprovalAndAuditsOutcomes(t *testing.
 		store := newMemoryStore()
 		definition := baseDefinition()
 		definition.Descriptor.ApprovalRequired = true
-		gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+		gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: LocalScopeResolver{}})
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
 		}
 		response := gateway.Invoke(context.Background(), principal, Request{
-			Capability: "todo.test", WorkspaceID: principal.WorkspaceID().String(), Input: json.RawMessage(`{}`),
+			Capability: "todo.test", Input: json.RawMessage(`{}`),
 		})
 		if response.Error == nil || response.Error.Code != CodeApprovalRequired {
 			t.Fatalf("error = %+v, want approval_required", response.Error)
@@ -267,14 +233,14 @@ func TestGatewayEnforcesWorkspaceScopeActorApprovalAndAuditsOutcomes(t *testing.
 
 	t.Run("inactive principal is unauthenticated", func(t *testing.T) {
 		store := newMemoryStore()
-		gateway, err := New([]capability.Definition{baseDefinition()}, store, Options{Scopes: OwnerScopeResolver{}})
+		gateway, err := New([]capability.Definition{baseDefinition()}, store, Options{Scopes: LocalScopeResolver{}})
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
 		}
 		suspended := principal
-		suspended.Membership.Status = identity.MemberSuspended
+		suspended.User.Status = identity.UserDisabled
 		response := gateway.Invoke(context.Background(), suspended, Request{
-			Capability: "todo.test", WorkspaceID: principal.WorkspaceID().String(), Input: json.RawMessage(`{}`),
+			Capability: "todo.test", Input: json.RawMessage(`{}`),
 		})
 		if response.Error == nil || response.Error.Code != CodeUnauthenticated {
 			t.Fatalf("error = %+v, want unauthenticated", response.Error)
@@ -287,13 +253,12 @@ func TestGatewayEnforcesWorkspaceScopeActorApprovalAndAuditsOutcomes(t *testing.
 
 	t.Run("allowed invocation records allowed audit", func(t *testing.T) {
 		store := newMemoryStore()
-		gateway, err := New([]capability.Definition{baseDefinition()}, store, Options{Scopes: OwnerScopeResolver{}})
+		gateway, err := New([]capability.Definition{baseDefinition()}, store, Options{Scopes: LocalScopeResolver{}})
 		if err != nil {
 			t.Fatalf("New() error = %v", err)
 		}
 		response := gateway.Invoke(context.Background(), principal, Request{
-			RequestID: "req-ok", Capability: "todo.test", WorkspaceID: principal.WorkspaceID().String(),
-			Input: json.RawMessage(`{"message":"hello"}`),
+			RequestID: "req-ok", Capability: "todo.test", Input: json.RawMessage(`{"message":"hello"}`),
 		})
 		if response.Error != nil || response.RequestID != "req-ok" {
 			t.Fatalf("response = %+v", response)
@@ -325,21 +290,20 @@ func TestGatewayRejectsUnknownFieldsAndSanitizesInternalErrors(t *testing.T) {
 		testDefinition("todo.validated", capability.ScopeTodoWrite, false, capability.IdempotencyNone, unknownHandler),
 		testDefinition("todo.internal", capability.ScopeTodoWrite, false, capability.IdempotencyNone, internalHandler),
 	}
-	gateway, err := New(defs, store, Options{Scopes: OwnerScopeResolver{}})
+	gateway, err := New(defs, store, Options{Scopes: LocalScopeResolver{}})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 
 	validation := gateway.Invoke(context.Background(), principal, Request{
-		Capability: "todo.validated", WorkspaceID: principal.WorkspaceID().String(),
-		Input: json.RawMessage(`{"message":"ok","extra":true}`),
+		Capability: "todo.validated", Input: json.RawMessage(`{"message":"ok","extra":true}`),
 	})
 	if validation.Error == nil || validation.Error.Code != CodeValidationFailed || validation.Error.Field != "extra" {
 		t.Fatalf("validation error = %+v", validation.Error)
 	}
 
 	internal := gateway.Invoke(context.Background(), principal, Request{
-		Capability: "todo.internal", WorkspaceID: principal.WorkspaceID().String(), Input: json.RawMessage(`{}`),
+		Capability: "todo.internal", Input: json.RawMessage(`{}`),
 	})
 	if internal.Error == nil || internal.Error.Code != CodeInternal {
 		t.Fatalf("internal error = %+v", internal.Error)
@@ -348,7 +312,7 @@ func TestGatewayRejectsUnknownFieldsAndSanitizesInternalErrors(t *testing.T) {
 		t.Fatalf("internal error leaked implementation detail: %q", internal.Error.Message)
 	}
 
-	topLevel := gateway.InvokeJSON(context.Background(), principal, []byte(`{"capability":"todo.validated","workspace_id":"`+principal.WorkspaceID().String()+`","input":{},"unexpected":true}`), "req-fallback")
+	topLevel := gateway.InvokeJSON(context.Background(), principal, []byte(`{"capability":"todo.validated","input":{},"unexpected":true}`), "req-fallback")
 	if topLevel.Error == nil || topLevel.Error.Code != CodeInvalidRequest {
 		t.Fatalf("top-level unknown field error = %+v", topLevel.Error)
 	}
@@ -384,12 +348,12 @@ func TestGatewayRevisionConflictReturnsCurrentRevision(t *testing.T) {
 		return nil, platform.NewRevisionConflict(2, 8)
 	}
 	definition := testDefinition("todo.conflict", capability.ScopeTodoWrite, true, capability.IdempotencyOptional, handler)
-	gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+	gateway, err := New([]capability.Definition{definition}, store, Options{Scopes: LocalScopeResolver{}})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 	response := gateway.Invoke(context.Background(), principal, Request{
-		Capability: "todo.conflict", WorkspaceID: principal.WorkspaceID().String(), Input: json.RawMessage(`{}`),
+		Capability: "todo.conflict", Input: json.RawMessage(`{}`),
 	})
 	if response.Error == nil || response.Error.Code != CodeRevisionConflict {
 		t.Fatalf("error = %+v, want revision_conflict", response.Error)
@@ -408,13 +372,12 @@ func TestInvokeAuthorizedUsesSuppliedScopesInsteadOfResolver(t *testing.T) {
 			calls++
 			return map[string]bool{"ok": len(call.Scopes) > 0}, nil
 		})
-	g, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+	g, err := New([]capability.Definition{definition}, store, Options{Scopes: LocalScopeResolver{}})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 	request := Request{
-		RequestID: "req_authorized_scope", WorkspaceID: principal.WorkspaceID().String(),
-		Capability: "todo.authorized_test", Input: json.RawMessage(`{}`),
+		RequestID: "req_authorized_scope", Capability: "todo.authorized_test", Input: json.RawMessage(`{}`),
 	}
 	denied := g.InvokeAuthorized(context.Background(), principal, []capability.Scope{capability.ScopeTodoRead}, request)
 	if denied.Error == nil || denied.Error.Code != CodePermissionDenied || calls != 0 {
@@ -436,13 +399,12 @@ func TestSystemCapabilitiesExposesConditionalScopes(t *testing.T) {
 		In:    []string{"done", "canceled"},
 		Scope: capability.ScopeTodoComplete,
 	}}
-	g, err := New([]capability.Definition{definition}, store, Options{Scopes: OwnerScopeResolver{}})
+	g, err := New([]capability.Definition{definition}, store, Options{Scopes: LocalScopeResolver{}})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
 	response := g.Invoke(context.Background(), principal, Request{
-		Capability: capabilitySystemCapabilities, WorkspaceID: principal.WorkspaceID().String(),
-		Input: json.RawMessage(`{}`),
+		Capability: capabilitySystemCapabilities, Input: json.RawMessage(`{}`),
 	})
 	if response.Error != nil {
 		t.Fatalf("system.capabilities error = %+v", response.Error)

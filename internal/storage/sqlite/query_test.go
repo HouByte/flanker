@@ -76,14 +76,6 @@ func TestTodoQueryFiltersAndTagCombinations(t *testing.T) {
 		t.Fatalf("list returned unexpected IDs: %+v", all.Items)
 	}
 
-	other := env.newOtherPrincipal("query-other")
-	otherPage, err := env.todoService.List(ctx, other, todo.ListInput{TagsAny: []string{"A", "B"}, Limit: 50})
-	if err != nil {
-		t.Fatalf("other workspace List() error = %v", err)
-	}
-	if len(otherPage.Items) != 0 {
-		t.Fatalf("other workspace leaked Todos: %+v", otherPage.Items)
-	}
 }
 
 func TestPaginationStabilityAndCursorBinding(t *testing.T) {
@@ -312,7 +304,7 @@ func TestFTSSubstringSearchUpdateDeleteAndRebuild(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("clear FTS for full rebuild: %v", err)
 	}
-	if err := env.todos.RebuildSearch(ctx, nil); err != nil {
+	if err := env.todos.RebuildSearch(ctx); err != nil {
 		t.Fatalf("full RebuildSearch() error = %v", err)
 	}
 	assertTitles(t, env.page(todo.ListInput{Query: "platform"}), "Platform Guide")

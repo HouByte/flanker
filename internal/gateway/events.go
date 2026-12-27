@@ -23,15 +23,14 @@ const (
 
 // UIEventStore exposes durable outbox replay and per-consumer cursors.
 type UIEventStore interface {
-	ListEventsAfter(ctx context.Context, workspaceID platform.ID, afterSequence int64, limit int) ([]outbox.Event, error)
-	ConsumerCursor(ctx context.Context, workspaceID platform.ID, consumerID string) (eventstream.Cursor, bool, error)
-	AdvanceConsumerCursor(ctx context.Context, workspaceID platform.ID, consumerID string, cursor eventstream.Cursor, now time.Time) (eventstream.Cursor, bool, error)
+	ListEventsAfter(ctx context.Context, afterSequence int64, limit int) ([]outbox.Event, error)
+	ConsumerCursor(ctx context.Context, consumerID string) (eventstream.Cursor, bool, error)
+	AdvanceConsumerCursor(ctx context.Context, consumerID string, cursor eventstream.Cursor, now time.Time) (eventstream.Cursor, bool, error)
 }
 
 // EventRecord is one factual outbox event returned by system.events.sync.
 type EventRecord struct {
 	ID            string          `json:"id"`
-	WorkspaceID   string          `json:"workspace_id"`
 	Topic         string          `json:"topic"`
 	AggregateType string          `json:"aggregate_type"`
 	AggregateID   string          `json:"aggregate_id"`
@@ -67,16 +66,14 @@ type eventsAckInput struct {
 func eventSyncDefinitions(store UIEventStore, clock platform.Clock) []capability.Definition {
 	eventRecordSchema := capability.ObjectSchema(map[string]any{
 		"id":             capability.StringSchema(),
-		"workspace_id":   capability.StringSchema(),
 		"topic":          capability.StringSchema(),
 		"aggregate_type": capability.StringSchema(),
 		"aggregate_id":   capability.StringSchema(),
 		"payload":        capability.AnySchema(),
 		"occurred_at_ms": capability.IntegerSchema(),
 		"cursor":         capability.StringSchema(),
-	}, "id", "workspace_id", "topic", "aggregate_type", "aggregate_id", "payload", "occurred_at_ms", "cursor")
+	}, "id", "topic", "aggregate_type", "aggregate_id", "payload", "occurred_at_ms", "cursor")
 	batchSchema := capability.ObjectSchema(map[string]any{
-		"workspace_id":      capability.StringSchema(),
 		"aggregate_type":    capability.StringSchema(),
 		"aggregate_id":      capability.StringSchema(),
 		"todo_id":           capability.StringSchema(),
@@ -88,7 +85,7 @@ func eventSyncDefinitions(store UIEventStore, clock platform.Clock) []capability
 		"emitted_at_ms":     capability.IntegerSchema(),
 		"event_ids":         capability.ArraySchema(capability.StringSchema()),
 		"cursor":            capability.StringSchema(),
-	}, "workspace_id", "aggregate_type", "aggregate_id", "topics", "occurred_at_ms", "emitted_at_ms", "event_ids", "cursor")
+	}, "aggregate_type", "aggregate_id", "topics", "occurred_at_ms", "emitted_at_ms", "event_ids", "cursor")
 	syncOutput := capability.ObjectSchema(map[string]any{
 		"events":      capability.ArraySchema(eventRecordSchema),
 		"batches":     capability.ArraySchema(batchSchema),
@@ -109,10 +106,10 @@ func eventSyncDefinitions(store UIEventStore, clock platform.Clock) []capability
 		{
 			Descriptor: capability.Descriptor{
 				Name: CapabilitySystemEventsSync, Title: "Sync UI events",
-				Description: "Replay durable workspace outbox events and merged UI batches after a consumer cursor.",
+				Description: "Replay durable outbox events and merged UI batches after a consumer cursor.",
 				InputSchema: inputID, OutputSchema: syncOutput,
-				RequiredScope: capability.ScopeWorkspaceRead, Idempotency: capability.IdempotencyNone,
-				EmittedEvents: []string{}, TargetType: "ui_event_consumer", WorkspaceScoped: true,
+				RequiredScope: capability.ScopeSystemRead, Idempotency: capability.IdempotencyNone,
+				EmittedEvents: []string{}, TargetType: "ui_event_consumer",
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				return handleEventsSync(ctx, call, store, clock)
@@ -125,9 +122,9 @@ func eventSyncDefinitions(store UIEventStore, clock platform.Clock) []capability
 				InputSchema: capability.ObjectSchema(map[string]any{
 					"cursor": capability.StringSchema(),
 				}, "cursor"),
-				OutputSchema: ackOutput, RequiredScope: capability.ScopeWorkspaceRead,
+				OutputSchema: ackOutput, RequiredScope: capability.ScopeSystemRead,
 				Idempotency: capability.IdempotencyOptional, EmittedEvents: []string{},
-				TargetType: "ui_event_consumer", Mutating: true, WorkspaceScoped: true,
+				TargetType: "ui_event_consumer", Mutating: true,
 			},
 			Handler: func(ctx context.Context, call capability.Call) (any, error) {
 				return handleEventsAck(ctx, call, store, clock)
@@ -152,12 +149,11 @@ func handleEventsSync(ctx context.Context, call capability.Call, store UIEventSt
 	if limit < 1 || limit > maxEventsSyncLimit {
 		return nil, platform.NewValidation("limit", "out_of_range", "limit must be between 1 and 200")
 	}
-	workspaceID := call.Principal.WorkspaceID()
 	var cursor eventstream.Cursor
 	var cursorToken string
 	var err error
 	if input.Cursor != "" {
-		cursor, err = eventstream.DecodeCursor(input.Cursor, workspaceID)
+		cursor, err = eventstream.DecodeCursor(input.Cursor)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +162,7 @@ func handleEventsSync(ctx context.Context, call capability.Call, store UIEventSt
 			return nil, err
 		}
 	} else {
-		stored, found, err := store.ConsumerCursor(ctx, workspaceID, consumerID)
+		stored, found, err := store.ConsumerCursor(ctx, consumerID)
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +175,7 @@ func handleEventsSync(ctx context.Context, call capability.Call, store UIEventSt
 		}
 	}
 
-	events, err := store.ListEventsAfter(ctx, workspaceID, cursor.Sequence, limit+1)
+	events, err := store.ListEventsAfter(ctx, cursor.Sequence, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +197,7 @@ func handleEventsSync(ctx context.Context, call capability.Call, store UIEventSt
 			return nil, err
 		}
 		records = append(records, EventRecord{
-			ID: event.ID.String(), WorkspaceID: eventCursor.WorkspaceID.String(),
-			Topic: event.Topic, AggregateType: event.AggregateType, AggregateID: event.AggregateID,
+			ID: event.ID.String(), Topic: event.Topic, AggregateType: event.AggregateType, AggregateID: event.AggregateID,
 			Payload: append(json.RawMessage(nil), event.Payload...), OccurredAtMs: platform.UnixMillis(platform.NormalizeTime(event.OccurredAt)),
 			Cursor: encodedCursor,
 		})
@@ -240,13 +235,12 @@ func handleEventsAck(ctx context.Context, call capability.Call, store UIEventSto
 	if input.Cursor == "" {
 		return nil, platform.NewValidation("cursor", "required", "cursor is required")
 	}
-	workspaceID := call.Principal.WorkspaceID()
-	cursor, err := eventstream.DecodeCursor(input.Cursor, workspaceID)
+	cursor, err := eventstream.DecodeCursor(input.Cursor)
 	if err != nil {
 		return nil, err
 	}
 	now := platform.NormalizeTime(clock.Now())
-	effective, advanced, err := store.AdvanceConsumerCursor(ctx, workspaceID, consumerID, cursor, now)
+	effective, advanced, err := store.AdvanceConsumerCursor(ctx, consumerID, cursor, now)
 	if err != nil {
 		return nil, err
 	}

@@ -16,7 +16,7 @@ type Outcome string
 const (
 	// OutcomeAllowed means the invocation passed authorization and completed, including idempotent replays.
 	OutcomeAllowed Outcome = "allowed"
-	// OutcomeDenied means an identity, workspace, scope, actor, or approval check rejected the invocation.
+	// OutcomeDenied means an identity, scope, actor, or approval check rejected the invocation.
 	OutcomeDenied Outcome = "denied"
 	// OutcomeFailed means the invocation was accepted but failed validation or execution.
 	OutcomeFailed Outcome = "failed"
@@ -30,7 +30,6 @@ func (o Outcome) Valid() bool {
 // Request is the transport-neutral capability invocation envelope.
 type Request struct {
 	RequestID      string          `json:"request_id,omitempty"`
-	WorkspaceID    string          `json:"workspace_id,omitempty"`
 	Capability     string          `json:"capability"`
 	Input          json.RawMessage `json:"input,omitempty"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
@@ -70,7 +69,6 @@ type Envelope struct {
 
 // IdempotencyKey identifies one stored idempotency record without exposing the raw key.
 type IdempotencyKey struct {
-	WorkspaceID   platform.ID
 	PrincipalHash string
 	Capability    string
 	KeyHash       string
@@ -88,19 +86,18 @@ type IdempotencyRecord struct {
 
 // AuditEntry is the metadata persisted for every invocation outcome.
 type AuditEntry struct {
-	ID          platform.ID
-	WorkspaceID *platform.ID
-	RequestID   string
-	Capability  string
-	TargetType  string
-	TargetID    string
-	ActorType   string
-	ActorID     string
-	Outcome     Outcome
-	ErrorCode   string
-	Replayed    bool
-	DurationMS  int64
-	CreatedAt   time.Time
+	ID         platform.ID
+	RequestID  string
+	Capability string
+	TargetType string
+	TargetID   string
+	ActorType  string
+	ActorID    string
+	Outcome    Outcome
+	ErrorCode  string
+	Replayed   bool
+	DurationMS int64
+	CreatedAt  time.Time
 }
 
 // Store supplies transactional coordination, idempotency results, and audit persistence.
@@ -113,7 +110,7 @@ type Store interface {
 	RecordAudit(ctx context.Context, entry AuditEntry) error
 }
 
-// ScopeResolver derives the effective workspace scopes for an authenticated principal.
+// ScopeResolver derives the effective scopes for an authenticated principal.
 type ScopeResolver interface {
 	Scopes(ctx context.Context, principal identity.Principal) ([]capability.Scope, error)
 }

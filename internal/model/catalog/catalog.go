@@ -166,7 +166,7 @@ func catalog() []Provider {
 		},
 		{
 			Key: "qwen", Name: "千问", Domain: "qianwenaiapi.com", Group: GroupRecommended, Mark: "千",
-			Description: "百炼兼容模式。官方地址会按 Workspace 和地域区分，请确保 API 地址与密钥地域一致。", KeyRequired: true,
+			Description: "百炼兼容模式。官方地址会按区域区分，请确保 API 地址与密钥区域一致。", KeyRequired: true,
 			Variants: []Variant{{
 				Key: "compatible", Label: "兼容模式",
 				Protocols: []Protocol{protocol(ProtocolOpenAI, "OpenAI 兼容", "https://maas.qianwenaiapi.com/compatible-mode/v1")},

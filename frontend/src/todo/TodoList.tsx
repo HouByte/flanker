@@ -11,7 +11,7 @@ import {
   websiteLinkURL,
 } from "./todoPresentation";
 import type { TodoController } from "./useTodoController";
-import { orderTagsByWorkspace, tagVisualStyle } from "./tagVisual";
+import { orderTags, tagVisualStyle } from "./tagVisual";
 
 interface TodoListProps {
   controller: TodoController;
@@ -140,7 +140,7 @@ function TodoRow({
             )}
           </div>
           <span className="todo-row-meta">
-            {orderTagsByWorkspace(todo.tags, controller.tags).map((tag) => {
+            {orderTags(todo.tags, controller.tags).map((tag) => {
                 const included = controller.includedTagIds.includes(tag.id);
                 const excluded = controller.excludedTagIds.includes(tag.id);
                 const filterState = included ? "included" : excluded ? "excluded" : "none";

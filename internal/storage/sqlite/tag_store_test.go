@@ -30,8 +30,8 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	if len(again) != 1 || again[0].ID != ensured[0].ID || again[0].Revision != 1 {
 		t.Fatalf("ensure is not idempotent: first=%+v second=%+v", ensured, again)
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated)) != 1 {
-		t.Fatalf("tag.created events = %d, want 1", len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated)))
+	if len(env.events(outbox.TopicTagCreated)) != 1 {
+		t.Fatalf("tag.created events = %d, want 1", len(env.events(outbox.TopicTagCreated)))
 	}
 
 	item, err := env.todoService.Create(ctx, env.principal, todo.CreateInput{
@@ -72,7 +72,7 @@ func TestTagEnsureRenameNormalizationAndFTSRefresh(t *testing.T) {
 	if titles := env.titlesForQuery("漢字"); len(titles) != 1 || titles[0] != "Tracked task" {
 		t.Fatalf("search Chinese tag = %#v", titles)
 	}
-	renameEvents := env.events(env.principal.WorkspaceID(), outbox.TopicTagRenamed)
+	renameEvents := env.events(outbox.TopicTagRenamed)
 	if len(renameEvents) != 1 {
 		t.Fatalf("tag.renamed events = %d, want 1", len(renameEvents))
 	}
@@ -152,7 +152,7 @@ func TestTagReorderPersistsOrderAndRevision(t *testing.T) {
 		t.Fatalf("Todo tag order = %v, want [Beta Zeta Alpha]", got)
 	}
 
-	events := env.events(env.principal.WorkspaceID(), outbox.TopicTagOrderUpdated)
+	events := env.events(outbox.TopicTagOrderUpdated)
 	if len(events) != 1 {
 		t.Fatalf("tag.order-updated events = %d, want 1", len(events))
 	}
@@ -336,7 +336,7 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 		t.Fatalf("target search = %#v", got)
 	}
 
-	mergeEvents := env.events(env.principal.WorkspaceID(), outbox.TopicTagMerged)
+	mergeEvents := env.events(outbox.TopicTagMerged)
 	if len(mergeEvents) != 1 {
 		t.Fatalf("tag.merged events = %d, want 1", len(mergeEvents))
 	}
@@ -349,7 +349,7 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 	}
 
 	consolidatedName := "Consolidated"
-	createdBefore := len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated))
+	createdBefore := len(env.events(outbox.TopicTagCreated))
 	mergedByName, err := env.tagService.Merge(ctx, env.principal, todo.MergeInput{
 		SourceIDs: []platform.ID{gamma.ID},
 		SourceExpectedRevisions: map[platform.ID]platform.Revision{
@@ -363,7 +363,7 @@ func TestTagMergeMigratesAssociationsAndRefreshesFTS(t *testing.T) {
 	if mergedByName.Target.NormalizedKey != "consolidated" || mergedByName.Target.Revision != 1 {
 		t.Fatalf("merge target = %+v", mergedByName.Target)
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTagCreated)) != createdBefore+1 {
+	if len(env.events(outbox.TopicTagCreated)) != createdBefore+1 {
 		t.Fatal("merge by name did not emit target tag.created event")
 	}
 	reloadedT5, err := env.todoService.Get(ctx, env.principal, t5.ID)
@@ -451,7 +451,7 @@ func TestTagDeleteAndTodoTagReplacement(t *testing.T) {
 	if activities[len(activities)-1].Kind != todo.ActivityTagsChanged {
 		t.Fatalf("last activity = %+v, want tags_changed", activities[len(activities)-1])
 	}
-	replaceEvents := env.events(env.principal.WorkspaceID(), outbox.TopicTodoTagsReplaced)
+	replaceEvents := env.events(outbox.TopicTodoTagsReplaced)
 	if len(replaceEvents) != 1 {
 		t.Fatalf("todo.tags-replaced events = %d, want 1", len(replaceEvents))
 	}
@@ -467,19 +467,6 @@ func TestTagDeleteAndTodoTagReplacement(t *testing.T) {
 	}
 	if titles := env.titlesForQuery("two"); len(titles) != 1 || titles[0] != "Tagged" {
 		t.Fatalf("retained tag search = %#v", titles)
-	}
-
-	other := env.newOtherPrincipal("foreign")
-	foreignTags, err := env.tagService.Ensure(ctx, other, []string{"Foreign"})
-	if err != nil || len(foreignTags) != 1 {
-		t.Fatalf("foreign Ensure() = %+v, err = %v", foreignTags, err)
-	}
-	if _, err := env.todoService.ReplaceTags(ctx, env.principal, item.ID, 2, []platform.ID{foreignTags[0].ID}); !errors.Is(err, platform.ErrNotFound) {
-		t.Fatalf("foreign tag ReplaceTags() error = %v, want ErrNotFound", err)
-	}
-	unchanged, err := env.todoService.Get(ctx, env.principal, item.ID)
-	if err != nil || unchanged.Revision != 2 {
-		t.Fatalf("Todo changed after foreign tag rejection: %+v, err = %v", unchanged, err)
 	}
 
 	three, err := env.tagService.Ensure(ctx, env.principal, []string{"Three"})
@@ -500,7 +487,7 @@ func TestTagDeleteAndTodoTagReplacement(t *testing.T) {
 	if titles := env.titlesForQuery("three"); len(titles) != 1 {
 		t.Fatalf("new tag missing from FTS: %#v", titles)
 	}
-	if got := len(env.events(env.principal.WorkspaceID(), outbox.TopicTodoUpdated)); got != 0 {
+	if got := len(env.events(outbox.TopicTodoUpdated)); got != 0 {
 		t.Fatalf("todo.replace_tags emitted %d todo.updated events, want 0", got)
 	}
 
@@ -518,7 +505,7 @@ func TestTagDeleteAndTodoTagReplacement(t *testing.T) {
 	if titles := env.titlesForQuery("three"); len(titles) != 0 {
 		t.Fatalf("deleted tag still searchable: %#v", titles)
 	}
-	deletedEvents := env.events(env.principal.WorkspaceID(), outbox.TopicTagDeleted)
+	deletedEvents := env.events(outbox.TopicTagDeleted)
 	if len(deletedEvents) != 1 {
 		t.Fatalf("tag.deleted events = %d, want 1", len(deletedEvents))
 	}
@@ -580,7 +567,7 @@ func TestCategoryTagsShareColorAndColorUpdatesPropagate(t *testing.T) {
 	if tags["flanker"].Color != originalSingleColor {
 		t.Fatalf("single tag color changed: before=%s after=%s", originalSingleColor, tags["flanker"].Color)
 	}
-	if len(env.events(env.principal.WorkspaceID(), outbox.TopicTagColorUpdated)) != 1 {
+	if len(env.events(outbox.TopicTagColorUpdated)) != 1 {
 		t.Fatal("category color update did not emit tag.color-updated")
 	}
 }
