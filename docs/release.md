@@ -99,14 +99,22 @@ macOS/Windows 桌面烟测不静默跳过：如果宿主 runner 无法提供交�
 
 CI 先按改动区域裁剪：`ci/areas.yaml` 声明 backend、frontend、openapi、docs、desktop 五个区域与各自负责的路径，共享安装器的 `installer ci areas` 比较基线与当前提交后输出每个区域是否被改动。各 job 始终运行并上报成功，只有与区域无关的重步骤（编译、测试、打包、冒烟）按区域跳过；没有任何区域能归类的改动（例如 `.github/` 与 `release/` 目录）会命中兜底并让全部区域按全量执行。六个 job 的名称与必需检查保持不变。
 
-## 安装器发布管线
+## 发布管线
 
-正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。桌面安装包只携带离线 `release/product.yaml`：应用内更新由 Flanker 自己下载、校验，再交给系统安装程序（Windows 用 `msiexec`，macOS 用 `hdiutil` 与 `/bin/sh` 替换应用包），桌面包不再携带任何附加可执行文件，避免未签名的 helper 被系统安全策略拦截。Linux 服务目标仍通过 `go install github.com/HouByte/installer/cmd/installer@v0.0.7` 构建固定版本的 updater helper。
+正式发布完全在 Flanker 仓库内完成：`.github/workflows/release.yml` 读取产品清单 `release/product.yaml`，在各自平台 runner 上构建产物，写入发布元数据，生成并**签名**更新 feed，最后创建 GitHub Release。
 
-流水线分两个 job：
+流水线分三个 job：
 
-1. `package`：共享工作流解析版本（标签或手动输入）、生成目标矩阵，在各平台 runner 上构建打包，写入 `RELEASE.json` 与 `SHA256SUMS`，并生成更新 feed。
-2. `publish`：Flanker 用仓库自己的 `GITHUB_TOKEN`（`contents: write`）创建 GitHub Release、上传附件，再用安装器自带的 `installer release verify` 复核发布树。
+1. `plan`：解析版本（标签或手动输入，必须与 `wails.json` 的 `info.productVersion` 一致），按清单目标生成构建矩阵。
+2. `build`：按矩阵在对应 runner 上执行清单声明的构建步骤，组装产物，写入 `RELEASE.json` 与 `SHA256SUMS`；有签名凭据时执行清单里的签名与公证步骤。
+3. `publish`：合并各目标产物，校验发布树，生成并签名 `update-<channel>.json`；手动触发且 `publish=true` 时，用仓库自己的 `GITHUB_TOKEN`（`contents: write`）创建 GitHub Release 并上传附件。`publish=false` 时只做验证，不创建 Release。
+
+发布脚本都在 `scripts/`：
+
+- `release-plan.mjs`：解析版本、推导构建矩阵。
+- `release-build.mjs`：构建单个目标，组装产物并写入发布元数据。
+- `release-feed.mjs`：校验发布树，生成更新 feed 与根校验和，并签名 feed。
+- `changed-areas.mjs`：按 `ci/areas.yaml` 判定改动区域，供 CI 裁剪任务。
 
 发布目录布局：
 
@@ -125,28 +133,26 @@ release-dist/
     RELEASE.json
     SHA256SUMS
   update-stable.json
+  update-stable.json.sig
   SHA256SUMS
 ```
 
 Release 附件固定包含：
 
 - `flanker-<version>-macos-universal.dmg`、`flanker-<version>-windows-amd64.msi`、`flanker-server-<version>-linux-amd64.tar.gz`：各目标归档，文件名与清单的 `package.artifact` 一致，更新 feed 直接引用。
-- `update-stable.json`：stable 渠道更新源，安装器按它发现新版本并选择归档。
+- `update-stable.json`：stable 渠道更新源，应用按它发现新版本并选择归档。
+- `update-stable.json.sig`：更新源的 Ed25519 分离签名。
 - `RELEASE-<target-id>.json`、`SHA256SUMS-<target-id>`：每个目标的发布元数据与校验和。GitHub Release 附件名唯一，因此按目标 id 加前缀。
 
 发布约束：
 
 - 只发布 stable 渠道：预发布版本在 `publish` job 被直接拒绝，`beta` 渠道等有真实预发布节奏后再开放。
-- 附件名、目标、版本、SHA-256 与大小必须与 feed 一致，否则 `installer release verify` 失败，Release 不会被创建。
+- 附件名、目标、版本、SHA-256 与大小必须与 feed 一致，否则 `release-feed.mjs` 校验失败，Release 不会被创建。
+- **更新 feed 必须签名**：feed 的 Ed25519 签名随 feed 一起发布，应用用内置公钥（`internal/updater/signing.go`）验签，验签失败一律拒绝更新。私钥放在仓库 secret `FLANKER_UPDATE_SIGNING_KEY`（base64 的 32 字节 Ed25519 seed），公钥随应用发布；轮换时先把新公钥加入应用，再切换签名密钥。
 - 同一标签只发布一次；重跑前先删除已创建的 Release。
+- `workflow_dispatch` 默认 `publish=true`；验证分支时传 `publish=false`，仍会执行构建、发布树校验和 feed 签名，但跳过 Release 创建。
 
-外部更新命令（用户退出应用后执行）：
-
-```sh
-installer update --manifest release/product.yaml --latest --channel stable
-```
-
-职责边界：安装器负责版本解析、构建矩阵、打包、校验、更新 feed 和安装/更新/回滚事务；Flanker 负责产品清单、构建与签名凭据、GitHub Release 权限、数据库迁移与产品冒烟测试。
+职责边界：Flanker 自己负责版本解析、构建矩阵、打包、校验、更新 feed 签名与安装落地；安装器仓库不再参与发布，也不再随产品分发。
 
 ## 迁移期便携产物
 
@@ -157,7 +163,7 @@ installer update --manifest release/product.yaml --latest --channel stable
 - `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`；Linux 目标同时携带 `resources/updater/`。
 - `SHA256SUMS`：上述 Release ZIP 的 SHA-256。
 
-版本发布先将 `wails.json`、应用运行时、OpenAPI、npm 包与文档中的版本统一，再以 `release/*` PR 合入并创建 `v<version>` 标签。推送标签触发安装器发布管线；`workflow_dispatch` 执行相同的构建与校验，并以输入版本创建标签与 Release。
+版本发布先将 `wails.json`、应用运行时、OpenAPI、npm 包与文档中的版本统一，再以 `release/*` PR 合入并创建 `v<version>` 标签。推送标签触发安装器发布管线；`workflow_dispatch` 执行相同的构建与校验，默认以输入版本创建标签与 Release，也可以设置 `publish=false` 只验证构建和发布树。
 
 迁移期脚本的退役单列一轮评估：先让 CI 桌面冒烟切到安装器管线的 DMG/MSI 产物，再删除便携 ZIP 打包与相关校验。
 

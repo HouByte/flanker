@@ -18,9 +18,9 @@
     <!-- The installer closes the running application through the Restart Manager
          so the application never has to ship an additional executable. -->
     <util:CloseApplication Id="CloseFlanker" Target="flanker.exe" CloseMessage="yes" TerminateProcess="1" RebootPrompt="no" PromptToContinue="no" Description="Flanker is running. Close it to continue the update." />
-    <CustomAction Id="LaunchFlanker" ExeCommand="&quot;[INSTALLDIR]flanker.exe&quot;" Return="ignore" />
+    <CustomAction Id="LaunchFlanker" FileKey="FlankerExe" ExeCommand="" Return="asyncNoWait" />
     <InstallExecuteSequence>
-      <Custom Action="LaunchFlanker" After="InstallFiles" />
+      <Custom Action="LaunchFlanker" After="InstallFinalize">NOT REMOVE</Custom>
     </InstallExecuteSequence>
 
     <Directory Id="TARGETDIR" Name="SourceDir">

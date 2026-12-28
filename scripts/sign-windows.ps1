@@ -1,12 +1,12 @@
 param(
-    [string]$Path = $env:INSTALLER_ARTIFACT
+    [string]$Path = $env:FLANKER_ARTIFACT
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrWhiteSpace($Path)) {
-    throw 'artifact path is required (pass -Path or set INSTALLER_ARTIFACT)'
+    throw 'artifact path is required (pass -Path or set FLANKER_ARTIFACT)'
 }
 if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
     throw "artifact does not exist: $Path"

@@ -116,4 +116,67 @@ if FLANKER_GREP_BIN="$TMP_ROOT/failing-grep" \
 fi
 grep -Fq "failed closed" "$TMP_ROOT/secret.out"
 
+# macOS DMG packaging must give hdiutil an explicitly sized compressed image.
+DMG_REPO="$TMP_ROOT/dmg-repo"
+DMG_BIN="$TMP_ROOT/dmg-bin"
+mkdir -p "$DMG_REPO/scripts" "$DMG_REPO/release" "$DMG_BIN"
+cp "$ROOT/scripts/package-macos-dmg.sh" "$DMG_REPO/scripts/package-macos-dmg.sh"
+chmod +x "$DMG_REPO/scripts/package-macos-dmg.sh"
+printf 'product: {}\n' > "$DMG_REPO/release/product.yaml"
+
+cat > "$DMG_BIN/go" <<'SCRIPT'
+#!/bin/sh
+mkdir -p build/bin/flanker.app
+printf 'app' > build/bin/flanker.app/flanker
+SCRIPT
+cat > "$DMG_BIN/codesign" <<'SCRIPT'
+#!/bin/sh
+exit 0
+SCRIPT
+cat > "$DMG_BIN/hdiutil" <<'SCRIPT'
+#!/bin/sh
+printf '%s\n' "$@" > "$HIDIUTIL_ARGS"
+out=""
+for arg in "$@"; do out="$arg"; done
+printf 'dmg' > "$out"
+SCRIPT
+chmod +x "$DMG_BIN/go" "$DMG_BIN/codesign" "$DMG_BIN/hdiutil"
+
+PATH="$DMG_BIN:$PATH" \
+  HIDIUTIL_ARGS="$TMP_ROOT/hdiutil.args" \
+  FLANKER_VERSION=1.2.3 \
+  APPLE_CERTIFICATE= \
+  APPLE_SIGNING_IDENTITY= \
+  FLANKER_CLEAN_BUILD= \
+  "$DMG_REPO/scripts/package-macos-dmg.sh"
+
+grep -Fxq -e "-size" "$TMP_ROOT/hdiutil.args"
+grep -Fxq -e "UDZO" "$TMP_ROOT/hdiutil.args"
+grep -Fxq -e "HFS+" "$TMP_ROOT/hdiutil.args"
+size="$(awk 'found { print; exit } $0 == "-size" { found = 1 }' "$TMP_ROOT/hdiutil.args")"
+case "$size" in
+  *m) ;;
+  *)
+    echo "hdiutil did not receive an explicit image size" >&2
+    exit 1
+    ;;
+esac
+size_mib="${size%m}"
+case "$size_mib" in
+  ''|*[!0-9]*)
+    echo "hdiutil image size is not an integer MiB value: $size" >&2
+    exit 1
+    ;;
+esac
+if [ "$size_mib" -lt 128 ]; then
+  echo "hdiutil image size lacks headroom: $size" >&2
+  exit 1
+fi
+
+# Windows MSI relaunch must not block the installer or run during uninstall.
+WXS="$ROOT/build/windows/flanker.wxs"
+grep -Fq 'FileKey="FlankerExe"' "$WXS"
+grep -Fq 'Return="asyncNoWait"' "$WXS"
+grep -Fq 'After="InstallFinalize">NOT REMOVE</Custom>' "$WXS"
+
 echo "release script tests: ok"

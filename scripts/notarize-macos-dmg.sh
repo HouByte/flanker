@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-ARTIFACT="${INSTALLER_ARTIFACT:?INSTALLER_ARTIFACT is required}"
+ARTIFACT="${FLANKER_ARTIFACT:?FLANKER_ARTIFACT is required}"
 : "${APPLE_ID:?APPLE_ID is required}"
 : "${APPLE_PASSWORD:?APPLE_PASSWORD is required}"
 : "${APPLE_TEAM_ID:?APPLE_TEAM_ID is required}"
