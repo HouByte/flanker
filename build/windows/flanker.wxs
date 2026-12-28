@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <Product
     Id="*"
     Name="Flanker"
@@ -15,6 +15,14 @@
     <Property Id="ARPCOMMENTS" Value="Flanker personal Agent workbench" />
     <Icon Id="FlankerIcon" SourceFile="$(var.IconPath)" />
 
+    <!-- The installer closes the running application through the Restart Manager
+         so the application never has to ship an additional executable. -->
+    <util:CloseApplication Id="CloseFlanker" Target="flanker.exe" CloseMessage="yes" TerminateProcess="1" RebootPrompt="no" PromptToContinue="no" Description="Flanker is running. Close it to continue the update." />
+    <CustomAction Id="LaunchFlanker" ExeCommand="&quot;[INSTALLDIR]flanker.exe&quot;" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchFlanker" After="InstallFiles" />
+    </InstallExecuteSequence>
+
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="INSTALLDIR" Name="Flanker">
@@ -28,7 +36,6 @@
           <Directory Id="ResourcesFolder" Name="resources">
             <Directory Id="UpdaterFolder" Name="updater">
               <Component Id="FlankerUpdaterResources" Guid="7E7B7607-98AF-4B36-86EC-4D0CE2542D1A" Win64="yes">
-                <File Id="FlankerUpdaterHelper" Name="installer.exe" Source="$(var.HelperPath)" />
                 <File Id="FlankerUpdaterManifest" Name="product.yaml" Source="$(var.ManifestPath)" />
                 <RemoveFolder Id="RemoveUpdaterFolder" Directory="UpdaterFolder" On="uninstall" />
                 <RemoveFolder Id="RemoveResourcesFolder" Directory="ResourcesFolder" On="uninstall" />

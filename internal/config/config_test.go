@@ -15,6 +15,7 @@ func TestResolveDataDirFromOverride(t *testing.T) {
 	dir, err := resolveDataDir(
 		mapLookup(map[string]string{DataDirEnv: "  " + override + "  "}),
 		func() (string, error) { return "", errors.New("must not be called") },
+		EditionRelease,
 	)
 	if err != nil {
 		t.Fatalf("resolveDataDir() error = %v", err)
@@ -25,7 +26,7 @@ func TestResolveDataDirFromOverride(t *testing.T) {
 }
 
 func TestResolveDataDirMakesRelativeOverrideAbsolute(t *testing.T) {
-	dir, err := resolveDataDir(mapLookup(map[string]string{DataDirEnv: "relative-data"}), nil)
+	dir, err := resolveDataDir(mapLookup(map[string]string{DataDirEnv: "relative-data"}), nil, EditionRelease)
 	if err != nil {
 		t.Fatalf("resolveDataDir() error = %v", err)
 	}
@@ -38,7 +39,7 @@ func TestResolveDataDirMakesRelativeOverrideAbsolute(t *testing.T) {
 }
 
 func TestResolveDataDirRejectsEmptyOverride(t *testing.T) {
-	_, err := resolveDataDir(mapLookup(map[string]string{DataDirEnv: "   "}), nil)
+	_, err := resolveDataDir(mapLookup(map[string]string{DataDirEnv: "   "}), nil, EditionRelease)
 	if !errors.Is(err, errEmptyDataDir) {
 		t.Fatalf("resolveDataDir() error = %v, want %v", err, errEmptyDataDir)
 	}
@@ -49,6 +50,7 @@ func TestResolveDataDirUsesUserConfigDirectory(t *testing.T) {
 	dir, err := resolveDataDir(
 		mapLookup(nil),
 		func() (string, error) { return base, nil },
+		EditionRelease,
 	)
 	if err != nil {
 		t.Fatalf("resolveDataDir() error = %v", err)
@@ -165,5 +167,20 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Fatalf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
+	}
+}
+
+func TestResolveDataDirKeepsBetaEditionSeparate(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "Application Support")
+	dir, err := resolveDataDir(
+		mapLookup(nil),
+		func() (string, error) { return base, nil },
+		EditionBeta,
+	)
+	if err != nil {
+		t.Fatalf("resolveDataDir() error = %v", err)
+	}
+	if got, want := dir, filepath.Join(base, "flanker-beta"); got != want {
+		t.Fatalf("data dir = %q, want %q", got, want)
 	}
 }

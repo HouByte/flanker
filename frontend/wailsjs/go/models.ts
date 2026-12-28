@@ -39,7 +39,6 @@ export namespace updater {
 	    status: string;
 	    previous_version: string;
 	    error?: Failure;
-	    relaunch_error?: Failure;
 	
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
@@ -52,7 +51,6 @@ export namespace updater {
 	        this.status = source["status"];
 	        this.previous_version = source["previous_version"];
 	        this.error = this.convertValues(source["error"], Failure);
-	        this.relaunch_error = this.convertValues(source["relaunch_error"], Failure);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

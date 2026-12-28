@@ -19,6 +19,13 @@ const (
 	LogLevelEnv = "FLANKER_LOG_LEVEL"
 )
 
+const (
+	// EditionRelease is the released application edition.
+	EditionRelease = ""
+	// EditionBeta is the local test edition that keeps its own data directory.
+	EditionBeta = "beta"
+)
+
 var errEmptyDataDir = errors.New("data directory override is empty")
 
 // Config contains the runtime settings required during startup.
@@ -29,7 +36,14 @@ type Config struct {
 
 // Load resolves runtime configuration from environment variables and OS defaults.
 func Load() (Config, error) {
-	dataDir, err := resolveDataDir(os.LookupEnv, os.UserConfigDir)
+	return LoadForEdition(EditionRelease)
+}
+
+// LoadForEdition resolves runtime configuration for one application edition.
+// Editions that are not the release build keep a separate data directory so a
+// test build never opens the database of the installed application.
+func LoadForEdition(edition string) (Config, error) {
+	dataDir, err := resolveDataDir(os.LookupEnv, os.UserConfigDir, edition)
 	if err != nil {
 		return Config{}, fault.Wrap(err, "resolve data directory")
 	}
@@ -57,7 +71,7 @@ func (c Config) EnsureDataDir() error {
 	return nil
 }
 
-func resolveDataDir(lookup func(string) (string, bool), userConfigDir func() (string, error)) (string, error) {
+func resolveDataDir(lookup func(string) (string, bool), userConfigDir func() (string, error), edition string) (string, error) {
 	if override, ok := lookup(DataDirEnv); ok {
 		override = strings.TrimSpace(override)
 		if override == "" {
@@ -73,7 +87,7 @@ func resolveDataDir(lookup func(string) (string, bool), userConfigDir func() (st
 	if strings.TrimSpace(base) == "" {
 		return "", errors.New("user config directory is empty")
 	}
-	return absolutePath(filepath.Join(base, "flanker"))
+	return absolutePath(filepath.Join(base, DataDirName(edition)))
 }
 
 func resolveLogLevel(lookup func(string) (string, bool)) (slog.Level, error) {
@@ -102,4 +116,12 @@ func absolutePath(path string) (string, error) {
 		return "", fault.Wrap(err, "resolve absolute path")
 	}
 	return absolute, nil
+}
+
+// DataDirName returns the data directory name of one application edition.
+func DataDirName(edition string) string {
+	if strings.TrimSpace(edition) == EditionBeta {
+		return "flanker-beta"
+	}
+	return "flanker"
 }

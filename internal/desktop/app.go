@@ -39,6 +39,25 @@ const appName = "Flanker"
 // release builds override appVersion with -ldflags.
 var appVersion = "0.0.4"
 
+// appEdition separates local test builds from the released application.
+var appEdition = config.EditionRelease
+
+// singleInstanceID returns the lock identity of the running edition.
+func singleInstanceID() string {
+	if appEdition == config.EditionBeta {
+		return "io.github.houbyte.flanker.beta"
+	}
+	return "io.github.houbyte.flanker"
+}
+
+// appDisplayName returns the user visible name of the running edition.
+func appDisplayName() string {
+	if appEdition == config.EditionBeta {
+		return "Flanker(Beta)"
+	}
+	return appName
+}
+
 type desktopCore interface {
 	Principal() identity.Principal
 	InvokeJSON(ctx context.Context, raw []byte, fallbackRequestID string) gateway.Envelope
@@ -94,7 +113,7 @@ func newApp(localCore desktopCore, logger *slog.Logger) *App {
 
 // Info returns static application metadata without exposing host details.
 func (a *App) Info() AppInfo {
-	return AppInfo{Name: appName, Version: appVersion}
+	return AppInfo{Name: appDisplayName(), Version: appVersion}
 }
 
 // UpdateStatus returns the current update presentation state and last consumed result.
@@ -108,7 +127,7 @@ func (a *App) UpdateStatus() updater.Snapshot {
 	return a.updates.Snapshot()
 }
 
-// CheckForUpdate asks the installer helper to discover, download, and verify an update.
+// CheckForUpdate discovers, downloads and verifies an update in the current channel.
 func (a *App) CheckForUpdate() error {
 	if a == nil || a.updates == nil {
 		return updater.ErrUnavailable
@@ -120,13 +139,13 @@ func (a *App) CheckForUpdate() error {
 	return nil
 }
 
-// RestartForUpdate starts the apply helper, then asks Wails to run its normal shutdown.
+// RestartForUpdate hands the prepared release to the platform installer, then asks Wails to run its normal shutdown.
 func (a *App) RestartForUpdate() error {
 	if a == nil || a.updates == nil {
 		return updater.ErrUnavailable
 	}
 	if err := a.updates.StartUpdate(os.Getpid()); err != nil {
-		a.logError("start update helper failed", "error", err)
+		a.logError("start update installation failed", "error", err)
 		return err
 	}
 	if a.quit == nil {
@@ -144,7 +163,7 @@ func (a *App) emitUpdate(event updater.Event) {
 		runtime.EventsEmit(ctx, updater.EventName, event)
 	}
 	if event.Event == "update.error" {
-		a.logError("updater helper reported failure", "code", event.Code, "error", event.Message)
+		a.logError("update reported failure", "code", event.Code, "error", event.Message)
 	}
 }
 
@@ -396,7 +415,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		windowsOptions = &wailsWindows.Options{WebviewUserDataPath: app.smoke.profileDir}
 	}
 	opts := &options.App{
-		Title:            appName,
+		Title:            appDisplayName(),
 		Width:            1120,
 		Height:           720,
 		MinWidth:         390,
@@ -408,7 +427,13 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		OnStartup:  app.startup,
 		OnDomReady: app.domReady,
 		OnShutdown: app.shutdown,
-		Windows:    windowsOptions,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: singleInstanceID(),
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				// The running instance keeps the window; the second process exits.
+			},
+		},
+		Windows: windowsOptions,
 		Bind: []interface{}{
 			app,
 		},
@@ -417,7 +442,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		opts.Menu = desktopApplicationMenu(app)
 		opts.Mac = &mac.Options{
 			About: &mac.AboutInfo{
-				Title:   appName + " " + appVersion,
+				Title:   appDisplayName() + " " + appVersion,
 				Message: "Local-first personal Agent workbench\nCopyright (c) 2026 HouByte\nMIT License",
 			},
 		}
@@ -434,7 +459,7 @@ func Run(assets fs.FS) error {
 	var localCore *core.Core
 
 	if !buildinfo.BindingsBuild {
-		cfg, err := config.Load()
+		cfg, err := config.LoadForEdition(appEdition)
 		if err != nil {
 			return fault.Wrap(err, "load configuration")
 		}
@@ -486,7 +511,7 @@ func Run(assets fs.FS) error {
 		app.settings = settingsService
 	}
 
-	app.tray = newDesktopTray(app, appName, app.logger)
+	app.tray = newDesktopTray(app, appDisplayName(), app.logger)
 	runErr := wails.Run(desktopWindowOptions(app, assets))
 	if app.tray != nil {
 		app.tray.Stop()
@@ -523,7 +548,11 @@ func Run(assets fs.FS) error {
 }
 
 func configureUpdater(app *App, executable, dataDir, currentVersion string, logger *slog.Logger) error {
-	helper, manifest, err := updater.PackagedResources(executable)
+	if appEdition != config.EditionRelease {
+		// A test edition never installs a release over the installed application.
+		return nil
+	}
+	manifest, err := updater.PackagedManifest(executable)
 	if err != nil {
 		return err
 	}
@@ -532,13 +561,12 @@ func configureUpdater(app *App, executable, dataDir, currentVersion string, logg
 		return err
 	}
 	manager, err := updater.New(updater.Options{
-		PackagedHelper:   helper,
-		PackagedManifest: manifest,
-		StableDir:        filepath.Join(dataDir, "updater"),
-		RelaunchPath:     relaunch,
-		CurrentVersion:   currentVersion,
-		Channel:          updater.DefaultChannel,
-		Emit:             app.emitUpdate,
+		ManifestPath:   manifest,
+		StableDir:      filepath.Join(dataDir, "updater"),
+		RelaunchPath:   relaunch,
+		CurrentVersion: currentVersion,
+		Channel:        updater.DefaultChannel,
+		Emit:           app.emitUpdate,
 	})
 	if err != nil {
 		return err
@@ -551,9 +579,6 @@ func configureUpdater(app *App, executable, dataDir, currentVersion string, logg
 			args := []any{"version", result.Version, "previous_version", result.PreviousVersion, "status", result.Status}
 			if result.Error != nil {
 				args = append(args, "error_code", result.Error.Code, "error", result.Error.Message)
-			}
-			if result.RelaunchError != nil {
-				args = append(args, "relaunch_error_code", result.RelaunchError.Code, "relaunch_error", result.RelaunchError.Message)
 			}
 			logger.Error("previous update did not complete", args...)
 		}
