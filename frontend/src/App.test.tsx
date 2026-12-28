@@ -73,7 +73,7 @@ function createClient(options: ClientOptions = {}) {
     return { ok: true, feature_id: input.feature_id };
   });
   const copyText = vi.fn(async (_text: string) => undefined);
-  const info = vi.fn(async () => ({ name: "Flanker", version: "0.0.3" }));
+  const info = vi.fn(async () => ({ name: "Flanker", version: "0.0.4" }));
   const openExternalURL = vi.fn(async (_url: string) => undefined);
   const modelSettings = vi.fn(async () => ({
     connections: [],
@@ -625,7 +625,7 @@ describe("App workbench shell", () => {
     fireEvent.click(within(settingsPane).getByRole("button", { name: "关于" }));
 
     expect(screen.getByRole("heading", { level: 1, name: "关于" })).toBeInTheDocument();
-    expect(await screen.findByText("版本 0.0.3")).toBeInTheDocument();
+    expect(await screen.findByText("版本 0.0.4")).toBeInTheDocument();
     expect(screen.getByText("围绕任务、知识与执行构建的个人工作台。")).toBeInTheDocument();
     expect(info).toHaveBeenCalledTimes(1);
     expect(screen.getByText("MIT License")).toBeInTheDocument();

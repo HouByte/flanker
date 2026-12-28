@@ -215,7 +215,7 @@ func (s *Server) getServer(req *http.Request) *mcp.Server {
 
 func (s *Server) newBoundServer(grant auth.Grant) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
-		Name: "flanker", Version: "0.0.3",
+		Name: "flanker", Version: "0.0.4",
 	}, &mcp.ServerOptions{
 		Instructions: "Flanker MCP server. Use the exposed tool descriptions, input schemas, and resource templates as the API documentation.",
 		Logger:       s.logger,
