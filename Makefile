@@ -36,6 +36,7 @@ secret-scan:
 release-scripts-test:
 	./scripts/test-release-scripts.sh
 	node --test scripts/test-release-artifacts.mjs
+	node --test scripts/test-release-pipeline.mjs
 
 frontend-lint:
 	npm --prefix frontend run lint

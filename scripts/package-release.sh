@@ -165,7 +165,6 @@ package_server() {
     if [ "$target_os" = "linux" ]; then
       updater_dir="$target_dir/resources/updater"
       mkdir -p "$updater_dir"
-      ./scripts/build-updater-helper.sh "$target_os" "$target_arch" "$updater_dir/installer"
       cp release/product.yaml "$updater_dir/product.yaml"
     fi
     if ! go version -m "$(native_path "$output")" | grep -q 'path[[:space:]]*github.com/HouByte/flanker/cmd/flanker-server'; then

@@ -4,9 +4,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $repoRoot
 
-$version = $env:INSTALLER_VERSION
+$version = $env:FLANKER_VERSION
 if ([string]::IsNullOrWhiteSpace($version)) {
-    throw 'INSTALLER_VERSION is required'
+    throw 'FLANKER_VERSION is required'
 }
 if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
     throw "unsupported release version: $version"
@@ -37,8 +37,8 @@ if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PATH) -and -not [
     & (Join-Path $repoRoot 'scripts/sign-windows.ps1') -Path $app
 }
 
-if (-not [string]::IsNullOrWhiteSpace($env:INSTALLER_WORK_DIR)) {
-    $signingDir = Join-Path $env:INSTALLER_WORK_DIR 'signing'
+if (-not [string]::IsNullOrWhiteSpace($env:FLANKER_WORK_DIR)) {
+    $signingDir = Join-Path $env:FLANKER_WORK_DIR 'signing'
     New-Item -ItemType Directory -Force -Path $signingDir | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts/sign-windows.ps1') -Destination (Join-Path $signingDir 'sign-windows.ps1') -Force
 }
@@ -76,7 +76,7 @@ New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $artifact) | Out-Null
 Remove-Item -LiteralPath $artifact -Force -ErrorAction SilentlyContinue
 try {
-    & $candle -nologo -arch x64 "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-dManifestPath=$manifest" -out $wixObj $wixSource
+    & $candle -nologo -arch x64 -ext WixUtilExtension "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-dManifestPath=$manifest" -out $wixObj $wixSource
     if ($LASTEXITCODE -ne 0) {
         throw "candle failed with exit code $LASTEXITCODE"
     }

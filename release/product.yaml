@@ -8,7 +8,6 @@ product:
   homepage: https://github.com/HouByte/flanker
 
 version:
-  env: INSTALLER_VERSION
   file: wails.json
   path: info.productVersion
 
@@ -123,15 +122,8 @@ targets:
     channels: [stable, beta]
     build:
       runner: ubuntu-24.04
-      toolchains: [go@1.27.x]
+      toolchains: [go@1.27.x, node@24]
       steps:
-        - name: Build Linux updater helper
-          command:
-            - sh
-            - ./scripts/build-updater-helper.sh
-            - linux
-            - amd64
-            - build/bin/updater/installer-linux-amd64
         - name: Build standalone server
           command:
             - go
@@ -147,13 +139,11 @@ targets:
             CGO_ENABLED: "0"
             GOOS: linux
             GOARCH: amd64
-      outputs:
-        - from: build/bin/flanker-server
-          to: payload/flanker-server
-        - from: build/bin/updater/installer-linux-amd64
-          to: payload/resources/updater/installer
-        - from: release/product.yaml
-          to: payload/resources/updater/product.yaml
+    outputs:
+      - from: build/bin/flanker-server
+        to: payload/flanker-server
+      - from: release/product.yaml
+        to: payload/resources/updater/product.yaml
     package:
       format: tar.gz
       entry: flanker-server

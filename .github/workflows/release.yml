@@ -10,23 +10,153 @@ on:
         description: Release version without a leading v
         required: true
         type: string
+      publish:
+        description: Create the GitHub release after validation
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
-jobs:
-  package:
-    uses: HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7
-    secrets: inherit
-    with:
-      manifest: release/product.yaml
-      installer-ref: v0.0.7
-      version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
-      dist: release-dist
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
+  plan:
+    name: Plan release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install tooling dependencies
+        run: npm ci
+      - name: Resolve version and derive matrix
+        id: plan
+        env:
+          INPUT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || '' }}
+          INPUT_REF_TYPE: ${{ github.ref_type }}
+          INPUT_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          args=(--manifest release/product.yaml --root .)
+          if [ -n "$INPUT_VERSION" ]; then args+=(--version "$INPUT_VERSION"); fi
+          if [ "$INPUT_REF_TYPE" = "tag" ]; then args+=(--tag "$INPUT_REF_NAME"); fi
+          node scripts/release-plan.mjs "${args[@]}" --github-output >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.id }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      FLANKER_VERSION: ${{ needs.plan.outputs.version }}
+      FLANKER_CLEAN_BUILD: "1"
+      # Optional product signing secrets. Signing steps are skipped when the
+      # credentials are absent and the target does not require signing.
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install tooling dependencies
+        run: npm ci
+      - name: Import Apple signing certificate
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cert_path="$RUNNER_TEMP/flanker-signing.p12"
+          keychain_path="$RUNNER_TEMP/flanker-signing.keychain-db"
+          printf '%s' "$APPLE_CERTIFICATE" | (base64 --decode 2>/dev/null || base64 -D) > "$cert_path"
+          keychain_password="${APPLE_KEYCHAIN_PASSWORD:-$(openssl rand -hex 24)}"
+          original_default=$(security default-keychain -d user | tr -d '"' | xargs)
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security import "$cert_path" -k "$keychain_path" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/xcrun
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain_path" >/dev/null
+          security default-keychain -s "$keychain_path"
+          identity="${APPLE_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning "$keychain_path" | grep "Developer ID Application" | grep -oE '"[^"]+"' | head -1 | tr -d '"')}"
+          if [ -z "$identity" ]; then
+            echo "no Developer ID Application identity found in supplied certificate" >&2
+            security find-identity -v -p codesigning "$keychain_path" >&2 || true
+            exit 1
+          fi
+          {
+            echo "APPLE_KEYCHAIN_PATH=$keychain_path"
+            echo "APPLE_ORIGINAL_KEYCHAIN=$original_default"
+            echo "APPLE_SIGNING_IDENTITY=$identity"
+          } >> "$GITHUB_ENV"
+          rm -f "$cert_path"
+      - name: Prepare Windows signing certificate
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cert_path="$RUNNER_TEMP/flanker-signing.pfx"
+          printf '%s' "$WINDOWS_CERTIFICATE" | (base64 --decode 2>/dev/null || base64 -D) > "$cert_path"
+          echo "WINDOWS_CERTIFICATE_PATH=$cert_path" >> "$GITHUB_ENV"
+      - name: Build target artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/release-build.mjs --target "${{ matrix.id }}" --version "$FLANKER_VERSION" --dist release-dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.id }}
+          path: release-dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean up signing material
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/flanker-signing.p12" "$RUNNER_TEMP/flanker-signing.pfx" 2>/dev/null || true
+          if command -v security >/dev/null 2>&1 && [ -n "${APPLE_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "${APPLE_KEYCHAIN_PATH}" 2>/dev/null || true
+            if [ -n "${APPLE_ORIGINAL_KEYCHAIN:-}" ]; then
+              security default-keychain -s "${APPLE_ORIGINAL_KEYCHAIN}" 2>/dev/null || true
+            fi
+          fi
   publish:
     name: Publish GitHub release
-    needs: package
+    needs:
+      - plan
+      - build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -34,90 +164,65 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_CHANNEL: stable
+      FLANKER_UPDATE_SIGNING_KEY: ${{ secrets.FLANKER_UPDATE_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v7
         with:
-          path: product
-      - uses: actions/checkout@v7
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
         with:
-          repository: HouByte/installer
-          ref: v0.0.7
-          path: .installer
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: .installer/go.mod
-          cache: true
-          cache-dependency-path: .installer/go.sum
+          node-version: '24'
+      - name: Install tooling dependencies
+        run: npm ci
       - uses: actions/download-artifact@v8
         with:
-          name: release-bundle
+          pattern: release-*
           path: release-dist
-      - name: Resolve release version
-        id: resolve
+          merge-multiple: true
+      - name: Generate and sign the update feed
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          args=(version --manifest "$GITHUB_WORKSPACE/product/release/product.yaml" --root "$GITHUB_WORKSPACE/product")
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            args+=(--version "$INPUT_VERSION")
-          else
-            args+=(--tag "$REF_NAME")
-          fi
-          cd "$GITHUB_WORKSPACE/.installer"
-          version="$(go run ./cmd/installer "${args[@]}")"
-          case "$version" in
+          case "$VERSION" in
             *-*)
-              echo "prerelease version $version cannot be published to the $RELEASE_CHANNEL channel" >&2
+              echo "prerelease version $VERSION cannot be published to the $RELEASE_CHANNEL channel" >&2
               exit 1
               ;;
           esac
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          echo "resolved version $version"
-      - name: Generate update feed
-        env:
-          VERSION: ${{ steps.resolve.outputs.version }}
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/.installer"
-          go run ./cmd/installer release finalize \
-            --manifest "$GITHUB_WORKSPACE/product/release/product.yaml" \
-            --dist "$GITHUB_WORKSPACE/release-dist" \
+          node scripts/release-feed.mjs \
+            --manifest release/product.yaml \
+            --dist release-dist \
             --channel "$RELEASE_CHANNEL" \
             --version "$VERSION"
-      - name: Verify release tree
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/.installer"
-          go run ./cmd/installer release verify \
-            --manifest "$GITHUB_WORKSPACE/product/release/product.yaml" \
-            --dist "$GITHUB_WORKSPACE/release-dist" \
-            --require-root
       - name: Publish release assets
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         env:
-          VERSION: ${{ steps.resolve.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           stage="$(mktemp -d)"
           assets=()
-          for dir in "$GITHUB_WORKSPACE"/release-dist/*/; do
+          for dir in "$GITHUB_WORKSPACE/release-dist"/*/; do
             [ -f "$dir/RELEASE.json" ] || continue
             target="$(basename "$dir")"
-            name="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).package.name)' "$dir/RELEASE.json")"
-            assets+=("$dir$name")
+            assets+=("$dir$(basename "$dir")")
             cp "$dir/RELEASE.json" "$stage/RELEASE-$target.json"
             cp "$dir/SHA256SUMS" "$stage/SHA256SUMS-$target"
             assets+=("$stage/RELEASE-$target.json" "$stage/SHA256SUMS-$target")
           done
-          assets+=("$GITHUB_WORKSPACE/release-dist/update-$RELEASE_CHANNEL.json")
+          feed="release-dist/update-$RELEASE_CHANNEL.json"
+          if [ ! -f "$feed" ]; then echo "update feed is missing: $feed" >&2; exit 1; fi
+          if [ ! -f "$feed.sig" ]; then echo "update feed signature is missing: $feed.sig" >&2; exit 1; fi
+          cp "$feed" "$stage/update-$RELEASE_CHANNEL.json"
+          cp "$feed.sig" "$stage/update-$RELEASE_CHANNEL.json.sig"
+          assets+=("$stage/update-$RELEASE_CHANNEL.json" "$stage/update-$RELEASE_CHANNEL.json.sig")
           notes="Flanker $VERSION"$'\n'
           for asset in "${assets[@]}"; do
             notes+="- $(basename "$asset")"$'\n'
           done
-          cd "$GITHUB_WORKSPACE/product"
+          cd "$GITHUB_WORKSPACE"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             gh release create "v$VERSION" --target "$GITHUB_SHA" \
               --title "Flanker $VERSION" --notes "$notes" "${assets[@]}"
