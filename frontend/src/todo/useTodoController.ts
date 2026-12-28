@@ -1699,14 +1699,16 @@ export function useTodoController({
     ],
   );
 
-  const commitDraftAfterSave = useCallback(
-    (savedDraft: TodoDraft) => {
+  const reconcileDraftWithServer = useCallback(
+    (requestDraft: TodoDraft | null) => {
       const finalDetail = selectedDetailRef.current;
       const currentDraft = draftRef.current;
-      if (!finalDetail || !currentDraft) {
+      if (!finalDetail || !currentDraft || !requestDraft) {
         return;
       }
-      setDraft(reconcileDraftAfterSave(savedDraft, currentDraft, finalDetail, timeZoneRef.current));
+      setDraft(
+        reconcileDraftAfterSave(requestDraft, currentDraft, finalDetail, timeZoneRef.current),
+      );
     },
     [setDraft],
   );
@@ -1775,7 +1777,7 @@ export function useTodoController({
           setSaveError("没有需要保存的更改");
           return;
         }
-        commitDraftAfterSave(savedDraft);
+        reconcileDraftWithServer(savedDraft);
         const finalDetail = selectedDetailRef.current;
         const currentDraft = draftRef.current;
         if (
@@ -1822,9 +1824,9 @@ export function useTodoController({
       }
     },
     [
-      commitDraftAfterSave,
       commitServerTodo,
       handleRevisionConflict,
+      reconcileDraftWithServer,
       refreshActivities,
       setConflict,
       setServerUpdate,
@@ -1978,6 +1980,7 @@ export function useTodoController({
     setUndo({ ...current, busy: true, error: null });
     setPendingTodoIds((ids) => (ids.includes(todoId) ? ids : [...ids, todoId]));
     try {
+      const requestDraft = draftRef.current;
       const reopened = await currentClient.reopenTodo(
         { todo_id: todoId, expected_revision: expectedRevision },
         { idempotencyKey: key },
@@ -2000,9 +2003,7 @@ export function useTodoController({
       }
       if (selectedIdRef.current === reopened.id) {
         commitServerTodo(reopened);
-        if (draftRef.current && draftRef.current.status === current.todo.status) {
-          setDraft({ ...draftRef.current, status: "open" });
-        }
+        reconcileDraftWithServer(requestDraft);
         void refreshActivities(reopened.id);
       } else {
         replaceTodoInList(reopened);
@@ -2048,12 +2049,12 @@ export function useTodoController({
     clearIdempotencyKey,
     commitServerTodo,
     getIdempotencyKey,
+    reconcileDraftWithServer,
     refreshActivities,
     refreshIncompleteCount,
     refreshSelectedDetail,
     releaseIdempotencyKeyAfterError,
     replaceTodoInList,
-    setDraft,
     setPendingTodoIds,
     setUndo,
   ]);
@@ -2097,6 +2098,7 @@ export function useTodoController({
       setPendingTodoIds((current) => [...current, todo.id]);
       setTodoError(todo.id, null);
       try {
+        const requestDraft = draftRef.current;
         const completed = await currentClient.completeTodo(
           { todo_id: todo.id, expected_revision: todo.revision },
           { idempotencyKey: key },
@@ -2113,6 +2115,7 @@ export function useTodoController({
             });
           } else {
             commitServerTodo(completed);
+            reconcileDraftWithServer(requestDraft);
           }
           void refreshActivities(completed.id);
         }
@@ -2178,6 +2181,7 @@ export function useTodoController({
       isLatestDetailRequest,
       refreshActivities,
       refreshIncompleteCount,
+      reconcileDraftWithServer,
       releaseIdempotencyKeyAfterError,
       replaceTodoInList,
       setPendingTodoIds,
@@ -2198,6 +2202,7 @@ export function useTodoController({
       setPendingTodoIds((current) => [...current, todo.id]);
       setTodoError(todo.id, null);
       try {
+        const requestDraft = draftRef.current;
         const reopened = await currentClient.reopenTodo(
           { todo_id: todo.id, expected_revision: todo.revision },
           { idempotencyKey: key },
@@ -2215,9 +2220,7 @@ export function useTodoController({
         }
         if (selectedIdRef.current === reopened.id) {
           commitServerTodo(reopened);
-          if (draftRef.current && draftRef.current.status === todo.status) {
-            setDraft({ ...draftRef.current, status: "open" });
-          }
+          reconcileDraftWithServer(requestDraft);
           void refreshActivities(reopened.id);
         }
         void refreshIncompleteCount();
@@ -2275,9 +2278,9 @@ export function useTodoController({
       isLatestDetailRequest,
       refreshActivities,
       refreshIncompleteCount,
+      reconcileDraftWithServer,
       releaseIdempotencyKeyAfterError,
       replaceTodoInList,
-      setDraft,
       setPendingTodoIds,
       setTodoError,
       setUndo,
@@ -2295,15 +2298,14 @@ export function useTodoController({
     setPendingTodoIds((current) => (current.includes(todoId) ? current : [...current, todoId]));
     setSaveError(null);
     try {
+      const requestDraft = draftRef.current;
       const reopened = await currentClient.reopenTodo(
         { todo_id: todoId, expected_revision: detail.revision },
         { idempotencyKey: key },
       );
       clearIdempotencyKey("todo.reopen", todoId, key);
       commitServerTodo(reopened);
-      if (draftRef.current && draftRef.current.status === detail.status) {
-        setDraft({ ...draftRef.current, status: "open" });
-      }
+      reconcileDraftWithServer(requestDraft);
       if (undoRef.current?.todo.id === reopened.id) {
         if (undoTimerRef.current !== null) {
           window.clearTimeout(undoTimerRef.current);
@@ -2334,10 +2336,10 @@ export function useTodoController({
     commitServerTodo,
     getIdempotencyKey,
     handleRevisionConflict,
+    reconcileDraftWithServer,
     refreshActivities,
     refreshIncompleteCount,
     releaseIdempotencyKeyAfterError,
-    setDraft,
     setPendingTodoIds,
     setSaveError,
     setUndo,
