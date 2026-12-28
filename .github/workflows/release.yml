@@ -207,7 +207,12 @@ jobs:
           for dir in "$GITHUB_WORKSPACE/release-dist"/*/; do
             [ -f "$dir/RELEASE.json" ] || continue
             target="$(basename "$dir")"
-            assets+=("$dir$(basename "$dir")")
+            artifact="$(node -e 'const fs = require("fs"); const release = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(release.package.name);' "$dir/RELEASE.json")"
+            if [ ! -f "$dir$artifact" ]; then
+              echo "release artifact is missing: $dir$artifact" >&2
+              exit 1
+            fi
+            assets+=("$dir$artifact")
             cp "$dir/RELEASE.json" "$stage/RELEASE-$target.json"
             cp "$dir/SHA256SUMS" "$stage/SHA256SUMS-$target"
             assets+=("$stage/RELEASE-$target.json" "$stage/SHA256SUMS-$target")
