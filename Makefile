@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: setup fmt fmt-check vet test race skills-test secret-scan release-scripts-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build smoke-server webview-smoke release-check package-server package-macos package-windows package-all
+.PHONY: setup fmt fmt-check vet test race skills-test secret-scan release-scripts-test frontend-lint frontend-typecheck frontend-test frontend-build openapi-lint openapi-generate openapi-check server check dev build smoke-server webview-smoke release-check package-server package-macos package-windows package-all package-macos-beta package-windows-beta
 
 setup:
 	go mod download
@@ -83,6 +83,12 @@ package-macos:
 
 package-windows:
 	./scripts/package-release.sh windows
+
+package-macos-beta:
+	FLANKER_EDITION=beta ./scripts/package-release.sh macos
+
+package-windows-beta:
+	FLANKER_EDITION=beta ./scripts/package-release.sh windows
 
 package-all:
 	./scripts/package-release.sh all

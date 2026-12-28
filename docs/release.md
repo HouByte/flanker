@@ -150,10 +150,10 @@ installer update --manifest release/product.yaml --latest --channel stable
 
 ## 迁移期便携产物
 
-`make package-*` 与 `scripts/package-release.sh` 仍产出便携 ZIP，供 CI 桌面冒烟和本地验证使用。便携产物是测试版本：应用名为 `Flanker(Beta)`，macOS 使用独立 bundle identifier `io.github.houbyte.flanker.beta`，数据目录为 `flanker-beta`，因此不会与已安装的正式版本抢占同一个数据库或更新通道：
+`make package-*` 与 `scripts/package-release.sh` 仍产出便携 ZIP，供 CI 桌面冒烟和本地验证使用。便携产物默认使用正式版身份。显式指定测试版（`FLANKER_EDITION=beta`，或 `make package-macos-beta` / `make package-windows-beta`）时，产物改用独立身份：应用名 `Flanker(Beta)`、macOS bundle identifier `io.github.houbyte.flanker.beta`、数据目录 `flanker-beta`，因此不会与已安装的正式版本抢占同一个数据库或更新通道：
 
-- `flanker-<version>-macos-<arch>.zip`：便携式 `Flanker(Beta).app`、包内的 `Contents/Resources/updater/`（离线 `product.yaml`）及发布元数据。
-- `flanker-<version>-windows-amd64.zip`：便携式 `Flanker(Beta).exe`、`resources/updater/product.yaml`、离线 `product.yaml` 及发布元数据。
+- `flanker-<version>-macos-<arch>.zip`：便携式 `.app`（测试版为 `Flanker(Beta).app`）、包内的 `Contents/Resources/updater/`（离线 `product.yaml`）及发布元数据。
+- `flanker-<version>-windows-amd64.zip`：便携式 `flanker.exe`（测试版为 `Flanker(Beta).exe`）、`resources/updater/product.yaml`、离线 `product.yaml` 及发布元数据。
 - `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`；Linux 目标同时携带 `resources/updater/`。
 - `SHA256SUMS`：上述 Release ZIP 的 SHA-256。
 

@@ -14,6 +14,31 @@ native_path() {
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+# Local packaging uses the released identity by default. Set FLANKER_EDITION=beta
+# to build a separate test edition that keeps its own name, bundle identifier
+# and data directory, so it never collides with the installed application.
+EDITION="${FLANKER_EDITION:-release}"
+APP_DISPLAY_NAME="Flanker"
+APP_BUNDLE_ID="io.github.houbyte.flanker"
+APP_BUNDLE_NAME="flanker"
+APP_EXE_NAME="flanker"
+APP_LDFLAGS=""
+case "$EDITION" in
+release)
+	;;
+beta)
+	APP_DISPLAY_NAME="Flanker(Beta)"
+	APP_BUNDLE_ID="io.github.houbyte.flanker.beta"
+	APP_BUNDLE_NAME="Flanker(Beta)"
+	APP_EXE_NAME="Flanker(Beta)"
+	APP_LDFLAGS="-X github.com/HouByte/flanker/internal/desktop.appEdition=beta"
+	;;
+*)
+	echo "unsupported edition: $EDITION" >&2
+	exit 2
+	;;
+esac
 ./scripts/require-clean-release.sh "$ROOT"
 
 TARGET="${1:-}"
@@ -176,16 +201,26 @@ package_macos() {
   target_arch="${FLANKER_TARGET_ARCH:-$(go env GOARCH)}"
   platform="darwin/$target_arch"
   echo "building Wails macOS app ($platform)"
-  wails build -clean -trimpath -ldflags "-s -w -buildid=" -platform "$platform" -o flanker
+  wails build -clean -trimpath -ldflags "-s -w -buildid= $APP_LDFLAGS" -platform "$platform" -o flanker
   app_bundle="$ROOT/build/bin/flanker.app"
   binary="$app_bundle/Contents/MacOS/flanker"
   if [ ! -x "$binary" ]; then
     echo "macOS app binary is missing: $binary" >&2
     exit 1
   fi
+  if [ "$EDITION" = "beta" ]; then
+    test_bundle="$ROOT/build/bin/$APP_BUNDLE_NAME.app"
+    rm -rf "$test_bundle"
+    mv "$app_bundle" "$test_bundle"
+    app_bundle="$test_bundle"
+    if command -v plutil >/dev/null 2>&1; then
+      plutil -replace CFBundleName -string "$APP_DISPLAY_NAME" "$app_bundle/Contents/Info.plist"
+      plutil -replace CFBundleDisplayName -string "$APP_DISPLAY_NAME" "$app_bundle/Contents/Info.plist"
+      plutil -replace CFBundleIdentifier -string "$APP_BUNDLE_ID" "$app_bundle/Contents/Info.plist"
+    fi
+  fi
   updater_dir="$app_bundle/Contents/Resources/updater"
   mkdir -p "$updater_dir"
-  ./scripts/build-updater-helper.sh darwin universal "$updater_dir/installer"
   cp release/product.yaml "$updater_dir/product.yaml"
   if command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - "$app_bundle"
@@ -202,8 +237,8 @@ package_macos() {
   fi
   mkdir -p "$target_dir"
   chmod 700 "$target_dir"
-  cp -R "$app_bundle" "$target_dir/flanker.app"
-  binary="$target_dir/flanker.app/Contents/MacOS/flanker"
+  cp -R "$app_bundle" "$target_dir/$APP_BUNDLE_NAME.app"
+  binary="$target_dir/$APP_BUNDLE_NAME.app/Contents/MacOS/flanker"
   archive="$DIST/flanker-$VERSION-macos-$target_arch.zip"
   archive_name=""
   archive_path=""
@@ -211,13 +246,13 @@ package_macos() {
     if [ -f "$archive" ]; then
       rm -f "$archive"
     fi
-    ditto -c -k --sequesterRsrc --keepParent "$target_dir/flanker.app" "$archive"
+    ditto -c -k --sequesterRsrc --keepParent "$target_dir/$APP_BUNDLE_NAME.app" "$archive"
     archive_name="$(basename "$archive")"
     archive_path="$archive"
     cp "$archive" "$target_dir/$archive_name"
     chmod 600 "$target_dir/$archive_name"
   fi
-  write_metadata "$target_dir" "flanker-desktop" "macos" "$target_arch" "flanker.app/Contents/MacOS/flanker" "$binary" "$archive_name" "$archive_path"
+  write_metadata "$target_dir" "flanker-desktop" "macos" "$target_arch" "$APP_BUNDLE_NAME.app/Contents/MacOS/flanker" "$binary" "$archive_name" "$archive_path"
   echo "packaged macOS desktop app: $target_dir"
 }
 
@@ -237,7 +272,7 @@ package_windows() {
   target_arch="${FLANKER_TARGET_ARCH:-amd64}"
   platform="windows/$target_arch"
   echo "building Wails Windows app ($platform)"
-  wails build -clean -trimpath -ldflags "-s -w -buildid=" -platform "$platform" -webview2 embed -o flanker.exe
+  wails build -clean -trimpath -ldflags "-s -w -buildid= $APP_LDFLAGS" -platform "$platform" -webview2 embed -o flanker.exe
   source_exe=""
   for candidate in "$ROOT/build/bin/flanker.exe" "$ROOT/build/bin/flanker-$target_arch.exe" "$ROOT/build/bin/flanker-windows-$target_arch.exe"; do
     if [ -s "$candidate" ]; then
@@ -260,12 +295,11 @@ package_windows() {
   fi
   mkdir -p "$target_dir"
   chmod 700 "$target_dir"
-  cp "$source_exe" "$target_dir/flanker.exe"
+  cp "$source_exe" "$target_dir/$APP_EXE_NAME.exe"
   updater_dir="$target_dir/resources/updater"
   mkdir -p "$updater_dir"
-  ./scripts/build-updater-helper.sh windows "$target_arch" "$updater_dir/installer.exe"
   cp release/product.yaml "$updater_dir/product.yaml"
-  write_metadata "$target_dir" "flanker-desktop" "windows" "$target_arch" "flanker.exe" "$target_dir/flanker.exe"
+  write_metadata "$target_dir" "flanker-desktop" "windows" "$target_arch" "$APP_EXE_NAME.exe" "$target_dir/$APP_EXE_NAME.exe"
   echo "packaged Windows desktop app: $target_dir"
 }
 
