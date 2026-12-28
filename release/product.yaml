@@ -131,7 +131,7 @@ targets:
             - -trimpath
             - -buildvcs=true
             - -ldflags
-            - -s -w -buildid=
+            - "-s -w -buildid= -X github.com/HouByte/flanker/internal/buildinfo.Version=${version}"
             - -o
             - build/bin/flanker-server
             - ./cmd/flanker-server

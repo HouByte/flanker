@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HouByte/flanker/internal/buildinfo"
 	"github.com/HouByte/flanker/internal/config"
 	"github.com/HouByte/flanker/internal/eventstream"
 	"github.com/HouByte/flanker/internal/gateway"
@@ -29,8 +30,8 @@ func TestInfo(t *testing.T) {
 	if info.Name != appName {
 		t.Fatalf("Name = %q, want %q", info.Name, appName)
 	}
-	if info.Version != appVersion {
-		t.Fatalf("Version = %q, want %q", info.Version, appVersion)
+	if info.Version != buildinfo.Version {
+		t.Fatalf("Version = %q, want %q", info.Version, buildinfo.Version)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/HouByte/flanker/internal/auth"
+	"github.com/HouByte/flanker/internal/buildinfo"
 	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/eventstream"
 	"github.com/HouByte/flanker/internal/gateway"
@@ -215,7 +216,7 @@ func (s *Server) getServer(req *http.Request) *mcp.Server {
 
 func (s *Server) newBoundServer(grant auth.Grant) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
-		Name: "flanker", Version: "0.0.5",
+		Name: "flanker", Version: buildinfo.Version,
 	}, &mcp.ServerOptions{
 		Instructions: "Flanker MCP server. Use the exposed tool descriptions, input schemas, and resource templates as the API documentation.",
 		Logger:       s.logger,

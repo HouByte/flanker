@@ -48,6 +48,7 @@ if [ -z "$TARGET" ]; then
 fi
 
 VERSION="$(node -e 'const fs=require("fs");process.stdout.write(JSON.parse(fs.readFileSync("wails.json","utf8")).info.productVersion);')"
+VERSION_LDFLAG="-X github.com/HouByte/flanker/internal/buildinfo.Version=$VERSION"
 COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')"
 COMMIT_FULL="$(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
 COMMIT_DATE="$(git show -s --format=%cI HEAD 2>/dev/null || printf 'unknown')"
@@ -157,7 +158,7 @@ package_server() {
     fi
     echo "building standalone server $target"
     CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" \
-      go build -trimpath -buildvcs=true -ldflags "-s -w -buildid=" -o "$(native_path "$output")" ./cmd/flanker-server
+      go build -trimpath -buildvcs=true -ldflags "-s -w -buildid= $VERSION_LDFLAG" -o "$(native_path "$output")" ./cmd/flanker-server
     if [ ! -s "$output" ]; then
       echo "standalone server artifact is missing or empty: $output" >&2
       exit 1
@@ -200,7 +201,7 @@ package_macos() {
   target_arch="${FLANKER_TARGET_ARCH:-$(go env GOARCH)}"
   platform="darwin/$target_arch"
   echo "building Wails macOS app ($platform)"
-  wails build -clean -trimpath -ldflags "-s -w -buildid= $APP_LDFLAGS" -platform "$platform" -o flanker
+  wails build -clean -trimpath -ldflags "-s -w -buildid= $VERSION_LDFLAG $APP_LDFLAGS" -platform "$platform" -o flanker
   app_bundle="$ROOT/build/bin/flanker.app"
   binary="$app_bundle/Contents/MacOS/flanker"
   if [ ! -x "$binary" ]; then
@@ -271,7 +272,7 @@ package_windows() {
   target_arch="${FLANKER_TARGET_ARCH:-amd64}"
   platform="windows/$target_arch"
   echo "building Wails Windows app ($platform)"
-  wails build -clean -trimpath -ldflags "-s -w -buildid= $APP_LDFLAGS" -platform "$platform" -webview2 embed -o flanker.exe
+  wails build -clean -trimpath -ldflags "-s -w -buildid= $VERSION_LDFLAG $APP_LDFLAGS" -platform "$platform" -webview2 embed -o flanker.exe
   source_exe=""
   for candidate in "$ROOT/build/bin/flanker.exe" "$ROOT/build/bin/flanker-$target_arch.exe" "$ROOT/build/bin/flanker-windows-$target_arch.exe"; do
     if [ -s "$candidate" ]; then

@@ -13,7 +13,7 @@ mkdir -p dist
 go run github.com/wailsapp/wails/v2/cmd/wails@v2.17.4 build \
   -clean \
   -trimpath \
-  -ldflags "-s -w -buildid= -X github.com/HouByte/flanker/internal/desktop.appVersion=${VERSION}" \
+  -ldflags "-s -w -buildid= -X github.com/HouByte/flanker/internal/buildinfo.Version=${VERSION}" \
   -platform darwin/universal \
   -o flanker
 

@@ -25,7 +25,7 @@ $icon = Join-Path $repoRoot 'build/windows/icon.ico'
 $wixSource = Join-Path $repoRoot 'build/windows/flanker.wxs'
 $manifest = Join-Path $repoRoot 'release/product.yaml'
 
-& go run github.com/wailsapp/wails/v2/cmd/wails@v2.17.4 build -clean -trimpath -ldflags "-s -w -buildid= -X github.com/HouByte/flanker/internal/desktop.appVersion=$version" -platform windows/amd64 -webview2 embed -o flanker.exe
+& go run github.com/wailsapp/wails/v2/cmd/wails@v2.17.4 build -clean -trimpath -ldflags "-s -w -buildid= -X github.com/HouByte/flanker/internal/buildinfo.Version=$version" -platform windows/amd64 -webview2 embed -o flanker.exe
 if ($LASTEXITCODE -ne 0) {
     throw "wails build failed with exit code $LASTEXITCODE"
 }
