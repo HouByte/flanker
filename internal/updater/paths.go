@@ -7,18 +7,18 @@ import (
 	"runtime"
 )
 
-// PackagedResources returns the helper and manifest locations inside the installed app.
-func PackagedResources(executable string) (string, string, error) {
+// PackagedManifest returns the product manifest shipped with the application.
+func PackagedManifest(executable string) (string, error) {
 	if executable == "" {
-		return "", "", fmt.Errorf("application executable path is empty")
+		return "", fmt.Errorf("application executable path is empty")
 	}
 	resolved, err := filepath.EvalSymlinks(executable)
 	if err != nil {
-		return "", "", fmt.Errorf("resolve application executable: %w", err)
+		return "", fmt.Errorf("resolve application executable: %w", err)
 	}
 	resolved, err = filepath.Abs(resolved)
 	if err != nil {
-		return "", "", fmt.Errorf("resolve application executable path: %w", err)
+		return "", fmt.Errorf("resolve application executable path: %w", err)
 	}
 	var directory string
 	switch runtime.GOOS {
@@ -27,16 +27,12 @@ func PackagedResources(executable string) (string, string, error) {
 	case "windows":
 		directory = filepath.Join(filepath.Dir(resolved), "resources", "updater")
 	default:
-		return "", "", fmt.Errorf("built-in updates are not supported on %s", runtime.GOOS)
+		return "", fmt.Errorf("built-in updates are not supported on %s", runtime.GOOS)
 	}
-	helperName := "installer"
-	if runtime.GOOS == "windows" {
-		helperName += ".exe"
-	}
-	return filepath.Join(directory, helperName), filepath.Join(directory, "product.yaml"), nil
+	return filepath.Join(directory, "product.yaml"), nil
 }
 
-// ApplicationPath returns the stable absolute path the helper should relaunch.
+// ApplicationPath returns the stable absolute path the installer should relaunch.
 func ApplicationPath(executable string) (string, error) {
 	if executable == "" {
 		return "", fmt.Errorf("application executable path is empty")

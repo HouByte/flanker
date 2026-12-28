@@ -56,7 +56,6 @@ dist/
   flanker-<version>-windows-<arch>/
     flanker.exe
     resources/updater/
-      installer.exe
       product.yaml
     RELEASE.json
     SHA256SUMS
@@ -102,7 +101,7 @@ CI 先按改动区域裁剪：`ci/areas.yaml` 声明 backend、frontend、openap
 
 ## 安装器发布管线
 
-正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。桌面和 Linux 发布脚本都会通过 `go install github.com/HouByte/installer/cmd/installer@v0.0.7` 构建固定版本的 updater helper，并把 helper 与离线 `release/product.yaml` 放入产品包。
+正式发布走统一安装器的共享发布工作流：`.github/workflows/release.yml` 调用 `HouByte/installer/.github/workflows/reusable-release.yml@v0.0.7`，产品侧只保留清单 `release/product.yaml`（`installer validate --manifest release/product.yaml` 通过）。桌面安装包只携带离线 `release/product.yaml`：应用内更新由 Flanker 自己下载、校验，再交给系统安装程序（Windows 用 `msiexec`，macOS 用 `hdiutil` 与 `/bin/sh` 替换应用包），桌面包不再携带任何附加可执行文件，避免未签名的 helper 被系统安全策略拦截。Linux 服务目标仍通过 `go install github.com/HouByte/installer/cmd/installer@v0.0.7` 构建固定版本的 updater helper。
 
 流水线分两个 job：
 
@@ -151,10 +150,10 @@ installer update --manifest release/product.yaml --latest --channel stable
 
 ## 迁移期便携产物
 
-`make package-*` 与 `scripts/package-release.sh` 仍产出便携 ZIP，供 CI 桌面冒烟和本地验证使用：
+`make package-*` 与 `scripts/package-release.sh` 仍产出便携 ZIP，供 CI 桌面冒烟和本地验证使用。便携产物是测试版本：应用名为 `Flanker(Beta)`，macOS 使用独立 bundle identifier `io.github.houbyte.flanker.beta`，数据目录为 `flanker-beta`，因此不会与已安装的正式版本抢占同一个数据库或更新通道：
 
-- `flanker-<version>-macos-<arch>.zip`：便携式 `.app`、包内的 `Contents/Resources/updater/`（universal installer helper 与离线 `product.yaml`）及发布元数据。
-- `flanker-<version>-windows-amd64.zip`：便携式 `flanker.exe`、`resources/updater/installer.exe`、离线 `product.yaml` 及发布元数据。
+- `flanker-<version>-macos-<arch>.zip`：便携式 `Flanker(Beta).app`、包内的 `Contents/Resources/updater/`（离线 `product.yaml`）及发布元数据。
+- `flanker-<version>-windows-amd64.zip`：便携式 `Flanker(Beta).exe`、`resources/updater/product.yaml`、离线 `product.yaml` 及发布元数据。
 - `flanker-server-<version>.zip`：各目标平台的独立服务、`RELEASE.json` 和逐目标 `SHA256SUMS`；Linux 目标同时携带 `resources/updater/`。
 - `SHA256SUMS`：上述 Release ZIP 的 SHA-256。
 

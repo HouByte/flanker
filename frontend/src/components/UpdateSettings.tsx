@@ -124,7 +124,7 @@ export function UpdateSettings({ client }: UpdateSettingsProps) {
   const canCheck = Boolean(client.checkForUpdate) && !busy && state !== "ready";
 
   let title = "检查 Flanker 的新版本";
-  let description = "下载与校验由 Flanker 内置更新程序完成，确认重启后再安装。";
+  let description = "下载与校验由 Flanker 内置更新完成，确认重启后再安装。";
   if (state === "loading") {
     title = "正在读取更新状态…";
     description = "";
@@ -142,10 +142,10 @@ export function UpdateSettings({ client }: UpdateSettingsProps) {
     description = "下载与校验已完成，当前版本尚未被替换。重启后才会完成更新。";
   } else if (state === "applying" || state === "waiting") {
     title = updatePhaseLabel(snapshot?.phase);
-    description = "Flanker 将在正常关闭后由更新程序替换并重新启动。";
+    description = "Flanker 将在正常关闭后由系统安装程序替换并重新启动。";
   } else if (state === "installing") {
     title = "正在安装更新";
-    description = "请保持 Flanker 运行，更新完成后会自动重新启动。";
+    description = "系统安装程序正在安装更新，完成后 Flanker 会自动重新启动。";
   } else if (state === "current") {
     title = "已是最新版本";
     description = snapshot?.version ? `当前渠道最新版本为 ${snapshot.version}。` : "当前没有可用更新。";
@@ -219,7 +219,7 @@ export function UpdateSettings({ client }: UpdateSettingsProps) {
         )}
         {state === "ready" && confirmingRestart && (
           <div className="settings-confirm update-confirm" role="alert">
-            <p>请先保存工作。Flanker 将正常退出，然后由更新程序安装版本 {snapshot?.version} 并重新启动。</p>
+            <p>请先保存工作。Flanker 将正常退出，然后由系统安装程序安装版本 {snapshot?.version} 并重新启动。</p>
             <div className="settings-confirm-actions">
               <button
                 className="settings-button settings-button-primary"

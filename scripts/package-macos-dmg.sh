@@ -24,7 +24,6 @@ fi
 
 UPDATER_DIR="$APP/Contents/Resources/updater"
 mkdir -p "$UPDATER_DIR"
-./scripts/build-updater-helper.sh darwin universal "$UPDATER_DIR/installer"
 cp release/product.yaml "$UPDATER_DIR/product.yaml"
 
 if [ -n "${APPLE_CERTIFICATE:-}" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then

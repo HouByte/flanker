@@ -23,8 +23,6 @@ $app = Join-Path $repoRoot 'build/bin/flanker.exe'
 $artifact = Join-Path $repoRoot "dist/flanker-${version}-windows-amd64.msi"
 $icon = Join-Path $repoRoot 'build/windows/icon.ico'
 $wixSource = Join-Path $repoRoot 'build/windows/flanker.wxs'
-$updaterDir = Join-Path $repoRoot 'build/bin/updater'
-$helper = Join-Path $updaterDir 'installer.exe'
 $manifest = Join-Path $repoRoot 'release/product.yaml'
 
 & go run github.com/wailsapp/wails/v2/cmd/wails@v2.17.4 build -clean -trimpath -ldflags "-s -w -buildid= -X github.com/HouByte/flanker/internal/desktop.appVersion=$version" -platform windows/amd64 -webview2 embed -o flanker.exe
@@ -35,18 +33,8 @@ if (-not (Test-Path -LiteralPath $app -PathType Leaf)) {
     throw "Windows executable was not produced: $app"
 }
 
-New-Item -ItemType Directory -Force -Path $updaterDir | Out-Null
-& bash ./scripts/build-updater-helper.sh windows amd64 $helper
-if ($LASTEXITCODE -ne 0) {
-    throw "updater helper build failed with exit code $LASTEXITCODE"
-}
-if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
-    throw "Windows updater helper was not produced: $helper"
-}
-
 if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PATH) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
     & (Join-Path $repoRoot 'scripts/sign-windows.ps1') -Path $app
-    & (Join-Path $repoRoot 'scripts/sign-windows.ps1') -Path $helper
 }
 
 if (-not [string]::IsNullOrWhiteSpace($env:INSTALLER_WORK_DIR)) {
@@ -88,11 +76,11 @@ New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $artifact) | Out-Null
 Remove-Item -LiteralPath $artifact -Force -ErrorAction SilentlyContinue
 try {
-    & $candle -nologo -arch x64 "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-dHelperPath=$helper" "-dManifestPath=$manifest" -out $wixObj $wixSource
+    & $candle -nologo -arch x64 "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-dManifestPath=$manifest" -out $wixObj $wixSource
     if ($LASTEXITCODE -ne 0) {
         throw "candle failed with exit code $LASTEXITCODE"
     }
-    & $light -nologo -out $artifact $wixObj
+    & $light -nologo -ext WixUtilExtension -out $artifact $wixObj
     if ($LASTEXITCODE -ne 0) {
         throw "light failed with exit code $LASTEXITCODE"
     }
