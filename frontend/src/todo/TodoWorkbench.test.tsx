@@ -362,6 +362,8 @@ function createHarness(options: HarnessOptions = {}) {
       const completed: Todo = {
         ...todo,
         status: "done",
+        status_label_id: null,
+        status_label: DEFAULT_STATUS_LABELS.done,
         revision: todo.revision + 1,
         closed_at_ms: Date.now(),
         updated_at_ms: Date.now(),
@@ -394,6 +396,8 @@ function createHarness(options: HarnessOptions = {}) {
       const reopened: Todo = {
         ...todo,
         status: "open",
+        status_label_id: null,
+        status_label: DEFAULT_STATUS_LABELS.open,
         revision: todo.revision + 1,
         closed_at_ms: null,
         updated_at_ms: Date.now(),
@@ -3147,6 +3151,143 @@ describe("Todo workbench", () => {
       );
       fireEvent.click(within(inspector).getByRole("button", { name: "删除状态 临时状态" }));
       await waitFor(() => expect(harness.mocks.archiveStatusLabel).toHaveBeenCalled());
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("keeps the inspector draft clean after completing a listed Todo", async () => {
+    const harness = createHarness({
+      todos: [
+        makeTodo({ id: "todo_complete_open", title: "待完成" }),
+        makeTodo({ id: "todo_complete_other", title: "另一个待办" }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await openTodoForInspection("待完成");
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：待完成" }));
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(1));
+      await flushAsync();
+      expect(screen.queryByText("草稿已修改，保存后写入本地核心。")).not.toBeInTheDocument();
+      const inspector = screen.getByRole("complementary", { name: "待办检查器" });
+      expect(
+        (within(inspector).getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "打开待办：另一个待办" }));
+      await flushAsync();
+      expect(screen.queryByText("请先保存或放弃当前待办更改")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect((screen.getByLabelText("标题") as HTMLInputElement).value).toBe("另一个待办"),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("clears the custom status label from the inspector draft when a listed Todo is completed", async () => {
+    const external: StatusLabel = {
+      id: "status_complete_external",
+      name: "等外部确认",
+      normalized_key: "等外部确认",
+      bucket: "waiting",
+      revision: 1,
+      created_at_ms: NOW,
+      updated_at_ms: NOW,
+      archived_at_ms: null,
+    };
+    const harness = createHarness({
+      todos: [
+        makeTodo({
+          id: "todo_complete_label",
+          title: "带状态任务",
+          status: "waiting",
+          status_label_id: external.id,
+          status_label: external.name,
+        }),
+      ],
+      statusLabels: [external],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await openTodoForInspection("带状态任务");
+      fireEvent.click(screen.getByRole("checkbox", { name: "标记完成：带状态任务" }));
+      await waitFor(() => expect(harness.mocks.completeTodo).toHaveBeenCalledTimes(1));
+      await flushAsync();
+      const inspector = screen.getByRole("complementary", { name: "待办检查器" });
+      expect((within(inspector).getByLabelText("状态") as HTMLSelectElement).value).toBe(
+        "default:done",
+      );
+      expect(screen.queryByText("草稿已修改，保存后写入本地核心。")).not.toBeInTheDocument();
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+  it("keeps the inspector draft clean after reopening a listed Todo", async () => {
+    const harness = createHarness({
+      todos: [
+        makeTodo({
+          id: "todo_reopen_done",
+          title: "已完成待办",
+          status: "done",
+          closed_at_ms: NOW,
+        }),
+        makeTodo({ id: "todo_reopen_other", title: "另一个待办" }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+      await openTodoForInspection("已完成待办");
+      fireEvent.click(screen.getByRole("checkbox", { name: "重新打开待办：已完成待办" }));
+      await waitFor(() => expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1));
+      await flushAsync();
+      expect(screen.queryByText("草稿已修改，保存后写入本地核心。")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "打开待办：另一个待办" }));
+      await flushAsync();
+      expect(screen.queryByText("请先保存或放弃当前待办更改")).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect((screen.getByLabelText("标题") as HTMLInputElement).value).toBe("另一个待办"),
+      );
+    } finally {
+      restoreMatchMedia();
+    }
+  });
+
+
+  it("keeps the inspector draft clean after reopening from the inspector", async () => {
+    const harness = createHarness({
+      todos: [
+        makeTodo({
+          id: "todo_inspector_reopen",
+          title: "待重开待办",
+          status: "done",
+          closed_at_ms: NOW,
+        }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: /已完成/ }));
+      await openTodoForInspection("待重开待办");
+      fireEvent.click(
+        within(screen.getByRole("complementary", { name: "待办检查器" })).getByRole("button", {
+          name: "重新打开",
+        }),
+      );
+      await waitFor(() => expect(harness.mocks.reopenTodo).toHaveBeenCalledTimes(1));
+      await flushAsync();
+      expect(screen.queryByText("草稿已修改，保存后写入本地核心。")).not.toBeInTheDocument();
+      const inspector = screen.getByRole("complementary", { name: "待办检查器" });
+      expect((within(inspector).getByLabelText("状态") as HTMLSelectElement).value).toBe(
+        "default:open",
+      );
+      expect(
+        (within(inspector).getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
     } finally {
       restoreMatchMedia();
     }
