@@ -195,6 +195,7 @@ func (m *Manager) Prepare(ctx context.Context) error {
 		"--current-version", m.currentVersion,
 		"--events", "ndjson",
 	)
+	hideConsoleWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		m.fail("helper_start_failed", err)
