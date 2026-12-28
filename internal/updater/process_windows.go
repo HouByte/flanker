@@ -7,11 +7,16 @@ import (
 	"syscall"
 )
 
-const detachedProcess = 0x00000008
+// createNoWindow runs a console helper without allocating a visible console window.
+const createNoWindow = 0x08000000
 
-func detachProcess(command *exec.Cmd) {
+func hideConsoleWindow(command *exec.Cmd) {
 	command.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | detachedProcess,
+		CreationFlags: createNoWindow,
 		HideWindow:    true,
 	}
+}
+
+func detachProcess(command *exec.Cmd) {
+	hideConsoleWindow(command)
 }
