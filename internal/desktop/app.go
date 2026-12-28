@@ -37,7 +37,7 @@ import (
 const appName = "Flanker"
 
 // release builds override appVersion with -ldflags.
-var appVersion = "0.0.4"
+var appVersion = "0.0.5"
 
 // appEdition separates local test builds from the released application.
 var appEdition = config.EditionRelease
