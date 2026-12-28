@@ -6,7 +6,13 @@ import {
   draftFromTodo,
   epochDayFromParts,
   epochDayForTimestamp,
+  dateInputFromEpochDay,
+  datetimeInputFromMs,
+  formatActivityTimestamp,
   formatDateTime,
+  formatDueSummary,
+  formatEpochDay,
+  formatReminderSummary,
   formatSourceSummary,
   groupTodos,
   isWebsiteLink,
@@ -194,5 +200,34 @@ describe("Todo presentation helpers", () => {
     });
     expect(input).not.toHaveProperty("note");
     expect(sameStringSet(["a", "b"], ["b", "a"])).toBe(true);
+  });
+
+  it("handles out-of-range calendar values without throwing", () => {
+    const badMs = 1e18;
+    const badTodo = makeTodo({
+      due_kind: "datetime",
+      due_at_ms: badMs,
+      remind_at_ms: badMs,
+    });
+
+    expect(formatDateTime(badMs, "Asia/Shanghai")).toBe("时间无效");
+    expect(formatDueSummary(badTodo, "Asia/Shanghai")).toBe("时间无效");
+    expect(formatReminderSummary(badMs, "Asia/Shanghai")).toBe("时间无效");
+    expect(formatActivityTimestamp(badMs, Date.UTC(2026, 11, 22), "Asia/Shanghai")).toBe(
+      "时间无效",
+    );
+    expect(formatEpochDay(1e18)).toBe("日期无效");
+    expect(datetimeInputFromMs(badMs, "Asia/Shanghai")).toBe("");
+    expect(dateInputFromEpochDay(1e18)).toBe("");
+
+    const draft = draftFromTodo(badTodo, "Asia/Shanghai");
+    expect(draft.dueDateTime).toBe("");
+    expect(draft.remindAt).toBe("");
+    expect(isDraftDirty(draft, badTodo, "Asia/Shanghai")).toBe(false);
+
+    const groups = groupTodos([badTodo], Date.UTC(2026, 11, 22), "Asia/Shanghai");
+    expect(groups.find((group) => group.id === "unscheduled")?.items.map((item) => item.id)).toEqual([
+      "todo_1",
+    ]);
   });
 });

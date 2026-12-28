@@ -94,7 +94,8 @@ npx --yes @modelcontextprotocol/inspector@2.20.0 --cli \
 - 网站链接通过 `todo_link` 写入：`relation=related`、`target_type=url`，`target_id` 仅接受 `http` 或 `https` URL，最长 2048 个字符；`label_snapshot` 可提供可读文字，省略时界面显示简化网址。`todo_read` 传入 `include_links=true` 可一并读取链接。工作台列表也携带这些链接：单个链接直接作用于 Todo 标题，多个链接按 `label_snapshot` 并排显示在元信息行，未填写名称的链接在多项列表中过滤。
 - `todo_create`、`todo_add_activity` 与 `todo_link` 必须提供 1 至 128 个不含空白的 ASCII 可见字符作为 `idempotency_key`。同键同请求重放原响应；同键不同请求返回 `idempotency_conflict`，重试不同操作时必须换新键。
 - 修改、完成、重新打开和追加活动都必须传入当前 `expected_revision`。版本过期返回 `revision_conflict` 与 `current_revision`，重新读取最新版本后再以新 revision 重试。
-- 时间字段使用 UTC Unix 毫秒整数 `*_at_ms`，全天日期使用 epoch day 整数 `due_day`。
+- 时间字段使用 UTC Unix 毫秒整数 `*_at_ms`，全天日期使用 epoch day 整数 `due_day`。到期与提醒时间限定在 1970-01-01 至 9999-12-31（UTC），`due_day` 限定在 1970-01-01 至 9999-12-31；超出范围返回 `validation_failed`。
+- 标题不能包含换行和其他控制字符；多行文本字段只接受换行与制表符，CRLF 会规范为 LF。
 
 完整的字段类型和枚举以 `tools/list` 返回的 `inputSchema` 为准；工具发现结果还在 `_meta["io.flanker/descriptor"]` 提供对应能力描述、幂等要求、Actor 边界与输出 Schema。
 

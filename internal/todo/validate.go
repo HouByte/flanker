@@ -4,10 +4,19 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/platform"
+)
+
+const (
+	// Calendar bounds keep persisted due and reminder values renderable by every client timezone.
+	minTodoTimestampMs int64 = 0               // 1970-01-01T00:00:00Z
+	maxTodoTimestampMs int64 = 253402214400000 // 9999-12-31T00:00:00Z
+	minTodoDueDay      int64 = 0               // 1970-01-01
+	maxTodoDueDay      int64 = 2932896         // 9999-12-31
 )
 
 // NormalizeDue validates the due shape and truncates datetime timestamps to UTC
@@ -30,6 +39,9 @@ func NormalizeDue(due Due) (Due, error) {
 			return Due{}, platform.NewValidation("due", "inconsistent", "date Todos require only due_day")
 		}
 		day := *due.Day
+		if day < minTodoDueDay || day > maxTodoDueDay {
+			return Due{}, platform.NewValidation("due_day", "out_of_range", "due_day must be between 1970-01-01 and 9999-12-31")
+		}
 		due.Day = &day
 	case DueDatetime:
 		if due.At == nil || due.Day != nil {
@@ -38,6 +50,9 @@ func NormalizeDue(due Due) (Due, error) {
 		at := platform.NormalizeTime(*due.At)
 		if at.IsZero() {
 			return Due{}, platform.NewValidation("due_at", "invalid", "due timestamp cannot be zero")
+		}
+		if err := validateCalendarTimestamp("due_at_ms", at.UnixMilli()); err != nil {
+			return Due{}, err
 		}
 		due.At = &at
 	}
@@ -105,6 +120,9 @@ func ValidateTodo(t Todo) error {
 		}
 		if !isMillisecond(*t.RemindAt) {
 			return platform.NewValidation("remind_at_ms", "precision", "reminder timestamp must use millisecond precision")
+		}
+		if err := validateCalendarTimestamp("remind_at_ms", t.RemindAt.UnixMilli()); err != nil {
+			return err
 		}
 	}
 	if !t.Source.Type.Valid() {
@@ -190,8 +208,8 @@ func ValidateActivity(a Activity) error {
 		return err
 	}
 	if a.Body != nil {
-		if !utf8.ValidString(*a.Body) || strings.ContainsRune(*a.Body, 0) {
-			return platform.NewValidation("body", "invalid_text", "activity body must be valid UTF-8 without NUL")
+		if err := validateMultilineText("body", *a.Body); err != nil {
+			return err
 		}
 	}
 	if len(a.Data) > 0 && !json.Valid(a.Data) {
@@ -214,6 +232,9 @@ func validateTitle(title string) error {
 	if trimmed != title {
 		return platform.NewValidation("title", "not_normalized", "title must be trimmed")
 	}
+	if containsControlCharacter(title) {
+		return platform.NewValidation("title", "invalid_text", "title must not contain control characters")
+	}
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		return platform.NewValidation("title", "too_long", "title must be at most 255 characters")
 	}
@@ -228,6 +249,9 @@ func normalizeTitle(title string) (string, error) {
 	if title == "" {
 		return "", platform.NewValidation("title", "required", "title is required")
 	}
+	if containsControlCharacter(title) {
+		return "", platform.NewValidation("title", "invalid_text", "title must not contain control characters")
+	}
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		return "", platform.NewValidation("title", "too_long", "title must be at most 255 characters")
 	}
@@ -238,8 +262,8 @@ func validateOptionalText(field string, value *string, maxRunes int) error {
 	if value == nil {
 		return nil
 	}
-	if !utf8.ValidString(*value) || strings.ContainsRune(*value, 0) {
-		return platform.NewValidation(field, "invalid_text", field+" must be valid UTF-8 without NUL")
+	if err := validateMultilineText(field, *value); err != nil {
+		return err
 	}
 	if maxRunes > 0 && utf8.RuneCountInString(*value) > maxRunes {
 		return platform.NewValidation(field, "too_long", field+" is too long")
@@ -251,11 +275,39 @@ func normalizeOptionalText(field string, value *string, maxRunes int) (*string, 
 	if value == nil {
 		return nil, nil
 	}
-	if err := validateOptionalText(field, value, maxRunes); err != nil {
+	normalized := normalizeLineBreaks(*value)
+	if err := validateOptionalText(field, &normalized, maxRunes); err != nil {
 		return nil, err
 	}
-	copied := *value
-	return &copied, nil
+	return &normalized, nil
+}
+
+func validateMultilineText(field, value string) error {
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return platform.NewValidation(field, "invalid_text", field+" must be valid UTF-8 without NUL")
+	}
+	if strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\t'
+	}) {
+		return platform.NewValidation(field, "invalid_text", field+" must not contain control characters")
+	}
+	return nil
+}
+
+func normalizeLineBreaks(value string) string {
+	value = strings.ReplaceAll(value, "\r\n", "\n")
+	return strings.ReplaceAll(value, "\r", "\n")
+}
+
+func validateCalendarTimestamp(field string, timestampMs int64) error {
+	if timestampMs < minTodoTimestampMs || timestampMs > maxTodoTimestampMs {
+		return platform.NewValidation(field, "out_of_range", field+" must be between 1970-01-01 and 9999-12-31 UTC")
+	}
+	return nil
+}
+
+func containsControlCharacter(value string) bool {
+	return strings.ContainsFunc(value, unicode.IsControl)
 }
 
 func normalizeSource(source Source) (Source, error) {
@@ -300,6 +352,9 @@ func normalizeRemindAt(value *time.Time) (*time.Time, error) {
 		return nil, platform.NewValidation("remind_at_ms", "invalid", "reminder timestamp cannot be zero")
 	}
 	normalized := platform.NormalizeTime(*value)
+	if err := validateCalendarTimestamp("remind_at_ms", normalized.UnixMilli()); err != nil {
+		return nil, err
+	}
 	return &normalized, nil
 }
 

@@ -81,6 +81,17 @@ func TestValidateTodoRejectsInvalidState(t *testing.T) {
 		{name: "done without closed", mutate: func(v *Todo) { v.Status = StatusDone }},
 		{name: "open with closed", mutate: func(v *Todo) { v.ClosedAt = &closedAt }},
 		{name: "long next action", mutate: func(v *Todo) { v.NextAction = ptr(strings.Repeat("x", 501)) }},
+		{name: "title with newline", mutate: func(v *Todo) { v.Title = "line one\nline two" }},
+		{name: "title with control character", mutate: func(v *Todo) { v.Title = "bell\x07" }},
+		{name: "note with control character", mutate: func(v *Todo) { v.Note = ptr("note\x07") }},
+		{name: "negative due day", mutate: func(v *Todo) { day := int64(-1); v.Due = Due{Kind: DueDate, Day: &day} }},
+		{name: "due day beyond calendar", mutate: func(v *Todo) { day := maxTodoDueDay + 1; v.Due = Due{Kind: DueDate, Day: &day} }},
+		{name: "negative due timestamp", mutate: func(v *Todo) { at := time.UnixMilli(-1).UTC(); v.Due = Due{Kind: DueDatetime, At: &at} }},
+		{name: "due timestamp beyond calendar", mutate: func(v *Todo) {
+			at := time.UnixMilli(maxTodoTimestampMs + 1).UTC()
+			v.Due = Due{Kind: DueDatetime, At: &at}
+		}},
+		{name: "reminder beyond calendar", mutate: func(v *Todo) { at := time.UnixMilli(maxTodoTimestampMs + 1).UTC(); v.RemindAt = &at }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,5 +226,36 @@ func TestNormalizeDueNative(t *testing.T) {
 
 	if _, err := NormalizeDue(Due{Kind: DueDate}); !errors.Is(err, platform.ErrValidation) {
 		t.Fatalf("NormalizeDue() error = %v, want validation error", err)
+	}
+}
+
+func TestValidateTodoAcceptsCalendarBounds(t *testing.T) {
+	item := validTodo(t)
+	maxDay := maxTodoDueDay
+	item.Due = Due{Kind: DueDate, Day: &maxDay}
+	if err := ValidateTodo(item); err != nil {
+		t.Fatalf("ValidateTodo() max due day error = %v", err)
+	}
+
+	maxAt := time.UnixMilli(maxTodoTimestampMs).UTC()
+	item.Due = Due{Kind: DueDatetime, At: &maxAt}
+	if err := ValidateTodo(item); err != nil {
+		t.Fatalf("ValidateTodo() max due timestamp error = %v", err)
+	}
+
+	item.RemindAt = &maxAt
+	if err := ValidateTodo(item); err != nil {
+		t.Fatalf("ValidateTodo() max reminder error = %v", err)
+	}
+}
+
+func TestNormalizeOptionalTextNormalizesLineBreaks(t *testing.T) {
+	value := "first\r\nsecond\rthird"
+	normalized, err := normalizeOptionalText("note", &value, 0)
+	if err != nil {
+		t.Fatalf("normalizeOptionalText() error = %v", err)
+	}
+	if normalized == nil || *normalized != "first\nsecond\nthird" {
+		t.Fatalf("normalizeOptionalText() = %v, want normalized line breaks", normalized)
 	}
 }

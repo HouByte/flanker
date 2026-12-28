@@ -723,3 +723,61 @@ func TestMCPCORSExposesAndReusesSessionHeader(t *testing.T) {
 		t.Fatalf("MCP session reuse CORS headers = %v", responseHeaders)
 	}
 }
+
+func TestMCPTodoCreateRejectsUnrenderableValues(t *testing.T) {
+	h := newTestHarness(t)
+	session, _ := h.connectMCP(fullToken, "", nil)
+
+	cases := []struct {
+		name  string
+		field string
+		args  func() map[string]any
+	}{
+		{
+			name:  "due timestamp out of calendar range",
+			field: "due_at_ms",
+			args: func() map[string]any {
+				return map[string]any{"title": "Out of range due", "due_kind": "datetime", "due_at_ms": int64(1e18)}
+			},
+		},
+		{
+			name:  "reminder timestamp out of calendar range",
+			field: "remind_at_ms",
+			args: func() map[string]any {
+				return map[string]any{"title": "Out of range reminder", "remind_at_ms": int64(1e18)}
+			},
+		},
+		{
+			name:  "due day out of calendar range",
+			field: "due_day",
+			args: func() map[string]any {
+				return map[string]any{"title": "Out of range due day", "due_kind": "date", "due_day": int64(99999999)}
+			},
+		},
+		{
+			name:  "title with line break",
+			field: "title",
+			args: func() map[string]any {
+				return map[string]any{"title": "first" + string(rune(10)) + "second"}
+			},
+		},
+		{
+			name:  "title with control character",
+			field: "title",
+			args: func() map[string]any {
+				return map[string]any{"title": "bell" + string(rune(7))}
+			},
+		},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := tc.args()
+			args["idempotency_key"] = fmt.Sprintf("mcp-invalid-value-%d", index)
+			result, body := callTool(t, session, "todo_create", args)
+			if !result.IsError || toolErrorCode(t, result) != "validation_failed" ||
+				!strings.Contains(string(body), "\"field\":\""+tc.field+"\"") {
+				t.Fatalf("todo_create accepted %s: result=%+v body=%s", tc.name, result, body)
+			}
+		})
+	}
+}

@@ -132,6 +132,8 @@ function mcpClientLabel(identity: string | null): string | null {
   return identity.trim() || null;
 }
 
+const INVALID_TIME_LABEL = "时间无效";
+const INVALID_DATE_LABEL = "日期无效";
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function dateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
@@ -169,8 +171,29 @@ export function resolveTimeZone(preferred?: string | null, fallback?: string | n
   return "UTC";
 }
 
-function zonedParts(timestampMs: number, timeZone: string) {
-  const parts = dateTimeFormatter(timeZone).formatToParts(new Date(timestampMs));
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+function zonedParts(timestampMs: number, timeZone: string): ZonedParts | null {
+  if (!Number.isFinite(timestampMs)) {
+    return null;
+  }
+  const date = new Date(timestampMs);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = dateTimeFormatter(timeZone).formatToParts(date);
+  } catch {
+    return null;
+  }
   const values: Record<string, number> = {};
   for (const part of parts) {
     if (part.type !== "literal" && /^\d+$/.test(part.value)) {
@@ -187,6 +210,25 @@ function zonedParts(timestampMs: number, timeZone: string) {
   };
 }
 
+function renderableParts(parts: ZonedParts | null): parts is ZonedParts {
+  return parts !== null && parts.year >= 1 && parts.year <= 9999;
+}
+
+function epochDayDate(epochDay: number): Date | null {
+  if (!Number.isFinite(epochDay)) {
+    return null;
+  }
+  const date = new Date(epochDay * 86_400_000);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const year = date.getUTCFullYear();
+  if (year < 1 || year > 9999) {
+    return null;
+  }
+  return date;
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
@@ -195,8 +237,11 @@ export function epochDayFromParts(year: number, month: number, day: number): num
   return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
 }
 
-export function epochDayForTimestamp(timestampMs: number, timeZone: string): number {
+export function epochDayForTimestamp(timestampMs: number, timeZone: string): number | null {
   const parts = zonedParts(timestampMs, timeZone);
+  if (!renderableParts(parts)) {
+    return null;
+  }
   return epochDayFromParts(parts.year, parts.month, parts.day);
 }
 
@@ -220,12 +265,18 @@ export function epochDayFromDateInput(value: string): number | null {
 }
 
 export function dateInputFromEpochDay(epochDay: number): string {
-  const date = new Date(epochDay * 86_400_000);
+  const date = epochDayDate(epochDay);
+  if (!date) {
+    return "";
+  }
   return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
 }
 
 export function datetimeInputFromMs(timestampMs: number, timeZone: string): string {
   const parts = zonedParts(timestampMs, timeZone);
+  if (!renderableParts(parts)) {
+    return "";
+  }
   return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}`;
 }
 
@@ -255,6 +306,9 @@ export function msFromDatetimeInput(value: string, timeZone: string): number | n
   let candidate = targetWallMs;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const parts = zonedParts(candidate, timeZone);
+    if (!parts) {
+      return null;
+    }
     const wallAtCandidate = Date.UTC(
       parts.year,
       parts.month - 1,
@@ -271,6 +325,7 @@ export function msFromDatetimeInput(value: string, timeZone: string): number | n
   }
   const finalParts = zonedParts(candidate, timeZone);
   if (
+    !finalParts ||
     finalParts.year !== year ||
     finalParts.month !== month ||
     finalParts.day !== day ||
@@ -355,16 +410,25 @@ function formatTime(parts: { hour: number; minute: number }): string {
 
 export function formatDateTime(timestampMs: number, timeZone: string): string {
   const parts = zonedParts(timestampMs, timeZone);
+  if (!renderableParts(parts)) {
+    return INVALID_TIME_LABEL;
+  }
   return `${formatMonthDay(parts.month, parts.day)} ${formatTime(parts)}`;
 }
 
 export function formatEpochDay(epochDay: number): string {
-  const date = new Date(epochDay * 86_400_000);
+  const date = epochDayDate(epochDay);
+  if (!date) {
+    return INVALID_DATE_LABEL;
+  }
   return formatMonthDay(date.getUTCMonth() + 1, date.getUTCDate());
 }
 
 export function formatSyncTimestamp(timestampMs: number, timeZone: string): string {
   const parts = zonedParts(timestampMs, timeZone);
+  if (!renderableParts(parts)) {
+    return INVALID_TIME_LABEL;
+  }
   return `${parts.year} 年 ${formatMonthDay(parts.month, parts.day)} ${formatTime(parts)}`;
 }
 
@@ -375,6 +439,9 @@ export function formatActivityTimestamp(
 ): string {
   const target = zonedParts(timestampMs, timeZone);
   const now = zonedParts(nowMs, timeZone);
+  if (!renderableParts(target) || !renderableParts(now)) {
+    return INVALID_TIME_LABEL;
+  }
   if (target.year === now.year && target.month === now.month && target.day === now.day) {
     return `今天 ${formatTime(target)}`;
   }
@@ -527,7 +594,7 @@ function classifyTodo(todo: Todo, todayDay: number, timeZone: string): TodoGroup
     return "unscheduled";
   }
   let dueDay: number | null = null;
-  if (todo.due_kind === "date") {
+  if (todo.due_kind === "date" && todo.due_day !== null && epochDayDate(todo.due_day)) {
     dueDay = todo.due_day;
   } else if (todo.due_kind === "datetime" && todo.due_at_ms !== null) {
     dueDay = epochDayForTimestamp(todo.due_at_ms, timeZone);
@@ -545,7 +612,7 @@ function classifyTodo(todo: Todo, todayDay: number, timeZone: string): TodoGroup
 }
 
 export function groupTodos(items: Todo[], nowMs: number, timeZone: string): TodoGroup[] {
-  const todayDay = epochDayForTimestamp(nowMs, timeZone);
+  const todayDay = epochDayForTimestamp(nowMs, timeZone) ?? 0;
   const grouped = new Map<TodoGroupId, Todo[]>();
   for (const item of items) {
     const group = classifyTodo(item, todayDay, timeZone);
