@@ -37,7 +37,7 @@ import (
 const appName = "Flanker"
 
 // release builds override appVersion with -ldflags.
-var appVersion = "0.0.3"
+var appVersion = "0.0.4"
 
 type desktopCore interface {
 	Principal() identity.Principal
