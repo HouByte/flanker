@@ -725,7 +725,7 @@ func (s *Service) AddActivity(ctx context.Context, principal identity.Principal,
 	if input.Kind != "" && input.Kind != ActivityComment {
 		return Todo{}, platform.NewValidation("kind", "invalid", "only comment activities can be added directly")
 	}
-	body := strings.TrimSpace(input.Body)
+	body := strings.TrimSpace(normalizeLineBreaks(input.Body))
 	if body == "" {
 		return Todo{}, platform.NewValidation("body", "required", "activity body is required")
 	}

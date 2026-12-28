@@ -3293,4 +3293,31 @@ describe("Todo workbench", () => {
     }
   });
 
+
+  it("renders out-of-range timestamps from external writers without crashing or marking a draft dirty", async () => {
+    const harness = createHarness({
+      todos: [
+        makeTodo({
+          id: "todo_out_of_range_time",
+          title: "异常时间",
+          due_kind: "datetime",
+          due_at_ms: 1e18,
+          remind_at_ms: 1e18,
+        }),
+      ],
+    });
+    const { restoreMatchMedia } = await renderTodoApp(harness);
+    try {
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "打开待办：异常时间" })).toBeInTheDocument(),
+      );
+      expect(screen.getAllByText(/时间无效/).length).toBeGreaterThan(0);
+
+      await openTodoForInspection("异常时间");
+      expect(screen.queryByText("草稿已修改，保存后写入本地核心。")).not.toBeInTheDocument();
+      expect((screen.getByLabelText("标题") as HTMLInputElement).value).toBe("异常时间");
+    } finally {
+      restoreMatchMedia();
+    }
+  });
 });
