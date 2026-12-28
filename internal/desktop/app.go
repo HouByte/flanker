@@ -36,9 +36,6 @@ import (
 
 const appName = "Flanker"
 
-// release builds override appVersion with -ldflags.
-var appVersion = "0.0.5"
-
 // appEdition separates local test builds from the released application.
 var appEdition = config.EditionRelease
 
@@ -113,7 +110,7 @@ func newApp(localCore desktopCore, logger *slog.Logger) *App {
 
 // Info returns static application metadata without exposing host details.
 func (a *App) Info() AppInfo {
-	return AppInfo{Name: appDisplayName(), Version: appVersion}
+	return AppInfo{Name: appDisplayName(), Version: buildinfo.Version}
 }
 
 // UpdateStatus returns the current update presentation state and last consumed result.
@@ -442,7 +439,7 @@ func desktopWindowOptions(app *App, assets fs.FS) *options.App {
 		opts.Menu = desktopApplicationMenu(app)
 		opts.Mac = &mac.Options{
 			About: &mac.AboutInfo{
-				Title:   appDisplayName() + " " + appVersion,
+				Title:   appDisplayName() + " " + buildinfo.Version,
 				Message: "Local-first personal Agent workbench\nCopyright (c) 2026 HouByte\nMIT License",
 			},
 		}
@@ -475,9 +472,9 @@ func Run(assets fs.FS) error {
 				return fault.Wrap(err, "prepare WebView smoke profile")
 			}
 		}
-		logger.Info("starting desktop application", "version", appVersion, "data_dir", cfg.DataDir)
+		logger.Info("starting desktop application", "version", buildinfo.Version, "data_dir", cfg.DataDir)
 		if executable, executableErr := os.Executable(); executableErr == nil {
-			if err := configureUpdater(app, executable, cfg.DataDir, appVersion, logger); err != nil {
+			if err := configureUpdater(app, executable, cfg.DataDir, buildinfo.Version, logger); err != nil {
 				logger.Warn("desktop updater unavailable", "error", err)
 			}
 		} else {

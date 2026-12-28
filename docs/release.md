@@ -1,6 +1,6 @@
 # 发布与打包
 
-本文记录 Flanker 的可重复常规发布流程、产物布局和门禁。版本号来自 `wails.json` 的 `info.productVersion`；当前版本为 `0.0.5`。
+本文记录 Flanker 的可重复常规发布流程、产物布局和门禁。产品版本以 `wails.json` 的 `info.productVersion` 为准。
 
 ## 环境
 
