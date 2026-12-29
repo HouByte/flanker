@@ -42,6 +42,17 @@
                 <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="UpdaterResources" Type="integer" Value="1" KeyPath="yes" />
               </Component>
             </Directory>
+            <Directory Id="ToolsFolder" Name="tools">
+              <Directory Id="MindctxFolder" Name="mindctx">
+                <Component Id="FlankerMindctxResources" Guid="B5D49E25-7978-4000-BECA-3CEB0719BBD7" Win64="yes">
+                  <File Id="FlankerMindctxExe" Name="mindctx.exe" Source="$(var.MindctxPath)" />
+                  <File Id="FlankerMindctxVersion" Name="VERSION" Source="$(var.MindctxVersionPath)" />
+                  <RemoveFolder Id="RemoveMindctxFolder" Directory="MindctxFolder" On="uninstall" />
+                  <RemoveFolder Id="RemoveToolsFolder" Directory="ToolsFolder" On="uninstall" />
+                  <RegistryValue Root="HKCU" Key="Software\HouByte\Flanker" Name="MindctxResources" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+              </Directory>
+            </Directory>
           </Directory>
         </Directory>
       </Directory>
@@ -58,6 +69,7 @@
     <Feature Id="FlankerFeature" Title="Flanker" Level="1">
       <ComponentRef Id="FlankerExecutable" />
       <ComponentRef Id="FlankerUpdaterResources" />
+      <ComponentRef Id="FlankerMindctxResources" />
       <ComponentRef Id="FlankerStartMenu" />
     </Feature>
   </Product>
