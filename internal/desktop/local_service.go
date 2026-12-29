@@ -103,11 +103,13 @@ func (r *localServiceRuntime) Start(
 		return settings.RuntimeInfo{Status: settings.FeatureError, Error: message}, err
 	}
 	handler, err := httpapi.New(httpapi.Options{
-		Invoker:    r.core,
-		Auth:       keyStore,
-		EventLog:   r.core.EventLog(),
-		MCPHandler: mcpHandler.Handler(),
-		Logger:     r.logger,
+		Invoker:             r.core,
+		Auth:                keyStore,
+		EventLog:            r.core.EventLog(),
+		MCPHandler:          mcpHandler.Handler(),
+		Logger:              r.logger,
+		PortalPrincipal:     r.core.Principal(),
+		PortalVisitorSecret: r.core.PortalVisitorSecret(),
 	})
 	if err != nil {
 		_ = listener.Close()

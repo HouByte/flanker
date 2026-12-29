@@ -28,6 +28,8 @@ type SubmitRequest struct {
 	AgentKey       string
 	Input          json.RawMessage
 	ModelBindingID *platform.ID
+	SessionID      *platform.ID
+	PromptDigest   string
 	Initiator      identity.Actor
 	RequestID      string
 }
@@ -74,6 +76,13 @@ func (s *Service) Submit(ctx context.Context, request SubmitRequest) (Run, error
 	if !json.Valid(request.Input) {
 		return Run{}, platform.NewValidation("input", "invalid", "input must be valid JSON")
 	}
+	if request.SessionID != nil && !request.SessionID.Valid() {
+		return Run{}, platform.NewValidation("session_id", "invalid", "session ID must be a canonical ULID")
+	}
+	promptDigest := definition.PromptDigest
+	if value := strings.TrimSpace(request.PromptDigest); value != "" {
+		promptDigest = value
+	}
 	runID, err := s.ids.NewID()
 	if err != nil {
 		return Run{}, platform.NewValidation("run_id", "unavailable", "run ID could not be generated")
@@ -88,8 +97,9 @@ func (s *Service) Submit(ctx context.Context, request SubmitRequest) (Run, error
 		AgentKey:       definition.Key,
 		AgentVersion:   definition.Version,
 		PromptVersion:  definition.Version,
-		PromptDigest:   definition.PromptDigest,
+		PromptDigest:   promptDigest,
 		InvocationKind: InvocationOneShot,
+		SessionID:      request.SessionID,
 		InitiatorType:  string(request.Initiator.Type),
 		InitiatorID:    request.Initiator.ID,
 		Status:         StatusQueued,
@@ -107,10 +117,11 @@ func (s *Service) Submit(ctx context.Context, request SubmitRequest) (Run, error
 		outbox.AggregateAgentRun,
 		run.ID.String(),
 		outbox.AgentRunEventPayload{
-			RunID:    run.ID.String(),
-			AgentKey: run.AgentKey,
-			Status:   string(run.Status),
-			Revision: run.Revision,
+			RunID:     run.ID.String(),
+			AgentKey:  run.AgentKey,
+			SessionID: optionalIDString(run.SessionID),
+			Status:    string(run.Status),
+			Revision:  run.Revision,
 		},
 		now,
 	)
@@ -126,6 +137,17 @@ func (s *Service) Get(ctx context.Context, runID platform.ID) (Run, error) {
 		return Run{}, errors.New("agent service is not configured")
 	}
 	return s.repo.GetRun(ctx, runID)
+}
+
+// ListBySession returns every run attached to one session in creation order.
+func (s *Service) ListBySession(ctx context.Context, sessionID platform.ID) ([]Run, error) {
+	if s == nil || s.repo == nil {
+		return nil, errors.New("agent service is not configured")
+	}
+	if !sessionID.Valid() {
+		return nil, platform.NewValidation("session_id", "invalid", "session ID must be a canonical ULID")
+	}
+	return s.repo.ListRunsBySession(ctx, sessionID)
 }
 
 // Claim takes the next queued run and marks it running.
@@ -225,4 +247,11 @@ func (s *Service) FailStaleRuns(ctx context.Context, staleBefore time.Time) (int
 	}
 	now := platform.NormalizeTime(s.clock.Now())
 	return s.repo.FailStaleRuns(ctx, staleBefore, now)
+}
+
+func optionalIDString(id *platform.ID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }

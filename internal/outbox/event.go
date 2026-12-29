@@ -163,6 +163,7 @@ type ReminderDuePayload struct {
 type AgentRunEventPayload struct {
 	RunID     string            `json:"run_id"`
 	AgentKey  string            `json:"agent_key"`
+	SessionID string            `json:"session_id,omitempty"`
 	Status    string            `json:"status"`
 	ErrorCode *string           `json:"error_code,omitempty"`
 	Usage     *AgentRunUsage    `json:"usage,omitempty"`

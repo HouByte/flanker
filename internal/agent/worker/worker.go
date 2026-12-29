@@ -41,10 +41,16 @@ type ScopeResolver interface {
 	Scopes(ctx context.Context, principal identity.Principal) ([]capability.Scope, error)
 }
 
+// DefinitionResolver resolves the executable definition for a persisted run.
+type DefinitionResolver interface {
+	Resolve(ctx context.Context, run agent.Run) (agent.Definition, error)
+}
+
 // Options configures the agent worker.
 type Options struct {
 	Agents       *agent.Service
 	Executor     runtime.Executor
+	Definitions  DefinitionResolver
 	Principal    PrincipalResolver
 	Scopes       ScopeResolver
 	Clock        platform.Clock
@@ -59,6 +65,7 @@ type Options struct {
 type Worker struct {
 	agents       *agent.Service
 	executor     runtime.Executor
+	definitions  DefinitionResolver
 	principal    PrincipalResolver
 	scopes       ScopeResolver
 	clock        platform.Clock
@@ -94,6 +101,7 @@ func New(options Options) (*Worker, error) {
 	return &Worker{
 		agents:       options.Agents,
 		executor:     options.Executor,
+		definitions:  options.Definitions,
 		principal:    options.Principal,
 		scopes:       options.Scopes,
 		clock:        options.Clock,
@@ -160,9 +168,14 @@ func (w *Worker) processOne(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	definition, ok := w.agents.Definitions().Get(run.AgentKey)
-	if !ok {
-		return true, w.failRun(ctx, run, claimToken.String(), agent.ErrorCodeUnknownAgent)
+	definition, err := w.resolveDefinition(ctx, run)
+	if err != nil {
+		code := agent.ErrorCodeExecutionFailed
+		if errors.Is(err, platform.ErrNotFound) {
+			code = agent.ErrorCodeUnknownAgent
+		}
+		w.logger.Error("agent definition could not be resolved", "run_id", run.ID.String(), "error", err)
+		return true, w.failRun(ctx, run, claimToken.String(), code)
 	}
 	principal, err := w.resolvePrincipal(ctx, run)
 	if err != nil {
@@ -238,6 +251,7 @@ func (w *Worker) runEvent(run agent.Run, status agent.Status, errorCode *string,
 	payload := outbox.AgentRunEventPayload{
 		RunID:     run.ID.String(),
 		AgentKey:  run.AgentKey,
+		SessionID: optionalIDString(run.SessionID),
 		Status:    string(status),
 		ErrorCode: errorCode,
 		Revision:  run.Revision,
@@ -288,6 +302,31 @@ func (w *Worker) resolveScopes(ctx context.Context, principal identity.Principal
 		return nil, errors.New("scope resolver is not configured")
 	}
 	return w.scopes.Scopes(ctx, principal)
+}
+
+func (w *Worker) resolveDefinition(ctx context.Context, run agent.Run) (agent.Definition, error) {
+	if w.definitions != nil {
+		definition, err := w.definitions.Resolve(ctx, run)
+		if err == nil {
+			return definition, nil
+		}
+		if !errors.Is(err, platform.ErrNotFound) {
+			return agent.Definition{}, err
+		}
+	}
+	if registry := w.agents.Definitions(); registry != nil {
+		if definition, ok := registry.Get(run.AgentKey); ok {
+			return definition, nil
+		}
+	}
+	return agent.Definition{}, platform.ErrNotFound
+}
+
+func optionalIDString(id *platform.ID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }
 
 func topicFor(status agent.Status) string {

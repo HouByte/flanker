@@ -50,6 +50,7 @@ type Error struct {
 	CurrentRevision *platform.Revision `json:"current_revision,omitempty"`
 	Errors          []FieldError       `json:"errors,omitempty"`
 	Retryable       bool               `json:"retryable,omitempty"`
+	RetryAfter      int                `json:"retry_after_seconds,omitempty"`
 }
 
 // Error implements the Go error contract.

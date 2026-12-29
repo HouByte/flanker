@@ -24,6 +24,10 @@ const (
 	ScopeAgentRead Scope = "agent.read"
 	// ScopeAgentRun permits submitting agent runs.
 	ScopeAgentRun Scope = "agent.run"
+	// ScopePortalRead permits reading Portal publications and visitor-owned sessions.
+	ScopePortalRead Scope = "portal.read"
+	// ScopePortalWrite permits managing Portal publications and submitting visitor messages.
+	ScopePortalWrite Scope = "portal.write"
 )
 
 // AllScopes returns every scope defined for the first release.
@@ -39,6 +43,8 @@ func AllScopes() []Scope {
 		ScopeModelWrite,
 		ScopeAgentRead,
 		ScopeAgentRun,
+		ScopePortalRead,
+		ScopePortalWrite,
 	}
 }
 
@@ -46,7 +52,7 @@ func AllScopes() []Scope {
 func (s Scope) Valid() bool {
 	switch s {
 	case ScopeSystemRead, ScopeTodoRead, ScopeTodoWrite, ScopeTodoComplete, ScopeTagRead, ScopeTagWrite,
-		ScopeModelRead, ScopeModelWrite, ScopeAgentRead, ScopeAgentRun:
+		ScopeModelRead, ScopeModelWrite, ScopeAgentRead, ScopeAgentRun, ScopePortalRead, ScopePortalWrite:
 		return true
 	default:
 		return false

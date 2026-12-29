@@ -107,6 +107,19 @@ func TestDesktopSettingsCapabilitiesDriveLocalServiceLifecycle(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("local service session status = %d, want 200", response.StatusCode)
 	}
+	portalRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+endpoint.Host+"/portal/", nil)
+	if err != nil {
+		t.Fatalf("new portal request: %v", err)
+	}
+	portalResponse, err := http.DefaultClient.Do(portalRequest)
+	if err != nil {
+		t.Fatalf("portal request while local service enabled: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, portalResponse.Body)
+	_ = portalResponse.Body.Close()
+	if portalResponse.StatusCode != http.StatusOK {
+		t.Fatalf("portal status = %d, want 200", portalResponse.StatusCode)
+	}
 	oldKey := enabled.Features[0].APIKey
 	invoke(settings.CapabilitySettingsRotateFeatureKey, map[string]any{
 		"feature_id": settings.FeatureLocalService,
@@ -123,5 +136,28 @@ func TestDesktopSettingsCapabilitiesDriveLocalServiceLifecycle(t *testing.T) {
 	if disabled.Features[0].Enabled || disabled.Features[0].Status != settings.FeatureStopped ||
 		disabled.Features[0].APIKey != "" || disabled.Features[0].Endpoint != "" {
 		t.Fatalf("disabled settings = %+v", disabled)
+	}
+	stoppedClient := &http.Client{Timeout: 500 * time.Millisecond}
+	if stoppedResponse, err := stoppedClient.Get("http://" + endpoint.Host + "/portal/"); err == nil {
+		_ = stoppedResponse.Body.Close()
+		t.Fatalf("portal remained reachable after local service stopped: status %d", stoppedResponse.StatusCode)
+	}
+	invoke(settings.CapabilitySettingsSetFeatureEnabled, map[string]any{
+		"feature_id": settings.FeatureLocalService,
+		"enabled":    true,
+	})
+	reenabled := readSettings()
+	reenabledEndpoint, err := url.Parse(reenabled.Features[0].Endpoint)
+	if err != nil {
+		t.Fatalf("parse re-enabled endpoint: %v", err)
+	}
+	restoredResponse, err := http.Get("http://" + reenabledEndpoint.Host + "/portal/")
+	if err != nil {
+		t.Fatalf("portal request after local service re-enabled: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, restoredResponse.Body)
+	_ = restoredResponse.Body.Close()
+	if restoredResponse.StatusCode != http.StatusOK {
+		t.Fatalf("restored portal status = %d, want 200", restoredResponse.StatusCode)
 	}
 }

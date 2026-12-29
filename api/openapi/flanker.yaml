@@ -18,6 +18,8 @@ tags:
     description: Todo queries, lifecycle, tags, links, activities, and change events.
   - name: Tags
     description: Tag management.
+  - name: Portal
+    description: Portal agent publication management and anonymous visitor access.
 components:
   securitySchemes:
     apiKeyAuth:
@@ -27,6 +29,13 @@ components:
       description: |
         Server-provisioned opaque API key. Keys must be sent only in the
         X-API-Key header and are never accepted from query parameters.
+    visitorCookie:
+      type: apiKey
+      in: cookie
+      name: flanker_visitor
+      description: |
+        HttpOnly anonymous browser credential issued by a Portal session
+        creation response. It binds the browser to visitor-owned sessions.
   parameters:
     TodoID:
       name: todo_id
@@ -57,6 +66,31 @@ components:
       in: path
       required: true
       description: Canonical ULID of an agent run.
+      schema:
+        type: string
+        pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+    PortalPublicationID:
+      name: publication_id
+      in: path
+      required: true
+      description: Canonical ULID of a Portal publication.
+      schema:
+        type: string
+        pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+    PortalSlug:
+      name: slug
+      in: path
+      required: true
+      description: Immutable lowercase Portal URL segment.
+      schema:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9-]*$'
+        maxLength: 64
+    PortalSessionID:
+      name: session_id
+      in: path
+      required: true
+      description: Canonical ULID of a Portal visitor session.
       schema:
         type: string
         pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
@@ -256,6 +290,12 @@ components:
       schema:
         type: string
         pattern: '^/flanker/api/v1/'
+    PortalLocation:
+      description: Canonical path of the created visitor session.
+      required: true
+      schema:
+        type: string
+        pattern: '^/flanker/portal/api/v1/sessions/'
   responses:
     BadRequest:
       description: Malformed JSON, invalid query parameter, or unknown field.
@@ -301,6 +341,12 @@ components:
             $ref: '#/components/schemas/Problem'
     UnsupportedMediaType:
       description: Content-Type is not application/json or uses unsupported parameters.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotAcceptable:
+      description: The requested response media type cannot be served.
       content:
         application/problem+json:
           schema:
@@ -916,6 +962,243 @@ components:
         aggregate_id: {type: string}
         payload: {}
         occurred_at_ms: {type: integer}
+    PortalQuickLink:
+      type: object
+      additionalProperties: false
+      required: [name, url]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        url: {type: string, format: uri, maxLength: 2048}
+    PortalPublication:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - slug
+        - portal_name
+        - portal_desc
+        - prompt
+        - prompt_sha256
+        - knowledge_dirs
+        - visibility
+        - model_binding_id
+        - reasoning_effort
+        - quick_links
+        - status
+        - revision
+        - created_at_ms
+        - updated_at_ms
+      properties:
+        id: {type: string}
+        slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 64}
+        portal_name: {type: string, minLength: 1, maxLength: 120}
+        portal_desc: {type: string, maxLength: 1000}
+        prompt: {type: string, minLength: 1}
+        prompt_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        knowledge_dirs:
+          type: array
+          maxItems: 50
+          items: {type: string}
+        visibility: {type: string, enum: [open, local]}
+        model_binding_id: {type: string}
+        reasoning_effort: {type: string, enum: [low, medium, high]}
+        quick_links:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/PortalQuickLink'}
+        status: {type: string, enum: [published]}
+        revision: {type: integer, minimum: 1}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+    PortalPublicationPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, has_more]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PortalPublication'}
+        next_cursor: {type: [string, 'null']}
+        has_more: {type: boolean}
+    CreatePortalPublicationRequest:
+      type: object
+      additionalProperties: false
+      required: [portal_name, slug, prompt, visibility, model_binding_id, reasoning_effort]
+      properties:
+        portal_name: {type: string, minLength: 1, maxLength: 120}
+        portal_desc: {type: string, maxLength: 1000}
+        slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 64}
+        prompt: {type: string, minLength: 1, description: Rule prompt with at most 21 lines.}
+        visibility: {type: string, enum: [open, local]}
+        model_binding_id: {type: string}
+        reasoning_effort: {type: string, enum: [low, medium, high]}
+        knowledge_dirs:
+          type: array
+          maxItems: 50
+          items: {type: string}
+        quick_links:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/PortalQuickLink'}
+    PatchPortalPublicationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        portal_name: {type: string, minLength: 1, maxLength: 120}
+        portal_desc: {type: string, maxLength: 1000}
+        slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 64}
+        prompt: {type: string, minLength: 1}
+        visibility: {type: string, enum: [open, local]}
+        model_binding_id: {type: string}
+        reasoning_effort: {type: string, enum: [low, medium, high]}
+        knowledge_dirs:
+          type: array
+          maxItems: 50
+          items: {type: string}
+        quick_links:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/PortalQuickLink'}
+    PortalPublicationEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalPublication'}
+    PortalPublicationPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalPublicationPage'}
+    PublicPortalAgent:
+      type: object
+      additionalProperties: false
+      required: [slug, name, description, quick_links]
+      properties:
+        slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$'}
+        name: {type: string}
+        description: {type: string}
+        quick_links:
+          type: array
+          items: {$ref: '#/components/schemas/PortalQuickLink'}
+    PublicPortalAgentList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PublicPortalAgent'}
+    PortalMessage:
+      type: object
+      additionalProperties: false
+      required: [id, run_id, role, content, status, error_code, created_at_ms, updated_at_ms]
+      properties:
+        id: {type: string}
+        run_id: {type: string}
+        role: {type: string, enum: [user, assistant]}
+        content: {type: string}
+        status: {type: string}
+        error_code: {type: [string, 'null']}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+    PortalSession:
+      type: object
+      additionalProperties: false
+      required: [id, agent_slug, agent_name, title, status, revision, created_at_ms, updated_at_ms]
+      properties:
+        id: {type: string}
+        agent_slug: {type: string}
+        agent_name: {type: string}
+        title: {type: string}
+        status: {type: string}
+        revision: {type: integer, minimum: 1}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+    PortalSessionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, has_more]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PortalSession'}
+        next_cursor: {type: [string, 'null']}
+        has_more: {type: boolean}
+    PortalSessionDetail:
+      type: object
+      additionalProperties: false
+      required: [id, agent_slug, agent_name, title, status, revision, created_at_ms, updated_at_ms, messages]
+      properties:
+        id: {type: string}
+        agent_slug: {type: string}
+        agent_name: {type: string}
+        title: {type: string}
+        status: {type: string}
+        revision: {type: integer, minimum: 1}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/PortalMessage'}
+    PortalMessageResult:
+      type: object
+      additionalProperties: false
+      required: [run_id, session]
+      properties:
+        run_id: {type: string}
+        session: {$ref: '#/components/schemas/PortalSessionDetail'}
+    CreatePortalMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message: {type: string, minLength: 1, maxLength: 4000}
+    PublicPortalAgentEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PublicPortalAgent'}
+    PublicPortalAgentListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PublicPortalAgentList'}
+    PortalSessionEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalSession'}
+    PortalSessionPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalSessionPage'}
+    PortalSessionDetailEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalSessionDetail'}
+    PortalMessageResultEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalMessageResult'}
 paths:
   /translations:
     post:
@@ -1664,3 +1947,314 @@ paths:
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/UnprocessableEntity'}
+  /portal-publications:
+    get:
+      tags: [Portal]
+      operationId: listPortalPublications
+      summary: List Portal publications
+      x-required-scopes: [portal.read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of active Portal publications.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalPublicationPageEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Portal]
+      operationId: createPortalPublication
+      summary: Publish a Portal agent
+      description: |
+        Creates one published Portal agent. The rule prompt is limited to 21
+        lines and its SHA-256 digest is stored for run traceability.
+      x-required-scopes: [portal.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePortalPublicationRequest'
+      responses:
+        '201':
+          description: Portal publication created or idempotently replayed.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalPublicationEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /portal-publications/{publication_id}:
+    parameters:
+      - $ref: '#/components/parameters/PortalPublicationID'
+    get:
+      tags: [Portal]
+      operationId: getPortalPublication
+      summary: Read a Portal publication
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: One active Portal publication.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalPublicationEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Portal]
+      operationId: updatePortalPublication
+      summary: Edit a Portal publication
+      description: The slug is immutable after creation.
+      x-required-scopes: [portal.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchPortalPublicationRequest'
+      responses:
+        '200':
+          description: Updated Portal publication.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalPublicationEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+    delete:
+      tags: [Portal]
+      operationId: deletePortalPublication
+      summary: Delete a Portal publication
+      description: Soft-deletes the publication and immediately closes its public path.
+      x-required-scopes: [portal.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Portal publication deleted.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /agents:
+    get:
+      tags: [Portal]
+      operationId: listPublicPortalAgents
+      summary: List public Portal agents
+      description: Returns visitor-visible published Portal agents. Local-only agents are included only for loopback requests.
+      servers:
+        - url: /flanker/portal/api/v1
+      security: []
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: Public Portal agent directory.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicPortalAgentListEnvelope'
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /agents/{slug}:
+    parameters:
+      - $ref: '#/components/parameters/PortalSlug'
+    get:
+      tags: [Portal]
+      operationId: getPublicPortalAgent
+      summary: Read a public Portal agent
+      servers:
+        - url: /flanker/portal/api/v1
+      security: []
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: One visitor-visible Portal agent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicPortalAgentEnvelope'
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /agents/{slug}/sessions:
+    parameters:
+      - $ref: '#/components/parameters/PortalSlug'
+    post:
+      tags: [Portal]
+      operationId: createPortalSession
+      summary: Create an anonymous Portal session
+      description: Creates one visitor-owned session and sets the HttpOnly flanker_visitor cookie.
+      servers:
+        - url: /flanker/portal/api/v1
+      security: []
+      x-required-scopes: [portal.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Visitor session created.
+          headers:
+            Location: {$ref: '#/components/headers/PortalLocation'}
+            Set-Cookie:
+              description: Long-lived HttpOnly SameSite=Lax browser credential.
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalSessionEnvelope'
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /sessions:
+    get:
+      tags: [Portal]
+      operationId: listPortalSessions
+      summary: List my Portal sessions
+      description: Returns sessions owned by the current visitor cookie; a browser without a cookie receives an empty page.
+      servers:
+        - url: /flanker/portal/api/v1
+      security:
+        - {}
+        - visitorCookie: []
+      x-required-scopes: [portal.read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of visitor-owned sessions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalSessionPageEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/PortalSessionID'
+    get:
+      tags: [Portal]
+      operationId: getPortalSession
+      summary: Read one Portal session
+      servers:
+        - url: /flanker/portal/api/v1
+      security:
+        - visitorCookie: []
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: Visitor-owned session with ordered messages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalSessionDetailEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /sessions/{session_id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/PortalSessionID'
+    post:
+      tags: [Portal]
+      operationId: createPortalMessage
+      summary: Ask a Portal agent
+      description: Queues one visitor question as an agent run. The caller must own the session cookie.
+      servers:
+        - url: /flanker/portal/api/v1
+      security:
+        - visitorCookie: []
+      x-required-scopes: [portal.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePortalMessageRequest'
+      responses:
+        '202':
+          description: Question queued as an agent run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalMessageResultEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '429':
+          description: Visitor message rate limit exceeded.
+          headers:
+            Retry-After:
+              description: Seconds until another message is accepted.
+              schema: {type: integer, minimum: 1}
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /sessions/{session_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/PortalSessionID'
+    get:
+      tags: [Portal]
+      operationId: streamPortalSession
+      summary: Stream Portal session updates
+      description: |
+        Long-lived SSE stream. Each session.updated event carries a complete
+        PortalSessionDetail payload, including run statuses and messages.
+      servers:
+        - url: /flanker/portal/api/v1
+      security:
+        - visitorCookie: []
+      x-required-scopes: [portal.read]
+      x-sse-event-types: [session.updated]
+      x-sse-event-schema:
+        $ref: '#/components/schemas/PortalSessionDetail'
+      responses:
+        '200':
+          description: Portal session update stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '406': {$ref: '#/components/responses/NotAcceptable'}
+        '500': {$ref: '#/components/responses/InternalError'}

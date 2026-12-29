@@ -61,6 +61,37 @@ func (s SlotKey) FollowsAssistant() bool {
 	return s == SlotQuick || s == SlotComplex || s == SlotTranslation
 }
 
+// ReasoningEffort controls how much model-side reasoning a caller requests.
+type ReasoningEffort string
+
+const (
+	// ReasoningEffortLow requests shallow model reasoning.
+	ReasoningEffortLow ReasoningEffort = "low"
+	// ReasoningEffortMedium requests balanced model reasoning.
+	ReasoningEffortMedium ReasoningEffort = "medium"
+	// ReasoningEffortHigh requests deeper model reasoning.
+	ReasoningEffortHigh ReasoningEffort = "high"
+)
+
+// ReasoningEfforts returns every supported reasoning effort in display order.
+func ReasoningEfforts() []ReasoningEffort {
+	return []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}
+}
+
+// Valid reports whether e is a supported reasoning effort.
+func (e ReasoningEffort) Valid() bool {
+	return e == ReasoningEffortLow || e == ReasoningEffortMedium || e == ReasoningEffortHigh
+}
+
+// ParseReasoningEffort parses one non-empty reasoning effort value.
+func ParseReasoningEffort(raw string) (ReasoningEffort, error) {
+	effort := ReasoningEffort(strings.TrimSpace(strings.ToLower(raw)))
+	if !effort.Valid() {
+		return "", platform.NewValidation("reasoning_effort", "invalid", "reasoning effort must be low, medium, or high")
+	}
+	return effort, nil
+}
+
 // VerifyStatus records whether a connection or binding was checked upstream.
 type VerifyStatus string
 

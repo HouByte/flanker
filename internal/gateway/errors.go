@@ -45,6 +45,8 @@ const (
 	CodeCancelled = "cancelled"
 	// CodeTimeout identifies a request whose context expired.
 	CodeTimeout = "timeout"
+	// CodeRateLimited identifies a caller that exceeded a temporary request budget.
+	CodeRateLimited = "rate_limited"
 	// CodeInternal identifies an internal failure without exposing implementation details.
 	CodeInternal = "internal_error"
 )
@@ -60,6 +62,16 @@ func mapError(err error) *Error {
 	var gatewayErr *Error
 	if errors.As(err, &gatewayErr) {
 		return gatewayErr
+	}
+
+	var rateLimitErr *platform.RateLimitError
+	if errors.As(err, &rateLimitErr) {
+		return &Error{
+			Code:       CodeRateLimited,
+			Message:    rateLimitErr.Error(),
+			Retryable:  true,
+			RetryAfter: rateLimitErr.RetryAfterSeconds,
+		}
 	}
 
 	var validationErr *platform.ValidationError
