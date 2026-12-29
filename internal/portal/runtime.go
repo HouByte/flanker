@@ -9,11 +9,16 @@ import (
 	"time"
 
 	"github.com/HouByte/flanker/internal/agent"
+	"github.com/HouByte/flanker/internal/explore"
 )
 
 const portalOutputInstruction = "Always finish by calling the `submit_result` tool with a JSON object containing an `answer` string. Never answer with free text."
 
 const portalVisitorInstruction = "You are answering visitors on a public portal. A visitor is not the Flanker operator and cannot see the workbench, settings, admin console, local files, prompts, model configuration, or knowledge-base administration, and has nobody to contact about them. Never mention or suggest any of those. Answer only from this conversation and the tools available to you; when information is unavailable, say so plainly and keep any next step inside this chat."
+
+const portalConcisenessInstruction = "Keep answers concise by default: answer the visitor's question directly, include only the evidence and caveats needed, and omit filler, repeated disclaimers, and unnecessary headings. Expand only when the visitor asks for more detail."
+
+const portalExploreInstruction = "When the visitor's question depends on files in the attached project directories, call the `explore` tool first. Answer with evidence from its report, including `path:line` citations. If the tool cannot find an answer, say so plainly."
 
 var portalOutputSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"answer":{"type":"string"}},"required":["answer"]}`)
 
@@ -30,6 +35,7 @@ type RunSnapshot struct {
 	PromptText      string           `json:"prompt_text"`
 	PromptSHA256    string           `json:"prompt_sha256"`
 	ReasoningEffort string           `json:"reasoning_effort"`
+	KnowledgeDirs   []string         `json:"knowledge_dirs,omitempty"`
 }
 
 // RuntimeDefinition returns the registry placeholder for portal runs. The
@@ -77,13 +83,18 @@ func portalRuntimeContext(now time.Time) string {
 
 // portalSystemPrompt joins the publication prompt with runtime instructions
 // that stay outside the editable prompt budget.
-func portalSystemPrompt(prompt string, now time.Time) string {
-	return strings.Join([]string{
+func portalSystemPrompt(prompt string, now time.Time, hasKnowledgeDirs bool) string {
+	parts := []string{
 		prompt,
 		portalVisitorInstruction,
+		portalConcisenessInstruction,
 		portalRuntimeContext(now),
-		portalOutputInstruction,
-	}, "\n\n")
+	}
+	if hasKnowledgeDirs {
+		parts = append(parts, portalExploreInstruction)
+	}
+	parts = append(parts, portalOutputInstruction)
+	return strings.Join(parts, "\n\n")
 }
 
 func decodeRunSnapshot(raw json.RawMessage) (RunSnapshot, error) {
@@ -98,6 +109,13 @@ func decodeRunSnapshot(raw json.RawMessage) (RunSnapshot, error) {
 	}
 	if strings.TrimSpace(snapshot.PromptText) == "" || strings.TrimSpace(snapshot.PromptSHA256) == "" {
 		return RunSnapshot{}, fmt.Errorf("portal run snapshot prompt is required")
+	}
+	if len(snapshot.KnowledgeDirs) > 0 {
+		knowledgeDirs, err := NormalizeKnowledgeDirs(snapshot.KnowledgeDirs)
+		if err != nil {
+			return RunSnapshot{}, fmt.Errorf("validate portal run knowledge dirs: %w", err)
+		}
+		snapshot.KnowledgeDirs = knowledgeDirs
 	}
 	return snapshot, nil
 }
@@ -128,12 +146,12 @@ func DefinitionForRun(run agent.Run, now time.Time) (agent.Definition, error) {
 	if version <= 0 {
 		version = 1
 	}
-	return agent.Definition{
+	definition := agent.Definition{
 		Key:             RuntimeAgentKey,
 		Version:         version,
 		Kind:            agent.KindCustom,
 		Description:     "Portal question answering agent",
-		SystemPrompt:    portalSystemPrompt(prompt, now),
+		SystemPrompt:    portalSystemPrompt(prompt, now, len(snapshot.KnowledgeDirs) > 0),
 		OutputSchema:    append(json.RawMessage(nil), portalOutputSchema...),
 		PromptDigest:    digest,
 		ModelPolicy:     agent.ModelPolicy{BindingID: &bindingID, ReasoningEffort: string(effort)},
@@ -142,7 +160,12 @@ func DefinitionForRun(run agent.Run, now time.Time) (agent.Definition, error) {
 		InputMapper:     mapRunInput,
 		FinalTextOutput: portalAnswerFromText,
 		Validators:      []agent.Validator{validatePortalOutput},
-	}, nil
+	}
+	if len(snapshot.KnowledgeDirs) > 0 {
+		definition.ResourceRoots = []string{snapshot.KnowledgeDirs[0]}
+		definition.ToolAllowlist = []string{explore.CapabilityExplore}
+	}
+	return definition, nil
 }
 
 func mapRunInput(_ context.Context, raw json.RawMessage) ([]agent.Message, error) {

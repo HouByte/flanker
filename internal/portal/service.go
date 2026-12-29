@@ -534,6 +534,7 @@ func (s *Service) SubmitMessage(
 		PromptText:      publication.PromptText,
 		PromptSHA256:    publication.PromptSHA256,
 		ReasoningEffort: string(publication.ReasoningEffort),
+		KnowledgeDirs:   append([]string(nil), publication.KnowledgeDirs...),
 	})
 	if err != nil {
 		return MessageResultDTO{}, fmt.Errorf("encode portal run snapshot: %w", err)

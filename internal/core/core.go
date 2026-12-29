@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/config"
 	"github.com/HouByte/flanker/internal/eventstream"
+	"github.com/HouByte/flanker/internal/explore"
 	"github.com/HouByte/flanker/internal/fault"
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
@@ -202,6 +204,27 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		_ = db.Close()
 		return nil, fault.Wrap(err, "build translation agent definition")
 	}
+	exploreBundle, ok := promptRegistry.ActiveBundle(explore.AgentKey)
+	if !ok {
+		_ = db.Close()
+		return nil, errors.New("the explore prompt bundle is missing")
+	}
+	exploreDefinition, err := explore.Definition(exploreBundle)
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "build explore agent definition")
+	}
+	mindctxBinary, err := explore.ResolveMindctxBinary(os.Getenv(explore.MindctxBinaryEnv))
+	if err != nil {
+		options.Logger.Warn("mindctx is unavailable; explore will return a tool error", "error", err)
+	}
+	mindctxSource := explore.NewMindctxSource(
+		mindctxBinary,
+		options.Logger,
+		explore.WithMindctxStateRoot(filepath.Join(cfg.DataDir, "mindctx")),
+	)
+	modelRuntimeResolver := runtime.NewProviderModelResolver(modelProvider)
+	exploreRunner := explore.NewRuntimeRunner(modelRuntimeResolver, mindctxSource, exploreDefinition, options.Logger)
 	agentRegistry, err := agent.NewRegistry(translationDefinition, portal.RuntimeDefinition())
 	if err != nil {
 		_ = db.Close()
@@ -223,6 +246,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	definitions = append(definitions, agent.CapabilityDefinitions(agentService)...)
 	definitions = append(definitions, translation.CapabilityDefinitions(translationService)...)
 	definitions = append(definitions, portal.CapabilityDefinitions(portalService)...)
+	definitions = append(definitions, explore.CapabilityDefinitions(exploreRunner)...)
 	definitions = append(definitions, options.ExtraDefinitions...)
 	capsGateway, err := gateway.New(definitions, gatewayStore, gateway.Options{
 		Clock:  options.Clock,
@@ -236,7 +260,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		return nil, fault.Wrap(err, "build capability gateway")
 	}
 	executor := runtime.NewEinoExecutor(
-		runtime.NewProviderModelResolver(modelProvider),
+		modelRuntimeResolver,
 		runtime.NewGatewayToolBridge(capsGateway.Registry(), capsGateway),
 		options.Logger,
 	)

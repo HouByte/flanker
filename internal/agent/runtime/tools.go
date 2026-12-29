@@ -13,6 +13,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/HouByte/flanker/internal/agent"
 	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/identity"
@@ -108,11 +109,17 @@ func (t *capabilityTool) InvokableRun(ctx context.Context, argumentsInJSON strin
 	if err != nil {
 		return toolFeedback("error", "invalid_arguments", "tool arguments could not be encoded"), nil
 	}
-	envelope := t.bridge.invoker.InvokeAuthorized(ctx, t.request.Principal, t.request.Scopes, gateway.Request{
+	toolCtx := agent.WithResourceRoots(ctx, t.request.Definition.ResourceRoots)
+	toolCtx = agent.WithCurrentRunID(toolCtx, t.request.Run.ID)
+	idempotencyKey := ""
+	if t.descriptor.Idempotency != capability.IdempotencyNone {
+		idempotencyKey = t.idempotencyKey(ctx)
+	}
+	envelope := t.bridge.invoker.InvokeAuthorized(toolCtx, t.request.Principal, t.request.Scopes, gateway.Request{
 		RequestID:      t.request.Run.RequestID,
 		Capability:     t.descriptor.Name,
 		Input:          input,
-		IdempotencyKey: t.idempotencyKey(ctx),
+		IdempotencyKey: idempotencyKey,
 	})
 	if envelope.Error != nil {
 		return toolFeedback("error", envelope.Error.Code, envelope.Error.Message), nil
