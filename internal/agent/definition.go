@@ -67,6 +67,7 @@ type Definition struct {
 	PromptDigest    string
 	ModelPolicy     ModelPolicy
 	ToolAllowlist   []string
+	ResourceRoots   []string
 	MaxIterations   int
 	Timeout         time.Duration
 	InputMapper     InputMapper
@@ -111,6 +112,7 @@ func (d Definition) Clone() Definition {
 	copied := d
 	copied.OutputSchema = append(json.RawMessage(nil), d.OutputSchema...)
 	copied.ToolAllowlist = append([]string(nil), d.ToolAllowlist...)
+	copied.ResourceRoots = append([]string(nil), d.ResourceRoots...)
 	copied.Validators = append([]Validator(nil), d.Validators...)
 	if d.ModelPolicy.BindingID != nil {
 		binding := *d.ModelPolicy.BindingID

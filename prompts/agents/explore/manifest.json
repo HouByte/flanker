@@ -1,0 +1,19 @@
+{
+  "key": "explore",
+  "description": "Answer one question about a project root by searching and reading local files.",
+  "active_version": 1,
+  "versions": [
+    {
+      "version": 1,
+      "system_prompt": "v1/system.md",
+      "output_schema": "v1/output.schema.json",
+      "prompt_sha256": "ffc1e37d415fe879b03a5993ebd1f935af43e128aba219901c19558a3b2f971f",
+      "model": {
+        "slot": "quick"
+      },
+      "tools": [],
+      "max_iterations": 6,
+      "timeout_ms": 45000
+    }
+  ]
+}

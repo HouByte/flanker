@@ -106,7 +106,10 @@ func TestPortalPublicationSessionAndHistory(t *testing.T) {
 		t.Fatalf("Resolve() error = %v", err)
 	}
 	if !strings.Contains(definition.SystemPrompt, "回答用中文，先给结论。") ||
-		definition.ModelPolicy.ReasoningEffort != "high" || len(definition.ToolAllowlist) != 0 {
+		definition.ModelPolicy.ReasoningEffort != "high" ||
+		!strings.Contains(definition.SystemPrompt, "explore") ||
+		len(definition.ToolAllowlist) != 1 || definition.ToolAllowlist[0] != "explore" ||
+		len(definition.ResourceRoots) != 1 || definition.ResourceRoots[0] != "~/work/docs" {
 		t.Fatalf("resolved definition = %+v", definition)
 	}
 

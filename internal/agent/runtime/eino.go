@@ -68,6 +68,9 @@ func (e *EinoExecutor) Execute(ctx context.Context, request Request) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
+	if target.BindingID.Valid() {
+		ctx = agent.WithCurrentModelBindingID(ctx, target.BindingID)
+	}
 	if !target.SupportsTools {
 		return Result{}, newError(ErrorCodeModelToolsUnsupported, "model does not support tool calling", nil)
 	}

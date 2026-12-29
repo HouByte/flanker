@@ -7,7 +7,7 @@ import (
 	"sort"
 )
 
-var capabilityNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+var capabilityNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 
 // Registry is an immutable lookup of capability descriptors and handlers.
 type Registry struct {

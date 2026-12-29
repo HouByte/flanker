@@ -9,6 +9,7 @@ import (
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
+	einotool "github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/HouByte/flanker/internal/agent"
@@ -60,16 +61,66 @@ func (r fakeResolver) ChatModel(context.Context, einoruntime.Target) (einomodel.
 
 func toolCallMessage(t *testing.T, arguments string) *schema.Message {
 	t.Helper()
+	return namedToolCallMessage(runtime.SubmitResultToolName, arguments)
+}
+
+func namedToolCallMessage(name, arguments string) *schema.Message {
 	return &schema.Message{
 		Role: schema.Assistant,
 		ToolCalls: []schema.ToolCall{{
 			ID:   "call-1",
 			Type: "function",
 			Function: schema.FunctionCall{
-				Name:      runtime.SubmitResultToolName,
+				Name:      name,
 				Arguments: arguments,
 			},
 		}},
+	}
+}
+
+type bindingCaptureTool struct {
+	binding platform.ID
+	called  bool
+}
+
+func (t *bindingCaptureTool) Info(context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "capture"}, nil
+}
+
+func (t *bindingCaptureTool) InvokableRun(ctx context.Context, _ string, _ ...einotool.Option) (string, error) {
+	t.called = true
+	t.binding, _ = agent.CurrentModelBindingIDFromContext(ctx)
+	return `{}`, nil
+}
+
+type bindingCaptureProvider struct {
+	tool *bindingCaptureTool
+}
+
+func (p bindingCaptureProvider) Tools(context.Context, runtime.Request) ([]einotool.BaseTool, error) {
+	return []einotool.BaseTool{p.tool}, nil
+}
+
+func TestExecutorPassesResolvedBindingToToolContext(t *testing.T) {
+	bindingID := platform.ID("01J0000000000000000000000C")
+	chatModel := &fakeChatModel{responses: []func([]*schema.Message) (*schema.Message, error){
+		func([]*schema.Message) (*schema.Message, error) {
+			return namedToolCallMessage("capture", `{}`), nil
+		},
+		func([]*schema.Message) (*schema.Message, error) {
+			return toolCallMessage(t, `{"value":"ok"}`), nil
+		},
+	}}
+	capture := &bindingCaptureTool{}
+	executor := runtime.NewEinoExecutor(fakeResolver{
+		target: einoruntime.Target{BindingID: bindingID, SupportsTools: true},
+		model:  chatModel,
+	}, bindingCaptureProvider{tool: capture}, nil)
+	if _, err := executor.Execute(context.Background(), runtime.Request{Run: testRun(), Definition: testDefinition()}); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !capture.called || capture.binding != bindingID {
+		t.Fatalf("captured binding = %q, called=%v, want %q", capture.binding, capture.called, bindingID)
 	}
 }
 
