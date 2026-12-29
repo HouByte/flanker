@@ -27,6 +27,11 @@ func TestPortalPublicationAndVisitorFlow(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(body), "EventSource") {
 		t.Fatalf("portal script status=%d body=%s", status, body)
 	}
+	for _, fragment := range []string{"onCompositionstart", "onCompositionend", "compositionEndedAt", "keyCode === 229"} {
+		if !strings.Contains(string(body), fragment) {
+			t.Fatalf("portal composer is missing IME guard %q", fragment)
+		}
+	}
 
 	createBody := map[string]any{
 		"portal_name":      "产品答疑",
