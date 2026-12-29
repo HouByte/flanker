@@ -94,12 +94,14 @@ func run() error {
 		return fmt.Errorf("configure MCP server: %w", err)
 	}
 	httpHandler, err := httpapi.New(httpapi.Options{
-		Invoker:        local,
-		Auth:           authStore,
-		EventLog:       local.EventLog(),
-		MCPHandler:     mcpHandler.Handler(),
-		AllowedOrigins: serverCfg.AllowedOrigins,
-		Logger:         logger,
+		Invoker:             local,
+		Auth:                authStore,
+		EventLog:            local.EventLog(),
+		MCPHandler:          mcpHandler.Handler(),
+		AllowedOrigins:      serverCfg.AllowedOrigins,
+		Logger:              logger,
+		PortalPrincipal:     local.Principal(),
+		PortalVisitorSecret: local.PortalVisitorSecret(),
 	})
 	if err != nil {
 		return fmt.Errorf("configure HTTP server: %w", err)

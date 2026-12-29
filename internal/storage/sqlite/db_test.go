@@ -104,7 +104,8 @@ func TestOpenConfiguresSQLiteAndFTS5(t *testing.T) {
 		"schema_migrations", "outbox_events", "todo_reminders", "todo_fts", "capability_idempotency",
 		"capability_audit_logs", "ui_event_consumers", "tag_order_state", "model_connections",
 		"model_bindings", "model_slot_assignments", "model_verification_runs",
-		"model_provider_catalog_cache", "model_usage_records",
+		"model_provider_catalog_cache", "model_usage_records", "agent_runs", "agent_run_steps",
+		"sessions", "agent_publications",
 	}
 	for _, name := range required {
 		var count int

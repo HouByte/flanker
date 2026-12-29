@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,6 +181,65 @@ func TestExecutorFailsWhenTheModelNeverSubmits(t *testing.T) {
 	if err == nil {
 		t.Fatal("Execute() must fail when the model never submits a result")
 	}
+	var executionErr *runtime.Error
+	if !errors.As(err, &executionErr) || executionErr.Code != runtime.ErrorCodeOutputInvalid {
+		t.Fatalf("error = %v, want the invalid output code", err)
+	}
+}
+
+func TestExecutorAcceptsFinalTextThroughTheDefinitionFallback(t *testing.T) {
+	chatModel := &fakeChatModel{responses: []func([]*schema.Message) (*schema.Message, error){
+		func([]*schema.Message) (*schema.Message, error) {
+			return schema.AssistantMessage("  今天是星期二。  ", nil), nil
+		},
+	}}
+	definition := testDefinition()
+	definition.FinalTextOutput = func(_ context.Context, text string) (json.RawMessage, error) {
+		return json.Marshal(map[string]string{"value": strings.TrimSpace(text)})
+	}
+	executor := runtime.NewEinoExecutor(fakeResolver{
+		target: einoruntime.Target{BindingID: platform.ID("01J0000000000000000000000C"), SupportsTools: true},
+		model:  chatModel,
+	}, nil, nil)
+
+	result, err := executor.Execute(context.Background(), runtime.Request{
+		Run:        testRun(),
+		Definition: definition,
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	var output map[string]any
+	if err := json.Unmarshal(result.Output, &output); err != nil {
+		t.Fatalf("decode output: %v", err)
+	}
+	if output["value"] != "今天是星期二。" {
+		t.Fatalf("output = %v, want the final text as the value", output)
+	}
+	if chatModel.calls != 1 {
+		t.Fatalf("model calls = %d, want 1", chatModel.calls)
+	}
+}
+
+func TestExecutorRejectsFinalTextThatBreaksTheOutputSchema(t *testing.T) {
+	chatModel := &fakeChatModel{responses: []func([]*schema.Message) (*schema.Message, error){
+		func([]*schema.Message) (*schema.Message, error) {
+			return schema.AssistantMessage("plain answer", nil), nil
+		},
+	}}
+	definition := testDefinition()
+	definition.FinalTextOutput = func(context.Context, string) (json.RawMessage, error) {
+		return json.RawMessage(`{"other":"value"}`), nil
+	}
+	executor := runtime.NewEinoExecutor(fakeResolver{
+		target: einoruntime.Target{BindingID: platform.ID("01J0000000000000000000000C"), SupportsTools: true},
+		model:  chatModel,
+	}, nil, nil)
+
+	_, err := executor.Execute(context.Background(), runtime.Request{
+		Run:        testRun(),
+		Definition: definition,
+	})
 	var executionErr *runtime.Error
 	if !errors.As(err, &executionErr) || executionErr.Code != runtime.ErrorCodeOutputInvalid {
 		t.Fatalf("error = %v, want the invalid output code", err)

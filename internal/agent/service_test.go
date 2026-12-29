@@ -36,6 +36,16 @@ func (r *fakeRepository) GetRun(_ context.Context, runID platform.ID) (agent.Run
 	return run, nil
 }
 
+func (r *fakeRepository) ListRunsBySession(_ context.Context, sessionID platform.ID) ([]agent.Run, error) {
+	runs := make([]agent.Run, 0)
+	for _, run := range r.runs {
+		if run.SessionID != nil && *run.SessionID == sessionID {
+			runs = append(runs, run)
+		}
+	}
+	return runs, nil
+}
+
 func (r *fakeRepository) ClaimRun(context.Context, string, time.Time) (agent.Run, bool, error) {
 	return agent.Run{}, false, nil
 }
@@ -150,5 +160,36 @@ func TestRunStatusTransitions(t *testing.T) {
 				t.Fatalf("CanTransition(%q, %q) = %v, want %v", from, to, got, want)
 			}
 		}
+	}
+}
+
+func TestSubmitCarriesPortalSessionAndPromptDigest(t *testing.T) {
+	registry, err := agent.NewRegistry(testDefinition(t))
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+	service := agent.NewService(newFakeRepository(), registry, platform.NewULIDGenerator(), platform.SystemClock{})
+	sessionID, err := platform.ParseID("01J00000000000000000000001")
+	if err != nil {
+		t.Fatalf("parse session ID: %v", err)
+	}
+	digest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	run, err := service.Submit(context.Background(), agent.SubmitRequest{
+		AgentKey:     "demo",
+		Input:        json.RawMessage(`{"message":"hello"}`),
+		SessionID:    &sessionID,
+		PromptDigest: digest,
+		Initiator:    identity.Actor{Type: identity.ActorUser, ID: "user-1"},
+		RequestID:    "req-portal",
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	if run.SessionID == nil || *run.SessionID != sessionID || run.PromptDigest != digest {
+		t.Fatalf("run session/digest = %v/%q", run.SessionID, run.PromptDigest)
+	}
+	runs, err := service.ListBySession(context.Background(), sessionID)
+	if err != nil || len(runs) != 1 || runs[0].ID != run.ID {
+		t.Fatalf("ListBySession() = %+v, %v", runs, err)
 	}
 }

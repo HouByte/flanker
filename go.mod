@@ -16,6 +16,7 @@ require (
 	github.com/energye/systray v1.0.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/oklog/ulid/v2 v2.1.2
+	github.com/volcengine/volcengine-go-sdk v1.2.46
 	github.com/wailsapp/wails/v2 v2.17.4
 	github.com/wk8/go-ordered-map/v2 v2.1.8
 	github.com/zalando/go-keyring v0.2.9
@@ -118,7 +119,6 @@ require (
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/volcengine/volc-sdk-golang v1.0.23 // indirect
-	github.com/volcengine/volcengine-go-sdk v1.2.46 // indirect
 	github.com/wailsapp/go-webview2 v1.0.22 // indirect
 	github.com/yargevad/filepathx v1.0.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect

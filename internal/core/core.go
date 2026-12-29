@@ -23,6 +23,7 @@ import (
 	"github.com/HouByte/flanker/internal/model"
 	"github.com/HouByte/flanker/internal/model/provider"
 	"github.com/HouByte/flanker/internal/platform"
+	"github.com/HouByte/flanker/internal/portal"
 	"github.com/HouByte/flanker/internal/reminder"
 	"github.com/HouByte/flanker/internal/secret"
 	"github.com/HouByte/flanker/internal/storage/sqlite"
@@ -72,17 +73,19 @@ type Options struct {
 
 // Core owns the local database, capability gateway, event dispatcher, and reminder scheduler.
 type Core struct {
-	db            *sqlite.DB
-	principal     identity.Principal
-	gateway       *gateway.Gateway
-	outbox        *sqlite.OutboxStore
-	merger        *eventstream.Merger
-	scanner       *reminder.Scanner
-	logger        *slog.Logger
-	clock         platform.Clock
-	modelProvider *provider.Service
-	agentService  *agent.Service
-	agentWorker   *worker.Worker
+	db                  *sqlite.DB
+	principal           identity.Principal
+	gateway             *gateway.Gateway
+	outbox              *sqlite.OutboxStore
+	merger              *eventstream.Merger
+	scanner             *reminder.Scanner
+	logger              *slog.Logger
+	clock               platform.Clock
+	modelProvider       *provider.Service
+	agentService        *agent.Service
+	portalService       *portal.Service
+	portalVisitorSecret []byte
+	agentWorker         *worker.Worker
 
 	pollInterval     time.Duration
 	outboxBatchSize  int
@@ -154,6 +157,11 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		_ = db.Close()
 		return nil, fault.Wrap(err, "migrate local database")
 	}
+	visitorSecret, err := portal.LoadOrCreateVisitorSecret(filepath.Join(cfg.DataDir, "portal-visitor.key"))
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "load portal visitor secret")
+	}
 
 	bootstrapper := identity.NewBootstrapper(sqlite.NewIdentityStore(db), options.IDs, options.Clock)
 	principal, err := bootstrapper.Run(ctx)
@@ -194,13 +202,15 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		_ = db.Close()
 		return nil, fault.Wrap(err, "build translation agent definition")
 	}
-	agentRegistry, err := agent.NewRegistry(translationDefinition)
+	agentRegistry, err := agent.NewRegistry(translationDefinition, portal.RuntimeDefinition())
 	if err != nil {
 		_ = db.Close()
 		return nil, fault.Wrap(err, "build agent registry")
 	}
 	agentStore := sqlite.NewAgentStore(db, options.IDs)
 	agentService := agent.NewService(agentStore, agentRegistry, options.IDs, options.Clock)
+	portalStore := sqlite.NewPortalStore(db)
+	portalService := portal.NewService(portalStore, agentService, portal.NewRateLimiter(options.Clock), options.IDs, options.Clock)
 	lexicon, err := translation.DefaultLexicon()
 	if err != nil {
 		_ = db.Close()
@@ -212,6 +222,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	definitions = append(definitions, model.CapabilityDefinitions(modelService)...)
 	definitions = append(definitions, agent.CapabilityDefinitions(agentService)...)
 	definitions = append(definitions, translation.CapabilityDefinitions(translationService)...)
+	definitions = append(definitions, portal.CapabilityDefinitions(portalService)...)
 	definitions = append(definitions, options.ExtraDefinitions...)
 	capsGateway, err := gateway.New(definitions, gatewayStore, gateway.Options{
 		Clock:  options.Clock,
@@ -230,13 +241,14 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		options.Logger,
 	)
 	agentWorker, err := worker.New(worker.Options{
-		Agents:    agentService,
-		Executor:  executor,
-		Principal: localPrincipalResolver{principal: principal},
-		Scopes:    options.Scopes,
-		Clock:     options.Clock,
-		IDs:       options.IDs,
-		Logger:    options.Logger,
+		Agents:      agentService,
+		Executor:    executor,
+		Definitions: portalService,
+		Principal:   localPrincipalResolver{principal: principal},
+		Scopes:      options.Scopes,
+		Clock:       options.Clock,
+		IDs:         options.IDs,
+		Logger:      options.Logger,
 	})
 	if err != nil {
 		_ = db.Close()
@@ -244,20 +256,22 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	}
 
 	return &Core{
-		db:               db,
-		principal:        principal,
-		gateway:          capsGateway,
-		outbox:           outboxStore,
-		merger:           eventstream.NewMerger(options.EventMergeWindow),
-		scanner:          reminder.NewScanner(reminderStore, options.Clock, options.ReminderBatchSize),
-		logger:           options.Logger,
-		clock:            options.Clock,
-		modelProvider:    modelProvider,
-		agentService:     agentService,
-		agentWorker:      agentWorker,
-		pollInterval:     options.OutboxPollInterval,
-		outboxBatchSize:  options.OutboxBatchSize,
-		reminderInterval: options.ReminderInterval,
+		db:                  db,
+		principal:           principal,
+		gateway:             capsGateway,
+		outbox:              outboxStore,
+		merger:              eventstream.NewMerger(options.EventMergeWindow),
+		scanner:             reminder.NewScanner(reminderStore, options.Clock, options.ReminderBatchSize),
+		logger:              options.Logger,
+		clock:               options.Clock,
+		modelProvider:       modelProvider,
+		agentService:        agentService,
+		portalService:       portalService,
+		portalVisitorSecret: append([]byte(nil), visitorSecret...),
+		agentWorker:         agentWorker,
+		pollInterval:        options.OutboxPollInterval,
+		outboxBatchSize:     options.OutboxBatchSize,
+		reminderInterval:    options.ReminderInterval,
 	}, nil
 }
 
@@ -267,6 +281,22 @@ func (c *Core) AgentService() *agent.Service {
 		return nil
 	}
 	return c.agentService
+}
+
+// PortalService exposes the Portal domain service for transport tests and wiring.
+func (c *Core) PortalService() *portal.Service {
+	if c == nil {
+		return nil
+	}
+	return c.portalService
+}
+
+// PortalVisitorSecret returns a copy of the stable anonymous visitor HMAC key.
+func (c *Core) PortalVisitorSecret() []byte {
+	if c == nil {
+		return nil
+	}
+	return append([]byte(nil), c.portalVisitorSecret...)
 }
 
 // ModelRuntime exposes the internal model runtime bridge for Agent integration.

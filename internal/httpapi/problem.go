@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/HouByte/flanker/internal/gateway"
@@ -84,6 +85,9 @@ func writeGatewayProblem(w http.ResponseWriter, r *http.Request, requestID strin
 		apiErr = &gateway.Error{Code: gateway.CodeInternal, Message: "an internal error occurred", Retryable: true}
 	}
 	status, title, detail := gatewayErrorStatus(apiErr)
+	if apiErr.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(apiErr.RetryAfter))
+	}
 	spec := problemSpec{
 		status:          status,
 		code:            apiErr.Code,
@@ -121,6 +125,8 @@ func gatewayErrorStatus(apiErr *gateway.Error) (int, string, string) {
 		return http.StatusConflict, "Idempotency conflict", "idempotency key was used for a different request"
 	case gateway.CodeConflict:
 		return http.StatusConflict, "Conflict", detail
+	case gateway.CodeRateLimited:
+		return http.StatusTooManyRequests, "Too many requests", detail
 	case gateway.CodeInvalidCursor:
 		return http.StatusBadRequest, "Invalid cursor", detail
 	case gateway.CodeInvalidSort:

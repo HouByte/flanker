@@ -27,6 +27,7 @@ type Target struct {
 	BindingRevision    platform.Revision
 	ConnectionRevision platform.Revision
 	SupportsTools      bool
+	ReasoningEffort    model.ReasoningEffort
 }
 
 // ConnectionTarget is the catalog-access view of one provider connection.

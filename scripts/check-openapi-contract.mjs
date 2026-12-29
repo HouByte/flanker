@@ -26,6 +26,15 @@ const expected = {
   "/todo-statuses/{status_label_id}": ["patch", "delete"],
   "/translations": ["post"],
   "/agent-runs/{run_id}": ["get"],
+  "/portal-publications": ["get", "post"],
+  "/portal-publications/{publication_id}": ["get", "patch", "delete"],
+  "/agents": ["get"],
+  "/agents/{slug}": ["get"],
+  "/agents/{slug}/sessions": ["post"],
+  "/sessions": ["get"],
+  "/sessions/{session_id}": ["get"],
+  "/sessions/{session_id}/messages": ["post"],
+  "/sessions/{session_id}/events": ["get"],
 };
 const methods = new Set(["get", "post", "put", "patch", "delete", "options", "head", "trace"]);
 const scopes = new Set([
@@ -37,6 +46,8 @@ const scopes = new Set([
   "tag.write",
   "agent.read",
   "agent.run",
+  "portal.read",
+  "portal.write",
 ]);
 
 function fail(message) {

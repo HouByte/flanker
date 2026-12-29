@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HouByte/flanker/internal/capability"
 	"github.com/HouByte/flanker/internal/gateway"
 	"github.com/HouByte/flanker/internal/platform"
 	"github.com/HouByte/flanker/internal/todo"
@@ -63,7 +64,7 @@ func TestRESTAuthSessionAndCORS(t *testing.T) {
 		Scopes []string `json:"scopes"`
 	}
 	decodeDataEnvelope(t, body, &sessionData)
-	if sessionData.User.ID == "" || len(sessionData.Scopes) != 10 {
+	if sessionData.User.ID == "" || len(sessionData.Scopes) != len(capability.AllScopes()) {
 		t.Fatalf("session data = %+v", sessionData)
 	}
 	if strings.Contains(string(body), "\"role\"") {

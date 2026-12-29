@@ -32,6 +32,10 @@ var requiredSchemaTables = []string{
 	"model_verification_runs",
 	"model_provider_catalog_cache",
 	"model_usage_records",
+	"sessions",
+	"agent_publications",
+	"agent_runs",
+	"agent_run_steps",
 }
 
 type requiredColumnSet struct {
@@ -64,6 +68,10 @@ var requiredSchemaColumns = []requiredColumnSet{
 	{table: "model_verification_runs", columns: []string{"id", "connection_id", "binding_id", "upstream_format", "status", "error_code", "latency_ms", "checks_json", "checked_at_ms", "revision"}},
 	{table: "model_provider_catalog_cache", columns: []string{"connection_id", "payload_json", "synced_at_ms", "revision"}},
 	{table: "model_usage_records", columns: []string{"id", "connection_id", "binding_id", "prompt_tokens", "completion_tokens", "total_tokens", "recorded_at_ms", "revision"}},
+	{table: "agent_runs", columns: []string{"id", "agent_key", "agent_version", "prompt_version", "prompt_digest", "invocation_kind", "session_id", "initiator_type", "initiator_id", "status", "input_json", "output_json", "usage_json", "model_binding_id", "error_code", "request_id", "claim_token", "attempt", "created_at_ms", "started_at_ms", "ended_at_ms", "updated_at_ms", "revision"}},
+	{table: "agent_run_steps", columns: []string{"id", "run_id", "sequence_no", "kind", "payload_json", "created_at_ms"}},
+	{table: "sessions", columns: []string{"id", "channel", "title", "publication_id", "visitor_key", "visitor_ip", "status", "revision", "created_at_ms", "updated_at_ms", "deleted_at_ms"}},
+	{table: "agent_publications", columns: []string{"id", "slug", "portal_name", "portal_desc", "prompt_text", "prompt_sha256", "knowledge_dirs_json", "visibility", "model_binding_id", "reasoning_effort", "quick_links_json", "status", "revision", "created_at_ms", "updated_at_ms", "deleted_at_ms"}},
 }
 
 var requiredSchemaIndexes = []string{
@@ -76,6 +84,7 @@ var requiredSchemaIndexes = []string{
 	"ix_capability_idempotency_expires", "ix_capability_audit_created", "ix_capability_audit_request", "ix_capability_audit_outcome",
 	"ux_model_connections_name", "ix_model_connections_created", "ux_model_bindings_remote", "ix_model_bindings_connection",
 	"ix_model_verification_runs_binding", "ix_model_verification_runs_connection", "ix_model_usage_records_binding",
+	"ix_agent_runs_queue", "ix_agent_runs_recent", "ix_sessions_channel", "ix_sessions_visitor", "ix_agent_publications_status",
 }
 
 type requiredForeignKey struct {

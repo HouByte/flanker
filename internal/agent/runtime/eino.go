@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/cloudwego/eino/adk"
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -107,6 +108,7 @@ func (e *EinoExecutor) Execute(ctx context.Context, request Request) (Result, er
 	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agentRunner})
 	iterator := runner.Run(ctx, messages)
 	steps := make([]agent.Step, 0, 8)
+	var finalText string
 	for {
 		event, ok := iterator.Next()
 		if !ok {
@@ -118,10 +120,17 @@ func (e *EinoExecutor) Execute(ctx context.Context, request Request) (Result, er
 		if event.Err != nil {
 			return Result{}, classifyExecutionError(ctx, event.Err)
 		}
+		if message := eventMessage(event); message != nil &&
+			message.Role == schema.Assistant && len(message.ToolCalls) == 0 && strings.TrimSpace(message.Content) != "" {
+			finalText = message.Content
+		}
 		steps = append(steps, stepsFromEvent(request, event)...)
 	}
 
 	output, ok := submit.result()
+	if !ok {
+		output, ok = finalTextOutput(ctx, definition, contract, request.Run.Input, finalText)
+	}
 	if !ok {
 		return Result{}, newError(ErrorCodeOutputInvalid, "agent did not submit a valid structured result", nil)
 	}
@@ -134,32 +143,34 @@ func (e *EinoExecutor) Execute(ctx context.Context, request Request) (Result, er
 }
 
 func (e *EinoExecutor) resolveTarget(ctx context.Context, request Request) (einoruntime.Target, error) {
+	var (
+		target einoruntime.Target
+		err    error
+	)
 	if request.Run.ModelBindingID != nil {
-		target, err := e.models.ResolveBinding(ctx, *request.Run.ModelBindingID)
-		if err != nil {
-			return einoruntime.Target{}, classifyModelError(err)
+		target, err = e.models.ResolveBinding(ctx, *request.Run.ModelBindingID)
+	} else if request.Definition.ModelPolicy.BindingID != nil {
+		target, err = e.models.ResolveBinding(ctx, *request.Definition.ModelPolicy.BindingID)
+	} else {
+		slotName := request.Definition.ModelPolicy.Slot
+		if slotName == "" {
+			slotName = string(model.SlotAssistant)
 		}
-		return target, nil
-	}
-	policy := request.Definition.ModelPolicy
-	if policy.BindingID != nil {
-		target, err := e.models.ResolveBinding(ctx, *policy.BindingID)
-		if err != nil {
-			return einoruntime.Target{}, classifyModelError(err)
+		slotKey := model.SlotKey(slotName)
+		if !slotKey.Valid() {
+			return einoruntime.Target{}, newError(ErrorCodeModelUnconfigured, "agent model slot is not supported", nil)
 		}
-		return target, nil
+		target, err = e.models.ResolveSlot(ctx, slotKey)
 	}
-	slotName := policy.Slot
-	if slotName == "" {
-		slotName = string(model.SlotAssistant)
-	}
-	slotKey := model.SlotKey(slotName)
-	if !slotKey.Valid() {
-		return einoruntime.Target{}, newError(ErrorCodeModelUnconfigured, "agent model slot is not supported", nil)
-	}
-	target, err := e.models.ResolveSlot(ctx, slotKey)
 	if err != nil {
 		return einoruntime.Target{}, classifyModelError(err)
+	}
+	if raw := strings.TrimSpace(request.Definition.ModelPolicy.ReasoningEffort); raw != "" {
+		effort, parseErr := model.ParseReasoningEffort(raw)
+		if parseErr != nil {
+			return einoruntime.Target{}, newError(ErrorCodeModelUnconfigured, "agent reasoning effort is not supported", parseErr)
+		}
+		target.ReasoningEffort = effort
 	}
 	return target, nil
 }
@@ -198,11 +209,53 @@ func buildModelMessages(ctx context.Context, definition agent.Definition, input 
 	return messages, nil
 }
 
-func stepsFromEvent(request Request, event *adk.AgentEvent) []agent.Step {
-	if event.Output == nil || event.Output.MessageOutput == nil || event.Output.MessageOutput.Message == nil {
+// finalTextOutput converts a free-text final answer into structured output
+// when the definition allows it and the result still passes the schema and
+// domain validators.
+func finalTextOutput(
+	ctx context.Context,
+	definition agent.Definition,
+	contract *schemaNode,
+	input json.RawMessage,
+	text string,
+) (json.RawMessage, bool) {
+	if definition.FinalTextOutput == nil || strings.TrimSpace(text) == "" {
+		return nil, false
+	}
+	encoded, err := definition.FinalTextOutput(ctx, text)
+	if err != nil || len(encoded) == 0 {
+		return nil, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, false
+	}
+	if problems := contract.validate(value, "result"); len(problems) > 0 {
+		return nil, false
+	}
+	validatorCtx := agent.WithRunInput(ctx, input)
+	for _, validator := range definition.Validators {
+		if err := validator(validatorCtx, encoded); err != nil {
+			return nil, false
+		}
+	}
+	return encoded, true
+}
+
+func eventMessage(event *adk.AgentEvent) *schema.Message {
+	if event == nil || event.Output == nil || event.Output.MessageOutput == nil {
 		return nil
 	}
-	message := event.Output.MessageOutput.Message
+	return event.Output.MessageOutput.Message
+}
+
+func stepsFromEvent(request Request, event *adk.AgentEvent) []agent.Step {
+	message := eventMessage(event)
+	if message == nil {
+		return nil
+	}
 	steps := make([]agent.Step, 0, 2)
 	if len(message.ToolCalls) > 0 {
 		payload, err := json.Marshal(map[string]any{"tool_calls": message.ToolCalls})

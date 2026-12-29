@@ -40,32 +40,36 @@ type CapabilityInvoker interface {
 
 // Options configures the REST, SSE, CORS, and MCP route dispatcher.
 type Options struct {
-	Invoker        CapabilityInvoker
-	Auth           *auth.Store
-	EventLog       eventstream.EventLog
-	MCPHandler     http.Handler
-	AllowedOrigins []string
-	Clock          platform.Clock
-	IDs            platform.Generator
-	Logger         *slog.Logger
-	MaxBodyBytes   int64
-	SSEPoll        time.Duration
-	SSEKeepAlive   time.Duration
+	Invoker             CapabilityInvoker
+	Auth                *auth.Store
+	EventLog            eventstream.EventLog
+	MCPHandler          http.Handler
+	AllowedOrigins      []string
+	Clock               platform.Clock
+	IDs                 platform.Generator
+	Logger              *slog.Logger
+	MaxBodyBytes        int64
+	SSEPoll             time.Duration
+	SSEKeepAlive        time.Duration
+	PortalPrincipal     identity.Principal
+	PortalVisitorSecret []byte
 }
 
 // Server dispatches the product HTTP namespace, authenticated REST/SSE routes, and MCP.
 type Server struct {
-	invoker      CapabilityInvoker
-	auth         *auth.Store
-	events       eventstream.EventLog
-	mcp          http.Handler
-	cors         corsPolicy
-	clock        platform.Clock
-	ids          platform.Generator
-	logger       *slog.Logger
-	maxBodyBytes int64
-	ssePoll      time.Duration
-	sseKeepAlive time.Duration
+	invoker             CapabilityInvoker
+	auth                *auth.Store
+	events              eventstream.EventLog
+	mcp                 http.Handler
+	cors                corsPolicy
+	clock               platform.Clock
+	ids                 platform.Generator
+	logger              *slog.Logger
+	maxBodyBytes        int64
+	ssePoll             time.Duration
+	sseKeepAlive        time.Duration
+	portalPrincipal     identity.Principal
+	portalVisitorSecret []byte
 }
 
 // New validates options and creates the HTTP transport server.
@@ -102,17 +106,19 @@ func New(options Options) (*Server, error) {
 		return nil, fmt.Errorf("configure CORS origins: %w", err)
 	}
 	return &Server{
-		invoker:      options.Invoker,
-		auth:         options.Auth,
-		events:       options.EventLog,
-		mcp:          options.MCPHandler,
-		cors:         cors,
-		clock:        options.Clock,
-		ids:          options.IDs,
-		logger:       options.Logger,
-		maxBodyBytes: options.MaxBodyBytes,
-		ssePoll:      options.SSEPoll,
-		sseKeepAlive: options.SSEKeepAlive,
+		invoker:             options.Invoker,
+		auth:                options.Auth,
+		events:              options.EventLog,
+		mcp:                 options.MCPHandler,
+		cors:                cors,
+		clock:               options.Clock,
+		ids:                 options.IDs,
+		logger:              options.Logger,
+		maxBodyBytes:        options.MaxBodyBytes,
+		ssePoll:             options.SSEPoll,
+		sseKeepAlive:        options.SSEKeepAlive,
+		portalPrincipal:     options.PortalPrincipal,
+		portalVisitorSecret: append([]byte(nil), options.PortalVisitorSecret...),
 	}, nil
 }
 
@@ -120,6 +126,12 @@ func New(options Options) (*Server, error) {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	requestID := s.nextRequestID()
 	if s.cors.handle(w, r, requestID) {
+		return
+	}
+	if s.servePortalStatic(w, r, requestID) {
+		return
+	}
+	if s.servePortalAPI(w, r, requestID) {
 		return
 	}
 	if r.URL.Path == mcpPath {

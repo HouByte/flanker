@@ -42,29 +42,36 @@ type Validator func(ctx context.Context, output json.RawMessage) error
 // InputMapper turns a stored run input into the messages sent to the model.
 type InputMapper func(ctx context.Context, input json.RawMessage) ([]Message, error)
 
+// TextOutputBuilder turns the final assistant text into structured output. It
+// is consulted when the model ends its turn without calling submit_result.
+type TextOutputBuilder func(ctx context.Context, text string) (json.RawMessage, error)
+
 // ModelPolicy selects the model of one agent definition.
 type ModelPolicy struct {
 	// Slot names a model slot, for example quick.
 	Slot string
 	// BindingID pins one verified model binding.
 	BindingID *platform.ID
+	// ReasoningEffort optionally selects low, medium, or high reasoning.
+	ReasoningEffort string
 }
 
 // Definition is the immutable, executable description of one agent version.
 type Definition struct {
-	Key           string
-	Version       int
-	Kind          string
-	Description   string
-	SystemPrompt  string
-	OutputSchema  json.RawMessage
-	PromptDigest  string
-	ModelPolicy   ModelPolicy
-	ToolAllowlist []string
-	MaxIterations int
-	Timeout       time.Duration
-	InputMapper   InputMapper
-	Validators    []Validator
+	Key             string
+	Version         int
+	Kind            string
+	Description     string
+	SystemPrompt    string
+	OutputSchema    json.RawMessage
+	PromptDigest    string
+	ModelPolicy     ModelPolicy
+	ToolAllowlist   []string
+	MaxIterations   int
+	Timeout         time.Duration
+	InputMapper     InputMapper
+	FinalTextOutput TextOutputBuilder
+	Validators      []Validator
 }
 
 // Validate checks the invariants required before a definition is registered.

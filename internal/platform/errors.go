@@ -54,6 +54,27 @@ func NewValidation(field, code, message string) error {
 	return &ValidationError{Field: field, Code: code, Message: message}
 }
 
+// RateLimitError reports that a caller exceeded a temporary request budget.
+type RateLimitError struct {
+	RetryAfterSeconds int
+	Message           string
+}
+
+func (e *RateLimitError) Error() string {
+	if e == nil || e.Message == "" {
+		return "rate limit exceeded"
+	}
+	return e.Message
+}
+
+// NewRateLimit creates a retryable rate-limit error.
+func NewRateLimit(retryAfterSeconds int, message string) error {
+	if retryAfterSeconds < 1 {
+		retryAfterSeconds = 1
+	}
+	return &RateLimitError{RetryAfterSeconds: retryAfterSeconds, Message: message}
+}
+
 // ForbiddenError records a denied actor or scope restriction.
 type ForbiddenError struct {
 	Reason string

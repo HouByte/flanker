@@ -95,10 +95,12 @@ func newTestHarness(t *testing.T) *testHarness {
 	}
 	api, err := httpapi.New(httpapi.Options{
 		Invoker: local, Auth: store, EventLog: local.EventLog(), MCPHandler: mcpServer.Handler(),
-		AllowedOrigins: []string{"https://portal.example.test"},
-		SSEPoll:        5 * time.Millisecond,
-		SSEKeepAlive:   20 * time.Millisecond,
-		MaxBodyBytes:   4096,
+		AllowedOrigins:      []string{"https://portal.example.test"},
+		SSEPoll:             5 * time.Millisecond,
+		SSEKeepAlive:        20 * time.Millisecond,
+		MaxBodyBytes:        4096,
+		PortalPrincipal:     local.Principal(),
+		PortalVisitorSecret: local.PortalVisitorSecret(),
 	})
 	if err != nil {
 		cancel()

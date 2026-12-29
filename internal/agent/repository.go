@@ -26,6 +26,7 @@ type CompleteRunParams struct {
 type Repository interface {
 	CreateRun(ctx context.Context, run Run, event outbox.Event) (Run, error)
 	GetRun(ctx context.Context, runID platform.ID) (Run, error)
+	ListRunsBySession(ctx context.Context, sessionID platform.ID) ([]Run, error)
 	ClaimRun(ctx context.Context, claimToken string, now time.Time) (Run, bool, error)
 	CompleteRun(ctx context.Context, params CompleteRunParams) (Run, error)
 	AppendStep(ctx context.Context, step Step) (Step, error)

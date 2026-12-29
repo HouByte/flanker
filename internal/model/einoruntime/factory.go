@@ -17,6 +17,7 @@ import (
 	"github.com/cloudwego/eino-ext/components/model/openrouter"
 	"github.com/cloudwego/eino-ext/components/model/qwen"
 	einomodel "github.com/cloudwego/eino/components/model"
+	arkModel "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 	"google.golang.org/genai"
 
 	"github.com/HouByte/flanker/internal/model"
@@ -72,7 +73,7 @@ func (f *Factory) ChatModel(ctx context.Context, target Target) (einomodel.ToolC
 	target.BaseURL = baseURL
 	target.AuthType = authType
 
-	cacheKey := fmt.Sprintf("%s:%d:%d:%s:%s:%s:%s",
+	cacheKey := fmt.Sprintf("%s:%d:%d:%s:%s:%s:%s:%s",
 		target.BindingID,
 		target.BindingRevision,
 		target.ConnectionRevision,
@@ -80,6 +81,7 @@ func (f *Factory) ChatModel(ctx context.Context, target Target) (einomodel.ToolC
 		target.BaseURL,
 		target.Model,
 		target.AuthType,
+		target.ReasoningEffort,
 	)
 
 	f.mu.Lock()
@@ -128,10 +130,11 @@ func buildChatModel(ctx context.Context, target Target, httpClient *http.Client)
 		return buildDedicatedChatModel(ctx, target, apiKey, httpClient)
 	}
 	return openai.NewChatModel(ctx, &openai.ChatModelConfig{
-		APIKey:     apiKey,
-		BaseURL:    target.BaseURL,
-		Model:      target.Model,
-		HTTPClient: httpClient,
+		APIKey:          apiKey,
+		BaseURL:         target.BaseURL,
+		Model:           target.Model,
+		HTTPClient:      httpClient,
+		ReasoningEffort: openai.ReasoningEffortLevel(target.ReasoningEffort),
 	})
 }
 
@@ -147,42 +150,61 @@ func dedicatedSupported(providerKey string) bool {
 func buildDedicatedChatModel(ctx context.Context, target Target, apiKey string, httpClient *http.Client) (einomodel.ToolCallingChatModel, error) {
 	switch strings.ToLower(target.ProviderKey) {
 	case "deepseek":
-		return deepseek.NewChatModel(ctx, &deepseek.ChatModelConfig{
+		config := &deepseek.ChatModelConfig{
 			APIKey:     apiKey,
 			BaseURL:    target.BaseURL,
 			Model:      target.Model,
 			MaxTokens:  2048,
 			HTTPClient: httpClient,
-		})
+		}
+		if target.ReasoningEffort != "" {
+			config.ThinkingConfig = &deepseek.ThinkingConfig{Type: deepseekThinkingType(target.ReasoningEffort)}
+		}
+		return deepseek.NewChatModel(ctx, config)
 	case "qwen":
-		return qwen.NewChatModel(ctx, &qwen.ChatModelConfig{
+		config := &qwen.ChatModelConfig{
 			APIKey:     apiKey,
 			BaseURL:    target.BaseURL,
 			Model:      target.Model,
 			HTTPClient: httpClient,
-		})
+		}
+		if target.ReasoningEffort != "" {
+			enabled := target.ReasoningEffort != model.ReasoningEffortLow
+			config.EnableThinking = &enabled
+		}
+		return qwen.NewChatModel(ctx, config)
 	case "openrouter":
-		return openrouter.NewChatModel(ctx, &openrouter.Config{
+		config := &openrouter.Config{
 			APIKey:     apiKey,
 			BaseURL:    target.BaseURL,
 			Model:      target.Model,
 			HTTPClient: httpClient,
-		})
+		}
+		if target.ReasoningEffort != "" {
+			config.Reasoning = &openrouter.Reasoning{Effort: openrouter.Effort(target.ReasoningEffort)}
+		}
+		return openrouter.NewChatModel(ctx, config)
 	case "volcengine":
 		retries := 0
-		return ark.NewChatModel(ctx, &ark.ChatModelConfig{
+		config := &ark.ChatModelConfig{
 			APIKey:     apiKey,
 			BaseURL:    target.BaseURL,
 			Model:      target.Model,
 			HTTPClient: httpClient,
 			RetryTimes: &retries,
-		})
+		}
+		if target.ReasoningEffort != "" {
+			effort := arkModel.ReasoningEffort(target.ReasoningEffort)
+			config.ReasoningEffort = &effort
+		}
+		return ark.NewChatModel(ctx, config)
 	default:
 		return openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:     apiKey,
-			BaseURL:    target.BaseURL,
-			Model:      target.Model,
-			HTTPClient: httpClient,
+			APIKey:          apiKey,
+			BaseURL:         target.BaseURL,
+			Model:           target.Model,
+			HTTPClient:      httpClient,
+			ReasoningEffort: openai.ReasoningEffortLevel(target.ReasoningEffort),
 		})
 	}
 }
@@ -194,6 +216,10 @@ func buildAnthropicModel(ctx context.Context, target Target, httpClient *http.Cl
 		Model:      target.Model,
 		MaxTokens:  1024,
 		HTTPClient: httpClient,
+	}
+	if budget := anthropicThinkingBudget(target.ReasoningEffort); budget > 0 {
+		config.MaxTokens = budget + 1024
+		config.Thinking = &claude.Thinking{Enable: true, BudgetTokens: budget}
 	}
 	switch target.AuthType {
 	case model.AuthTypeXAPIKey:
@@ -220,18 +246,59 @@ func buildGeminiModel(ctx context.Context, target Target, httpClient *http.Clien
 	if err != nil {
 		return nil, err
 	}
-	return gemini.NewChatModel(ctx, &gemini.Config{
+	config := &gemini.Config{
 		Client: client,
 		Model:  target.Model,
-	})
+	}
+	if budget := geminiThinkingBudget(target.ReasoningEffort); budget > 0 {
+		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingBudget: &budget}
+	}
+	return gemini.NewChatModel(ctx, config)
 }
 
 func buildOllamaModel(_ context.Context, target Target, httpClient *http.Client) (einomodel.ToolCallingChatModel, error) {
-	return ollama.NewChatModel(context.Background(), &ollama.ChatModelConfig{
+	config := &ollama.ChatModelConfig{
 		BaseURL:    target.BaseURL,
 		Model:      target.Model,
 		HTTPClient: httpClient,
-	})
+	}
+	if target.ReasoningEffort != "" {
+		config.Thinking = &ollama.ThinkValue{Value: string(target.ReasoningEffort)}
+	}
+	return ollama.NewChatModel(context.Background(), config)
+}
+
+func deepseekThinkingType(effort model.ReasoningEffort) string {
+	if effort == model.ReasoningEffortLow {
+		return "disabled"
+	}
+	return "enabled"
+}
+
+func anthropicThinkingBudget(effort model.ReasoningEffort) int {
+	switch effort {
+	case model.ReasoningEffortLow:
+		return 1024
+	case model.ReasoningEffortMedium:
+		return 4096
+	case model.ReasoningEffortHigh:
+		return 8192
+	default:
+		return 0
+	}
+}
+
+func geminiThinkingBudget(effort model.ReasoningEffort) int32 {
+	switch effort {
+	case model.ReasoningEffortLow:
+		return 1024
+	case model.ReasoningEffortMedium:
+		return 4096
+	case model.ReasoningEffortHigh:
+		return 8192
+	default:
+		return 0
+	}
 }
 
 func validateAuth(format string, auth model.AuthType) error {

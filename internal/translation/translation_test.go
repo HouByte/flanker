@@ -27,6 +27,16 @@ func (r *fakeRepository) GetRun(context.Context, platform.ID) (agent.Run, error)
 	return agent.Run{}, platform.ErrNotFound
 }
 
+func (r *fakeRepository) ListRunsBySession(_ context.Context, sessionID platform.ID) ([]agent.Run, error) {
+	runs := make([]agent.Run, 0)
+	for _, run := range r.runs {
+		if run.SessionID != nil && *run.SessionID == sessionID {
+			runs = append(runs, run)
+		}
+	}
+	return runs, nil
+}
+
 func (r *fakeRepository) ClaimRun(context.Context, string, time.Time) (agent.Run, bool, error) {
 	return agent.Run{}, false, nil
 }

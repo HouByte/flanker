@@ -108,6 +108,48 @@ func (s *AgentStore) GetRun(ctx context.Context, runID platform.ID) (agent.Run, 
 	return run, nil
 }
 
+// ListRunsBySession returns every run linked to one session in creation order.
+func (s *AgentStore) ListRunsBySession(ctx context.Context, sessionID platform.ID) ([]agent.Run, error) {
+	if s == nil || s.db == nil {
+		return nil, platform.NewValidation("agent_store", "unconfigured", "database is required")
+	}
+	if !sessionID.Valid() {
+		return nil, platform.NewValidation("session_id", "invalid", "session ID must be a canonical ULID")
+	}
+	runs := []agent.Run{}
+	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(
+			ctx,
+			`SELECT `+agentRunColumns+`
+			 FROM agent_runs a
+			 WHERE a.session_id = ?
+			 ORDER BY a.created_at_ms ASC, a.id ASC`,
+			sessionID.String(),
+		)
+		if err != nil {
+			return fault.Wrap(err, "query agent runs by session")
+		}
+		defer func() {
+			_ = rows.Close()
+		}()
+		for rows.Next() {
+			run, err := scanAgentRun(rows)
+			if err != nil {
+				return fault.Wrap(err, "scan agent run by session")
+			}
+			runs = append(runs, run)
+		}
+		if err := rows.Err(); err != nil {
+			return fault.Wrap(err, "iterate agent runs by session")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
 // ClaimRun takes the oldest queued run and marks it running.
 func (s *AgentStore) ClaimRun(ctx context.Context, claimToken string, now time.Time) (agent.Run, bool, error) {
 	if s == nil || s.db == nil {
