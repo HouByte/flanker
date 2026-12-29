@@ -24,6 +24,8 @@ $artifact = Join-Path $repoRoot "dist/flanker-${version}-windows-amd64.msi"
 $icon = Join-Path $repoRoot 'build/windows/icon.ico'
 $wixSource = Join-Path $repoRoot 'build/windows/flanker.wxs'
 $manifest = Join-Path $repoRoot 'release/product.yaml'
+$mindctxVersion = '0.2.2'
+$mindctxSha256 = '843f557c0024cf825de95fe041ac664f6f144efb38e786a350f1f5667cc6dc30'
 
 & go run github.com/wailsapp/wails/v2/cmd/wails@v2.17.4 build -clean -trimpath -ldflags "-s -w -buildid= -X github.com/HouByte/flanker/internal/buildinfo.Version=$version" -platform windows/amd64 -webview2 embed -o flanker.exe
 if ($LASTEXITCODE -ne 0) {
@@ -33,8 +35,34 @@ if (-not (Test-Path -LiteralPath $app -PathType Leaf)) {
     throw "Windows executable was not produced: $app"
 }
 
+if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    throw 'LOCALAPPDATA is required to cache mindctx'
+}
+$mindctxCacheDir = Join-Path $env:LOCALAPPDATA "Flanker\cache\mindctx-v$mindctxVersion"
+$mindctxPath = Join-Path $mindctxCacheDir 'mindctx.exe'
+$mindctxVersionPath = Join-Path $mindctxCacheDir 'VERSION'
+New-Item -ItemType Directory -Force -Path $mindctxCacheDir | Out-Null
+$mindctxDownloaded = $false
+if (Test-Path -LiteralPath $mindctxPath -PathType Leaf) {
+    $mindctxDownloaded = ((Get-FileHash -LiteralPath $mindctxPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $mindctxSha256)
+}
+if (-not $mindctxDownloaded) {
+    $downloadPath = "$mindctxPath.download"
+    Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/HouByte/mindctx/releases/download/v$mindctxVersion/mindctx-x86_64-pc-windows-msvc.exe" -OutFile $downloadPath
+    $actualMindctxSha256 = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualMindctxSha256 -ne $mindctxSha256) {
+        Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+        throw "mindctx checksum mismatch: got $actualMindctxSha256, want $mindctxSha256"
+    }
+    Move-Item -LiteralPath $downloadPath -Destination $mindctxPath -Force
+}
+Set-Content -LiteralPath $mindctxVersionPath -Value $mindctxVersion -Encoding ASCII
+
 if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PATH) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
     & (Join-Path $repoRoot 'scripts/sign-windows.ps1') -Path $app
+    & (Join-Path $repoRoot 'scripts/sign-windows.ps1') -Path $mindctxPath
 }
 
 if (-not [string]::IsNullOrWhiteSpace($env:FLANKER_WORK_DIR)) {
@@ -76,7 +104,7 @@ New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $artifact) | Out-Null
 Remove-Item -LiteralPath $artifact -Force -ErrorAction SilentlyContinue
 try {
-    & $candle -nologo -arch x64 -ext WixUtilExtension "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-dManifestPath=$manifest" -out $wixObj $wixSource
+    & $candle -nologo -arch x64 -ext WixUtilExtension "-dVersion=$msiVersion" "-dAppPath=$app" "-dIconPath=$icon" "-dManifestPath=$manifest" "-dMindctxPath=$mindctxPath" "-dMindctxVersionPath=$mindctxVersionPath" -out $wixObj $wixSource
     if ($LASTEXITCODE -ne 0) {
         throw "candle failed with exit code $LASTEXITCODE"
     }
