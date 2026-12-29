@@ -36,7 +36,7 @@ export const SLOT_HINTS: Record<ModelSlotKey, string> = {
   translation: "翻译 Agent 使用的模型，未设置时跟随默认助手。",
 };
 
-export const SLOT_ORDER: ModelSlotKey[] = ["assistant", "quick", "complex", "translation"];
+export const SLOT_ORDER: ModelSlotKey[] = ["translation"];
 
 export function formatLabel(format: string | null | undefined): string {
   if (!format) {
