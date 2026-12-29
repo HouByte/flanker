@@ -1,4 +1,5 @@
 const app = document.getElementById("app");
+const compositionEnterGuardMs = 100;
 
 const state = {
   mode: "boot",
@@ -8,6 +9,8 @@ const state = {
   activeSessionId: null,
   detail: null,
   draft: "",
+  composing: false,
+  compositionEndedAt: 0,
   sending: false,
   error: "",
   eventSource: null,
@@ -612,11 +615,20 @@ function renderComposer() {
       const note = document.getElementById("composer-note");
       if (note) note.textContent = composerNote();
     },
+    onCompositionstart: () => {
+      state.composing = true;
+      state.compositionEndedAt = 0;
+    },
+    onCompositionend: () => {
+      state.composing = false;
+      state.compositionEndedAt = Date.now();
+    },
     onKeydown: (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        sendMessage();
-      }
+      if (event.key !== "Enter" || event.shiftKey) return;
+      const recentCompositionEnd = Date.now() - state.compositionEndedAt < compositionEnterGuardMs;
+      if (state.composing || event.isComposing || event.keyCode === 229 || recentCompositionEnd) return;
+      event.preventDefault();
+      sendMessage();
     },
   });
   textarea.value = state.draft;
