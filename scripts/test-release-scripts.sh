@@ -119,10 +119,14 @@ grep -Fq "failed closed" "$TMP_ROOT/secret.out"
 # macOS DMG packaging must give hdiutil an explicitly sized compressed image.
 DMG_REPO="$TMP_ROOT/dmg-repo"
 DMG_BIN="$TMP_ROOT/dmg-bin"
-mkdir -p "$DMG_REPO/scripts" "$DMG_REPO/release" "$DMG_BIN"
+DMG_CACHE="$TMP_ROOT/dmg-cache"
+MINDCTX_CACHE="$DMG_CACHE/flanker/mindctx-v0.2.2"
+mkdir -p "$DMG_REPO/scripts" "$DMG_REPO/release" "$DMG_BIN" "$MINDCTX_CACHE"
 cp "$ROOT/scripts/package-macos-dmg.sh" "$DMG_REPO/scripts/package-macos-dmg.sh"
 chmod +x "$DMG_REPO/scripts/package-macos-dmg.sh"
 printf 'product: {}\n' > "$DMG_REPO/release/product.yaml"
+printf 'arm64' > "$MINDCTX_CACHE/mindctx-aarch64-apple-darwin"
+printf 'x86_64' > "$MINDCTX_CACHE/mindctx-x86_64-apple-darwin"
 
 cat > "$DMG_BIN/go" <<'SCRIPT'
 #!/bin/sh
@@ -140,9 +144,38 @@ out=""
 for arg in "$@"; do out="$arg"; done
 printf 'dmg' > "$out"
 SCRIPT
-chmod +x "$DMG_BIN/go" "$DMG_BIN/codesign" "$DMG_BIN/hdiutil"
+cat > "$DMG_BIN/lipo" <<'SCRIPT'
+#!/bin/sh
+out=""
+previous=""
+for arg in "$@"; do
+  if [ "$previous" = "-output" ]; then out="$arg"; fi
+  previous="$arg"
+done
+printf 'universal' > "$out"
+SCRIPT
+cat > "$DMG_BIN/shasum" <<'SCRIPT'
+#!/bin/sh
+file=""
+for arg in "$@"; do file="$arg"; done
+case "$file" in
+  *mindctx-aarch64-apple-darwin*)
+    hash="3d903f36a44be1b5e56fe0cf26e54ea5cc1294f3c83fbfb139ddbc6986146423"
+    ;;
+  *mindctx-x86_64-apple-darwin*)
+    hash="884064ceb2d1bee10db575b266dc80dd3f3efc0155af04c2e79d83f32de5b5b3"
+    ;;
+  *)
+    echo "unexpected shasum input: $file" >&2
+    exit 1
+    ;;
+esac
+printf '%s  %s\n' "$hash" "$file"
+SCRIPT
+chmod +x "$DMG_BIN/go" "$DMG_BIN/codesign" "$DMG_BIN/hdiutil" "$DMG_BIN/lipo" "$DMG_BIN/shasum"
 
 PATH="$DMG_BIN:$PATH" \
+  XDG_CACHE_HOME="$DMG_CACHE" \
   HIDIUTIL_ARGS="$TMP_ROOT/hdiutil.args" \
   FLANKER_VERSION=1.2.3 \
   APPLE_CERTIFICATE= \
