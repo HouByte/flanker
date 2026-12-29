@@ -248,15 +248,15 @@ function createClient(options: FakeClientOptions = {}) {
 }
 
 describe("ModelsSettingsView", () => {
-  it("shows the usage slots and the empty connection state", async () => {
+  it("shows only the translation usage slot and the empty connection state", async () => {
     const { client } = createClient();
     render(<ModelsSettingsView client={client} notify={() => {}} />);
 
     expect(await screen.findByText("模型用途")).toBeInTheDocument();
-    expect(screen.getByText("默认助手")).toBeInTheDocument();
-    expect(screen.getByText("快速任务")).toBeInTheDocument();
-    expect(screen.getByText("复杂任务")).toBeInTheDocument();
     expect(screen.getByText("翻译")).toBeInTheDocument();
+    expect(screen.queryByText("默认助手")).not.toBeInTheDocument();
+    expect(screen.queryByText("快速任务")).not.toBeInTheDocument();
+    expect(screen.queryByText("复杂任务")).not.toBeInTheDocument();
     expect(screen.getByText("模型提供方连接")).toBeInTheDocument();
     expect(screen.getByText(/还没有模型提供方/)).toBeInTheDocument();
     expect(screen.queryAllByText("未验证").length).toBe(0);
@@ -316,10 +316,10 @@ describe("ModelsSettingsView", () => {
     });
     render(<ModelsSettingsView client={client} notify={() => {}} />);
 
-    const slotRow = (await screen.findByText("默认助手")).closest(".model-slot-row");
+    const slotRow = (await screen.findByText("翻译")).closest(".model-slot-row");
     expect(slotRow).not.toBeNull();
     fireEvent.click(within(slotRow as HTMLElement).getByRole("button"));
-    expect(await screen.findByRole("dialog", { name: /选择默认助手模型/ })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: /选择翻译模型/ })).toBeInTheDocument();
     const option = (await screen.findByText("Kimi K3.2")).closest("label");
     expect(option).not.toBeNull();
     expect(within(option as HTMLElement).getByText("文本")).toBeInTheDocument();
@@ -332,7 +332,7 @@ describe("ModelsSettingsView", () => {
 
     await waitFor(() => {
       expect(setModelSlot).toHaveBeenCalledWith({
-        slot_key: "assistant",
+        slot_key: "translation",
         connection_id: "connection_1",
         model_binding_id: "binding_1",
       });
@@ -346,8 +346,8 @@ describe("ModelsSettingsView", () => {
         bindings: [binding()],
         slots: [
           {
-            slot_key: "assistant",
-            label: "默认助手",
+            slot_key: "translation",
+            label: "翻译",
             connection_id: "connection_1",
             model_binding_id: "binding_1",
             display_name: "Kimi K3.2",
@@ -406,7 +406,7 @@ describe("ModelsSettingsView", () => {
     });
     render(<ModelsSettingsView client={client} notify={() => {}} />);
 
-    const slotRow = (await screen.findByText("默认助手")).closest(".model-slot-row");
+    const slotRow = (await screen.findByText("翻译")).closest(".model-slot-row");
     expect(slotRow).not.toBeNull();
     fireEvent.click(within(slotRow as HTMLElement).getByRole("button"));
     const option = (await screen.findByText("Kimi K3.2")).closest("label");
