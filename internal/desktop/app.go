@@ -113,6 +113,18 @@ func (a *App) Info() AppInfo {
 	return AppInfo{Name: appDisplayName(), Version: buildinfo.Version}
 }
 
+// SelectDirectory opens the native directory picker and returns an empty string when cancelled.
+func (a *App) SelectDirectory(title string) (string, error) {
+	if a == nil {
+		return "", errors.New("desktop shell is unavailable")
+	}
+	selected, err := runtime.OpenDirectoryDialog(a.baseContext(), runtime.OpenDialogOptions{Title: title})
+	if err != nil {
+		return "", err
+	}
+	return selected, nil
+}
+
 // UpdateStatus returns the current update presentation state and last consumed result.
 func (a *App) UpdateStatus() updater.Snapshot {
 	if a == nil || a.updates == nil {

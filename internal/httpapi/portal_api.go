@@ -27,6 +27,7 @@ type portalPathKind uint8
 
 const (
 	portalPathAgents portalPathKind = iota + 1
+	portalPathSettings
 	portalPathAgent
 	portalPathAgentSessions
 	portalPathSessions
@@ -62,6 +63,8 @@ func parsePortalAPIPath(path string) (portalPath, bool) {
 	switch {
 	case len(parts) == 1 && parts[0] == "agents":
 		return portalPath{kind: portalPathAgents}, true
+	case len(parts) == 1 && parts[0] == "settings":
+		return portalPath{kind: portalPathSettings}, true
 	case len(parts) == 1 && parts[0] == "sessions":
 		return portalPath{kind: portalPathSessions}, true
 	case len(parts) == 2 && parts[0] == "agents":
@@ -81,7 +84,7 @@ func parsePortalAPIPath(path string) (portalPath, bool) {
 
 func allowedPortalMethods(kind portalPathKind) []string {
 	switch kind {
-	case portalPathAgents, portalPathAgent, portalPathSessions, portalPathSession, portalPathSessionEvents:
+	case portalPathAgents, portalPathSettings, portalPathAgent, portalPathSessions, portalPathSession, portalPathSessionEvents:
 		return []string{http.MethodGet}
 	case portalPathAgentSessions, portalPathSessionMessages:
 		return []string{http.MethodPost}
@@ -123,6 +126,8 @@ func (s *Server) servePortalAPI(w http.ResponseWriter, r *http.Request, requestI
 	switch path.kind {
 	case portalPathAgents:
 		s.handlePortalAgents(route)
+	case portalPathSettings:
+		s.handlePortalSettings(route)
 	case portalPathAgent:
 		s.handlePortalAgent(route, path.slug)
 	case portalPathAgentSessions:
@@ -168,6 +173,27 @@ func (s *Server) invokePortal(
 		Capability:     capabilityName,
 		Input:          input,
 		IdempotencyKey: idempotencyKey,
+	})
+}
+
+func (s *Server) handlePortalSettings(route routeContext) {
+	if _, err := parseQuery(route.req, nil); err != nil {
+		writeRequestError(route.resp, route.req, route.requestID, err)
+		return
+	}
+	response := s.invokePortal(route.req.Context(), route.requestID, capability.ScopePortalRead,
+		portal.CapabilitySettingsGet, mapInput(nil), "")
+	if response.Error != nil {
+		writeGatewayProblem(route.resp, route.req, route.requestID, response.Error)
+		return
+	}
+	var settings portal.PortalSettingsDTO
+	if err := json.Unmarshal(response.Data, &settings); err != nil {
+		s.writeInternal(route)
+		return
+	}
+	writeJSON(route.resp, http.StatusOK, route.requestID, portal.PublicPortalSettingsDTO{
+		PortalName: settings.PortalName,
 	})
 }
 

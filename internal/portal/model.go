@@ -33,6 +33,8 @@ const (
 	VisibilityLocal = "local"
 	// SessionStatusActive marks a usable visitor session.
 	SessionStatusActive = "active"
+	// DefaultPortalName is the neutral display name used before an administrator customizes it.
+	DefaultPortalName = "Agent 门户"
 
 	// MaxPromptLines is the hard line budget for a publication rule prompt.
 	MaxPromptLines = 21
@@ -176,6 +178,78 @@ type MessageResultDTO struct {
 	Session SessionDetailDTO `json:"session"`
 }
 
+// QuestionSummaryDTO is the management summary of one Portal conversation.
+type QuestionSummaryDTO struct {
+	ID            string  `json:"id"`
+	PublicationID *string `json:"publication_id"`
+	AgentSlug     string  `json:"agent_slug"`
+	AgentName     string  `json:"agent_name"`
+	VisitorIP     *string `json:"visitor_ip"`
+	Question      string  `json:"question"`
+	LatestRunID   string  `json:"latest_run_id"`
+	Status        string  `json:"status"`
+	QuestionCount int     `json:"question_count"`
+	AskedAtMs     int64   `json:"asked_at_ms"`
+	CreatedAtMs   int64   `json:"created_at_ms"`
+	UpdatedAtMs   int64   `json:"updated_at_ms"`
+}
+
+// QuestionPageDTO is a cursor-paginated management list of Portal conversations.
+type QuestionPageDTO struct {
+	Items      []QuestionSummaryDTO `json:"items"`
+	NextCursor *string              `json:"next_cursor"`
+	HasMore    bool                 `json:"has_more"`
+}
+
+// QuestionStepDTO is one safe-to-display step from a Portal run.
+type QuestionStepDTO struct {
+	RunID       string  `json:"run_id"`
+	SequenceNo  int     `json:"sequence_no"`
+	Kind        string  `json:"kind"`
+	Label       string  `json:"label"`
+	Content     string  `json:"content"`
+	ErrorCode   *string `json:"error_code"`
+	CreatedAtMs int64   `json:"created_at_ms"`
+}
+
+// QuestionDetailDTO is the full read-only replay of one Portal conversation.
+type QuestionDetailDTO struct {
+	QuestionSummaryDTO
+	Messages []PortalMessageDTO `json:"messages"`
+	Steps    []QuestionStepDTO  `json:"steps"`
+}
+
+// PortalSettings is the singleton site-level Portal configuration.
+type PortalSettings struct {
+	PortalName string
+	Revision   platform.Revision
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// PortalSettingsDTO is the management representation of the site-level Portal settings.
+type PortalSettingsDTO struct {
+	PortalName  string            `json:"portal_name"`
+	Revision    platform.Revision `json:"revision"`
+	CreatedAtMs int64             `json:"created_at_ms"`
+	UpdatedAtMs int64             `json:"updated_at_ms"`
+}
+
+// PublicPortalSettingsDTO exposes only visitor-visible Portal settings.
+type PublicPortalSettingsDTO struct {
+	PortalName string `json:"portal_name"`
+}
+
+// ToPortalSettingsDTO converts singleton settings into the management representation.
+func ToPortalSettingsDTO(item PortalSettings) PortalSettingsDTO {
+	return PortalSettingsDTO{
+		PortalName:  item.PortalName,
+		Revision:    item.Revision,
+		CreatedAtMs: platform.UnixMillis(item.CreatedAt),
+		UpdatedAtMs: platform.UnixMillis(item.UpdatedAt),
+	}
+}
+
 // DeletePublicationDTO reports one soft-deleted publication.
 type DeletePublicationDTO struct {
 	ID       string            `json:"id"`
@@ -259,15 +333,13 @@ func ValidateSlug(raw string) error {
 	return nil
 }
 
-// NormalizePrompt applies CRLF normalization, enforces the line budget, and returns its digest.
+// NormalizePrompt normalizes the optional user rule prompt and returns its digest.
 func NormalizePrompt(raw string) (string, string, error) {
 	prompt := strings.ReplaceAll(raw, "\r\n", "\n")
 	prompt = strings.ReplaceAll(prompt, "\r", "\n")
 	if strings.TrimSpace(prompt) == "" {
-		return "", "", platform.NewValidation("prompt", "required", "规则提示词不能为空")
-	}
-	lines := strings.Count(prompt, "\n") + 1
-	if lines > MaxPromptLines {
+		prompt = ""
+	} else if lines := strings.Count(prompt, "\n") + 1; lines > MaxPromptLines {
 		return "", "", platform.NewValidation("prompt", "too_many_lines", "规则提示词不能超过 21 行")
 	}
 	sum := sha256.Sum256([]byte(prompt))
@@ -370,6 +442,44 @@ func titleFromMessage(message string) string {
 		return string(runes[:79]) + "…"
 	}
 	return title
+}
+
+type questionCursor struct {
+	Version       int    `json:"v"`
+	UpdatedAtMs   int64  `json:"updated_at_ms"`
+	ID            string `json:"id"`
+	PublicationID string `json:"publication_id"`
+}
+
+func encodeQuestionCursor(item Session, publicationID string) (string, error) {
+	encoded, err := json.Marshal(questionCursor{
+		Version:       1,
+		UpdatedAtMs:   platform.UnixMillis(item.UpdatedAt),
+		ID:            item.ID.String(),
+		PublicationID: publicationID,
+	})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
+}
+
+func decodeQuestionCursor(raw, publicationID string) (questionCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return questionCursor{}, platform.NewInvalidCursor("question cursor is not valid base64url")
+	}
+	var cursor questionCursor
+	if err := json.Unmarshal(decoded, &cursor); err != nil || cursor.Version != 1 || cursor.UpdatedAtMs <= 0 {
+		return questionCursor{}, platform.NewInvalidCursor("question cursor payload is invalid")
+	}
+	if cursor.PublicationID != publicationID {
+		return questionCursor{}, platform.NewInvalidCursor("question cursor does not match the publication filter")
+	}
+	if _, err := platform.ParseID(cursor.ID); err != nil {
+		return questionCursor{}, platform.NewInvalidCursor("question cursor ID is invalid")
+	}
+	return cursor, nil
 }
 
 type publicationCursor struct {

@@ -740,6 +740,153 @@ export type ConnectionState =
   | { status: "reconnecting"; attempt: number }
   | { status: "offline"; error: WorkbenchError };
 
+export type PortalVisibility = "open" | "local";
+export type PortalReasoningEffort = "low" | "medium" | "high";
+export type PortalRunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
+
+export interface PortalSettings {
+  portal_name: string;
+  revision: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface UpdatePortalSettingsInput {
+  portal_name: string;
+  expected_revision: number;
+}
+
+export interface PortalQuickLink {
+  name: string;
+  url: string;
+}
+
+export interface PortalPublication {
+  id: string;
+  slug: string;
+  portal_name: string;
+  portal_desc: string;
+  prompt: string;
+  prompt_sha256: string;
+  knowledge_dirs: string[];
+  visibility: PortalVisibility;
+  model_binding_id: string;
+  reasoning_effort: PortalReasoningEffort;
+  quick_links: PortalQuickLink[];
+  status: "published";
+  revision: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface PortalPublicationPage {
+  items: PortalPublication[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export interface ListPortalPublicationsInput {
+  limit?: number;
+  cursor?: string;
+}
+
+export interface GetPortalPublicationInput {
+  publication_id: string;
+}
+
+export interface CreatePortalPublicationInput {
+  portal_name: string;
+  portal_desc: string;
+  slug: string;
+  prompt?: string;
+  visibility: PortalVisibility;
+  model_binding_id: string;
+  reasoning_effort: PortalReasoningEffort;
+  knowledge_dirs: string[];
+  quick_links: PortalQuickLink[];
+}
+
+export interface PatchPortalPublicationInput {
+  publication_id: string;
+  expected_revision: number;
+  portal_name?: string;
+  portal_desc?: string;
+  prompt?: string;
+  visibility?: PortalVisibility;
+  model_binding_id?: string;
+  reasoning_effort?: PortalReasoningEffort;
+  knowledge_dirs?: string[];
+  quick_links?: PortalQuickLink[];
+}
+
+export interface DeletePortalPublicationInput {
+  publication_id: string;
+  expected_revision: number;
+}
+
+export interface DeletePortalPublicationResult {
+  id: string;
+  deleted: boolean;
+  revision: number;
+}
+
+export interface PortalMessage {
+  id: string;
+  run_id: string;
+  role: "user" | "assistant";
+  content: string;
+  status: string;
+  error_code: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface PortalQuestionSummary {
+  id: string;
+  publication_id: string | null;
+  agent_slug: string;
+  agent_name: string;
+  visitor_ip: string | null;
+  question: string;
+  latest_run_id: string;
+  status: PortalRunStatus;
+  question_count: number;
+  asked_at_ms: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface PortalQuestionPage {
+  items: PortalQuestionSummary[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export interface PortalQuestionStep {
+  run_id: string;
+  sequence_no: number;
+  kind: "model_call" | "tool_call" | "tool_result" | "message";
+  label: string;
+  content: string;
+  error_code: string | null;
+  created_at_ms: number;
+}
+
+export interface PortalQuestionDetail extends PortalQuestionSummary {
+  messages: PortalMessage[];
+  steps: PortalQuestionStep[];
+}
+
+export interface ListPortalQuestionsInput {
+  publication_id?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface GetPortalQuestionInput {
+  question_id: string;
+}
+
 export interface WorkbenchClient {
   readonly connectionState: ConnectionState;
 
@@ -757,6 +904,7 @@ export interface WorkbenchClient {
   rotateFeatureKey(input: RotateFeatureKeyInput): Promise<SettingsCommandResult>;
   copyText(text: string): Promise<void>;
   openExternalURL(url: string): Promise<void>;
+  selectDirectory?(title: string): Promise<string | null>;
 
   subscribe(listener: (batch: EventBatch) => void): () => void;
   subscribeConnection(listener: (state: ConnectionState) => void): () => void;
@@ -824,4 +972,38 @@ export interface WorkbenchClient {
   ): Promise<LexiconLookupResult>;
   translate(input: TranslateInput, options: IdempotentRequestOptions): Promise<AgentRun>;
   getAgentRun(input: AgentRunIDInput, options?: RequestOptions): Promise<AgentRun>;
+
+  portalSettings(options?: RequestOptions): Promise<PortalSettings>;
+  updatePortalSettings(
+    input: UpdatePortalSettingsInput,
+    options?: RequestOptions,
+  ): Promise<PortalSettings>;
+  listPortalPublications(
+    input?: ListPortalPublicationsInput,
+    options?: RequestOptions,
+  ): Promise<PortalPublicationPage>;
+  getPortalPublication(
+    input: GetPortalPublicationInput,
+    options?: RequestOptions,
+  ): Promise<PortalPublication>;
+  createPortalPublication(
+    input: CreatePortalPublicationInput,
+    options: IdempotentRequestOptions,
+  ): Promise<PortalPublication>;
+  updatePortalPublication(
+    input: PatchPortalPublicationInput,
+    options?: RequestOptions,
+  ): Promise<PortalPublication>;
+  deletePortalPublication(
+    input: DeletePortalPublicationInput,
+    options?: RequestOptions,
+  ): Promise<DeletePortalPublicationResult>;
+  listPortalQuestions(
+    input?: ListPortalQuestionsInput,
+    options?: RequestOptions,
+  ): Promise<PortalQuestionPage>;
+  getPortalQuestion(
+    input: GetPortalQuestionInput,
+    options?: RequestOptions,
+  ): Promise<PortalQuestionDetail>;
 }

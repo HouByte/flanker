@@ -214,6 +214,16 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 		_ = db.Close()
 		return nil, fault.Wrap(err, "build explore agent definition")
 	}
+	portalBundle, ok := promptRegistry.ActiveBundle(portal.RuntimeAgentKey)
+	if !ok {
+		_ = db.Close()
+		return nil, errors.New("the portal prompt bundle is missing")
+	}
+	portalDefinition, err := portal.RuntimeDefinition(portalBundle)
+	if err != nil {
+		_ = db.Close()
+		return nil, fault.Wrap(err, "build portal agent definition")
+	}
 	mindctxBinary, err := explore.ResolveMindctxBinary(os.Getenv(explore.MindctxBinaryEnv))
 	if err != nil {
 		options.Logger.Warn("mindctx is unavailable; explore will return a tool error", "error", err)
@@ -225,7 +235,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	)
 	modelRuntimeResolver := runtime.NewProviderModelResolver(modelProvider)
 	exploreRunner := explore.NewRuntimeRunner(modelRuntimeResolver, mindctxSource, exploreDefinition, options.Logger)
-	agentRegistry, err := agent.NewRegistry(translationDefinition, portal.RuntimeDefinition())
+	agentRegistry, err := agent.NewRegistry(translationDefinition, portalDefinition)
 	if err != nil {
 		_ = db.Close()
 		return nil, fault.Wrap(err, "build agent registry")
@@ -233,7 +243,7 @@ func Open(ctx context.Context, cfg config.Config, options Options) (*Core, error
 	agentStore := sqlite.NewAgentStore(db, options.IDs)
 	agentService := agent.NewService(agentStore, agentRegistry, options.IDs, options.Clock)
 	portalStore := sqlite.NewPortalStore(db)
-	portalService := portal.NewService(portalStore, agentService, portal.NewRateLimiter(options.Clock), options.IDs, options.Clock)
+	portalService := portal.NewService(portalStore, agentService, portal.NewRateLimiter(options.Clock), options.IDs, options.Clock, promptRegistry)
 	lexicon, err := translation.DefaultLexicon()
 	if err != nil {
 		_ = db.Close()

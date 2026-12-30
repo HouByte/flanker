@@ -76,6 +76,14 @@ export const SETTINGS_CATEGORIES = [
     available: true,
   },
   {
+    id: "portal",
+    label: "Portal",
+    group: "能力",
+    icon: "globe",
+    description: "发布 Agent、门户链接与外部提问",
+    available: true,
+  },
+  {
     id: "skills",
     label: "技能与工具",
     group: "能力",

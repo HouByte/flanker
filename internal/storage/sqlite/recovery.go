@@ -34,6 +34,7 @@ var requiredSchemaTables = []string{
 	"model_usage_records",
 	"sessions",
 	"agent_publications",
+	"portal_settings",
 	"agent_runs",
 	"agent_run_steps",
 }
@@ -72,6 +73,7 @@ var requiredSchemaColumns = []requiredColumnSet{
 	{table: "agent_run_steps", columns: []string{"id", "run_id", "sequence_no", "kind", "payload_json", "created_at_ms"}},
 	{table: "sessions", columns: []string{"id", "channel", "title", "publication_id", "visitor_key", "visitor_ip", "status", "revision", "created_at_ms", "updated_at_ms", "deleted_at_ms"}},
 	{table: "agent_publications", columns: []string{"id", "slug", "portal_name", "portal_desc", "prompt_text", "prompt_sha256", "knowledge_dirs_json", "visibility", "model_binding_id", "reasoning_effort", "quick_links_json", "status", "revision", "created_at_ms", "updated_at_ms", "deleted_at_ms"}},
+	{table: "portal_settings", columns: []string{"id", "portal_name", "revision", "created_at_ms", "updated_at_ms"}},
 }
 
 var requiredSchemaIndexes = []string{

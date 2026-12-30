@@ -83,7 +83,8 @@ button { border: 0; }
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(22px) saturate(160%);
 }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 650; letter-spacing: 0.01em; }
+.brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; font-weight: 650; letter-spacing: 0.01em; }
+.brand > span:last-child { max-width: min(60vw, 520px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand-mark {
   width: 24px;
   height: 24px;

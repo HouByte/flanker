@@ -20,4 +20,7 @@ type Repository interface {
 	GetSession(ctx context.Context, sessionID platform.ID, includeDeleted bool) (Session, error)
 	UpdateSessionActivity(ctx context.Context, sessionID platform.ID, title string, now time.Time) (Session, error)
 	ListSessionsByVisitor(ctx context.Context, visitorKey string) ([]Session, error)
+	ListPortalSessions(ctx context.Context, publicationID *platform.ID) ([]Session, error)
+	GetPortalSettings(ctx context.Context) (PortalSettings, error)
+	UpdatePortalSettings(ctx context.Context, expectedRevision platform.Revision, settings PortalSettings) (PortalSettings, error)
 }
