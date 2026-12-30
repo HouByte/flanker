@@ -1,0 +1,19 @@
+{
+  "key": "portal",
+  "description": "Answer external visitors on a published Portal page with built-in default rules and optional user rules.",
+  "active_version": 1,
+  "versions": [
+    {
+      "version": 1,
+      "system_prompt": "v1/system.md",
+      "output_schema": "v1/output.schema.json",
+      "prompt_sha256": "a697c78ecc2ec83db02cd22bba36ea9e2b6b8b331f17a4f2cd24502c986c812a",
+      "model": {
+        "slot": "assistant"
+      },
+      "tools": [],
+      "max_iterations": 6,
+      "timeout_ms": 120000
+    }
+  ]
+}

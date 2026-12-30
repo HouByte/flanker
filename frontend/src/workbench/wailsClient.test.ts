@@ -303,6 +303,120 @@ describe("WailsWorkbenchClient", () => {
     expect(harness.requests.some((item) => item.capability === "system.events.sync")).toBe(false);
   });
 
+  it("forwards Portal management capabilities and native directory selection", async () => {
+    const portalPublication = {
+      id: "pub_1",
+      slug: "qa",
+      portal_name: "产品答疑",
+      portal_desc: "回答产品问题",
+      prompt: "回答用中文",
+      prompt_sha256: "a".repeat(64),
+      knowledge_dirs: [],
+      visibility: "open",
+      model_binding_id: "binding_1",
+      reasoning_effort: "medium",
+      quick_links: [],
+      status: "published",
+      revision: 1,
+      created_at_ms: 1,
+      updated_at_ms: 1,
+    };
+    const harness = createHarness((request) => {
+      if (request.capability === "session.get") {
+        return envelope(request.request_id, session);
+      }
+      if (request.capability === "portal.publication.list") {
+        return envelope(request.request_id, {
+          items: [portalPublication],
+          next_cursor: null,
+          has_more: false,
+        });
+      }
+      if (request.capability === "portal.publication.create") {
+        return envelope(request.request_id, portalPublication);
+      }
+      if (request.capability === "portal.question.list") {
+        return envelope(request.request_id, {
+          items: [],
+          next_cursor: null,
+          has_more: false,
+        });
+      }
+      if (request.capability === "portal.settings.get") {
+        return envelope(request.request_id, {
+          portal_name: "Agent 门户",
+          revision: 1,
+          created_at_ms: 1,
+          updated_at_ms: 1,
+        });
+      }
+      if (request.capability === "portal.settings.patch") {
+        return envelope(request.request_id, {
+          portal_name: "内部知识门户",
+          revision: 2,
+          created_at_ms: 1,
+          updated_at_ms: 2,
+        });
+      }
+      return envelope(request.request_id, {});
+    });
+    const selectDirectory = vi.fn(async () => "/projects/flanker");
+    const client = new WailsWorkbenchClient({
+      bridge: { ...harness.bridge, selectDirectory },
+      retryDelayMs: 0,
+    });
+
+    await client.session();
+    expect((await client.listPortalPublications({ limit: 20 })).items).toHaveLength(1);
+    await client.createPortalPublication(
+      {
+        portal_name: "产品答疑",
+        portal_desc: "回答产品问题",
+        slug: "qa",
+        prompt: "回答用中文",
+        visibility: "open",
+        model_binding_id: "binding_1",
+        reasoning_effort: "medium",
+        knowledge_dirs: [],
+        quick_links: [],
+      },
+      { idempotencyKey: "idem-portal-create" },
+    );
+    await client.listPortalQuestions({ limit: 50 });
+    expect((await client.portalSettings()).portal_name).toBe("Agent 门户");
+    await client.updatePortalSettings(
+      { portal_name: "内部知识门户", expected_revision: 1 },
+      { idempotencyKey: "idem-portal-settings" },
+    );
+    expect(await client.selectDirectory?.("选择项目目录")).toBe("/projects/flanker");
+
+    const listRequest = harness.requests.find(
+      (request) => request.capability === "portal.publication.list",
+    );
+    expect(listRequest?.input).toEqual({ limit: 20 });
+    const createRequest = harness.requests.find(
+      (request) => request.capability === "portal.publication.create",
+    );
+    expect(createRequest?.idempotency_key).toBe("idem-portal-create");
+    expect(createRequest?.input).toMatchObject({
+      portal_name: "产品答疑",
+      slug: "qa",
+    });
+    const questionRequest = harness.requests.find(
+      (request) => request.capability === "portal.question.list",
+    );
+    expect(questionRequest?.input).toEqual({ limit: 50 });
+    const settingsPatch = harness.requests.find(
+      (request) => request.capability === "portal.settings.patch",
+    );
+    expect(settingsPatch?.input).toEqual({
+      portal_name: "内部知识门户",
+      expected_revision: 1,
+    });
+    expect(settingsPatch?.idempotency_key).toBe("idem-portal-settings");
+    expect(selectDirectory).toHaveBeenCalledWith("选择项目目录");
+  });
+
   it("maps gateway error envelopes to typed errors and safe toast messages", async () => {
     const harness = createHarness((request) => {
       if (request.capability === "session.get") {

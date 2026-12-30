@@ -17,3 +17,4 @@ Rules:
 - `manifest.json` records the SHA-256 digest of each `system.md`. The registry refuses to start when
   a file is missing, the digest does not match, or the output schema is not a valid JSON object.
 - Assets are embedded into the binary and cannot be modified at runtime.
+- A built-in prompt may be a template rendered by its domain runtime, for example the Portal prompt. The template stays immutable here; each run records the rendered prompt and digest in its execution snapshot.

@@ -26,6 +26,8 @@ const sessionColumns = `
 	s.visitor_key, s.visitor_ip, s.status, s.revision,
 	s.created_at_ms, s.updated_at_ms, s.deleted_at_ms`
 
+const portalSettingsRowID = "portal"
+
 // PortalStore persists published Portal agents and visitor sessions.
 type PortalStore struct {
 	db *DB
@@ -457,6 +459,141 @@ func (s *PortalStore) ListSessionsByVisitor(ctx context.Context, visitorKey stri
 		return nil, err
 	}
 	return items, nil
+}
+
+// ListPortalSessions returns Portal conversations in recent activity order.
+func (s *PortalStore) ListPortalSessions(
+	ctx context.Context,
+	publicationID *platform.ID,
+) ([]portal.Session, error) {
+	if s == nil || s.db == nil {
+		return nil, platform.NewValidation("portal_store", "unconfigured", "database is required")
+	}
+	items := []portal.Session{}
+	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
+		query := `SELECT ` + sessionColumns + `
+			FROM sessions s
+			LEFT JOIN agent_publications p ON p.id = s.publication_id
+			WHERE s.channel = ? AND s.deleted_at_ms IS NULL`
+		args := []any{portal.ChannelPortal}
+		if publicationID != nil {
+			query += ` AND s.publication_id = ?`
+			args = append(args, publicationID.String())
+		}
+		query += ` ORDER BY s.updated_at_ms DESC, s.id DESC`
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fault.Wrap(err, "query portal sessions")
+		}
+		defer func() {
+			_ = rows.Close()
+		}()
+		for rows.Next() {
+			item, err := scanSession(rows)
+			if err != nil {
+				return fault.Wrap(err, "scan portal session")
+			}
+			items = append(items, item)
+		}
+		if err := rows.Err(); err != nil {
+			return fault.Wrap(err, "iterate portal sessions")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// GetPortalSettings returns the singleton site-level Portal configuration.
+func (s *PortalStore) GetPortalSettings(ctx context.Context) (portal.PortalSettings, error) {
+	if s == nil || s.db == nil {
+		return portal.PortalSettings{}, platform.NewValidation("portal_store", "unconfigured", "database is required")
+	}
+	var item portal.PortalSettings
+	err := s.db.ReadTx(ctx, func(tx *sql.Tx) error {
+		loaded, err := loadPortalSettingsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		item = loaded
+		return nil
+	})
+	if err != nil {
+		return portal.PortalSettings{}, err
+	}
+	return item, nil
+}
+
+// UpdatePortalSettings changes the singleton Portal name with optimistic locking.
+func (s *PortalStore) UpdatePortalSettings(
+	ctx context.Context,
+	expectedRevision platform.Revision,
+	item portal.PortalSettings,
+) (portal.PortalSettings, error) {
+	if s == nil || s.db == nil {
+		return portal.PortalSettings{}, platform.NewValidation("portal_store", "unconfigured", "database is required")
+	}
+	saved := portal.PortalSettings{}
+	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(
+			ctx,
+			`UPDATE portal_settings
+			 SET portal_name = ?, revision = ?, updated_at_ms = ?
+			 WHERE id = ? AND revision = ?`,
+			item.PortalName,
+			item.Revision,
+			platform.UnixMillis(item.UpdatedAt),
+			portalSettingsRowID,
+			expectedRevision,
+		)
+		if err != nil {
+			return fault.Wrap(err, "update portal settings")
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fault.Wrap(err, "count updated portal settings")
+		}
+		if affected == 0 {
+			current, err := loadPortalSettingsTx(ctx, tx)
+			if err != nil {
+				return err
+			}
+			return platform.NewRevisionConflict(expectedRevision, current.Revision)
+		}
+		saved = item
+		return nil
+	})
+	if err != nil {
+		return portal.PortalSettings{}, err
+	}
+	return saved, nil
+}
+
+func loadPortalSettingsTx(ctx context.Context, tx *sql.Tx) (portal.PortalSettings, error) {
+	var (
+		name                           string
+		revision, createdAt, updatedAt int64
+	)
+	err := tx.QueryRowContext(
+		ctx,
+		`SELECT portal_name, revision, created_at_ms, updated_at_ms
+		 FROM portal_settings WHERE id = ?`,
+		portalSettingsRowID,
+	).Scan(&name, &revision, &createdAt, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return portal.PortalSettings{}, platform.ErrNotFound
+	}
+	if err != nil {
+		return portal.PortalSettings{}, fault.Wrap(err, "load portal settings")
+	}
+	return portal.PortalSettings{
+		PortalName: name,
+		Revision:   platform.Revision(revision),
+		CreatedAt:  platform.TimeFromMillis(createdAt),
+		UpdatedAt:  platform.TimeFromMillis(updatedAt),
+	}, nil
 }
 
 func loadPublicationTx(

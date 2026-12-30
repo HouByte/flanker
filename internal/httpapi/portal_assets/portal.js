@@ -1,8 +1,10 @@
 const app = document.getElementById("app");
 const compositionEnterGuardMs = 100;
 
+const defaultPortalName = "Agent 门户";
 const state = {
   mode: "boot",
+  portalName: defaultPortalName,
   agents: [],
   agent: null,
   sessions: [],
@@ -14,7 +16,6 @@ const state = {
   sending: false,
   error: "",
   eventSource: null,
-  live: true,
   loadError: "",
   sessionError: "",
 };
@@ -158,10 +159,16 @@ async function loadDirectory() {
   state.loadError = "";
   render();
   try {
-    const data = await api("/flanker/portal/api/v1/agents");
+    const [data, settings] = await Promise.all([
+      api("/flanker/portal/api/v1/agents"),
+      api("/flanker/portal/api/v1/settings").catch(() => null),
+    ]);
+    if (settings?.portal_name) {
+      state.portalName = settings.portal_name;
+    }
     state.agents = data?.items || [];
     state.mode = "directory";
-    document.title = "Flanker 门户";
+    document.title = state.portalName;
   } catch (error) {
     state.mode = "unavailable";
     state.loadError = userError(error);
@@ -180,13 +187,17 @@ async function loadAgent(slug) {
   state.error = "";
   render();
   try {
-    const [agent, sessionPage] = await Promise.all([
+    const [agent, sessionPage, settings] = await Promise.all([
       api(`/flanker/portal/api/v1/agents/${encodeURIComponent(slug)}`),
       api("/flanker/portal/api/v1/sessions?limit=50").catch(() => ({ items: [] })),
+      api("/flanker/portal/api/v1/settings").catch(() => null),
     ]);
+    if (settings?.portal_name) {
+      state.portalName = settings.portal_name;
+    }
     state.agent = agent;
     state.sessions = (sessionPage?.items || []).filter((item) => item.agent_slug === slug);
-    document.title = `${agent.name} · Flanker 门户`;
+    document.title = `${agent.name} · ${state.portalName}`;
     state.mode = "agent";
     if (state.sessions.length > 0) {
       await selectSession(state.sessions[0].id, true);
@@ -253,7 +264,6 @@ function connectEvents(sessionId) {
     if (state.activeSessionId !== sessionId) return;
     try {
       const detail = JSON.parse(event.data);
-      state.live = true;
       state.detail = detail;
       upsertSessionSummary(detail);
       render();
@@ -262,14 +272,6 @@ function connectEvents(sessionId) {
       // Ignore malformed stream frames and let a reconnect resync the session.
     }
   });
-  source.onopen = () => {
-    state.live = true;
-    renderConnectionState();
-  };
-  source.onerror = () => {
-    state.live = false;
-    renderConnectionState();
-  };
 }
 
 function closeEvents() {
@@ -277,7 +279,6 @@ function closeEvents() {
     state.eventSource.close();
     state.eventSource = null;
   }
-  state.live = true;
 }
 
 function startNewSession() {
@@ -346,30 +347,6 @@ function runErrorMessage(message) {
     default:
       return "这次回答没有完成，请稍后重试。";
   }
-}
-
-function topbar(showStatus = false) {
-  return el("header", { class: "topbar" },
-    el("a", { class: "brand", href: "/portal/" },
-      el("span", { class: "brand-mark", "aria-hidden": "true" }),
-      el("span", { text: "Flanker" }),
-    ),
-    showStatus
-      ? el("div", { class: "topbar-note", id: "connection-state" },
-          el("span", { class: `status-dot ${state.live ? "" : "offline"}`, "aria-hidden": "true" }),
-          el("span", { text: state.live ? "已连接" : "正在重连…" }),
-        )
-      : null,
-  );
-}
-
-function renderConnectionState() {
-  const target = document.getElementById("connection-state");
-  if (!target) return;
-  target.replaceChildren(
-    el("span", { class: `status-dot ${state.live ? "" : "offline"}`, "aria-hidden": "true" }),
-    el("span", { text: state.live ? "已连接" : "正在重连…" }),
-  );
 }
 
 function render() {
@@ -446,16 +423,10 @@ function renderDirectory() {
         el("p", { text: "请稍后再来看看。" }),
       );
   return el("div", {},
-    topbar(false),
     el("main", { class: "directory" },
       el("section", { class: "hero" },
-        el("p", { class: "eyebrow", text: "Agent Portal" }),
-        el("h1", { text: "Flanker 门户" }),
+        el("h1", { text: state.portalName }),
         el("p", { text: "选择一个 Agent 提问。" }),
-        el("div", { class: "hero-meta" },
-          el("span", { class: "meta-chip" }, el("span", { class: "status-dot", "aria-hidden": "true" }), el("span", { text: `${state.agents.length} 个 Agent 可用` })),
-          el("span", { class: "meta-chip", text: "同一浏览器会保留我的提问" }),
-        ),
       ),
       body,
     ),
@@ -466,13 +437,11 @@ function renderAgent() {
   const agent = state.agent;
   const stream = renderChatStream();
   return el("div", { class: "portal-shell" },
-    topbar(true),
     el("div", { class: "portal-body" },
       renderSidebar(agent),
       el("main", { class: "chat-pane" },
         el("div", { class: "chat-head" },
           el("div", { class: "chat-head-title" },
-            el("span", { class: "status-dot", "aria-hidden": "true" }),
             el("span", { text: agent.name }),
           ),
         ),
@@ -687,7 +656,6 @@ function scrollToLatest() {
 
 function renderMissing() {
   return el("div", { class: "center-state" },
-    topbar(false),
     el("div", { class: "center-panel" },
       el("span", { class: "agent-avatar", "aria-hidden": "true", text: "?" }),
       el("h1", { text: "找不到这个页面" }),
@@ -701,11 +669,10 @@ function renderMissing() {
 
 function renderUnavailable() {
   return el("div", { class: "center-state" },
-    topbar(false),
     el("div", { class: "center-panel" },
       el("span", { class: "agent-avatar", "aria-hidden": "true", text: "!" }),
       el("h1", { text: "暂时无法连接" }),
-      el("p", { text: state.loadError || "暂时无法连接到 Flanker，请稍后重试。" }),
+      el("p", { text: state.loadError || "暂时无法连接，请稍后重试。" }),
       el("div", { class: "center-actions" },
         el("button", { class: "button primary", type: "button", onClick: () => route() }, el("span", { text: "重新加载" })),
         el("a", { class: "button", href: "/portal/" }, el("span", { text: "返回门户" })),

@@ -4,6 +4,7 @@ import {
   Info,
   Invoke,
   RestartForUpdate,
+  SelectDirectory,
   UpdateStatus,
 } from "../../wailsjs/go/desktop/App";
 import { BrowserOpenURL, ClipboardSetText, EventsOn } from "../../wailsjs/runtime/runtime";
@@ -34,18 +35,32 @@ import type {
   MergeTagsInput,
   MergeTagsResult,
   CreateModelConnectionInput,
+  CreatePortalPublicationInput,
+  DeletePortalPublicationInput,
+  DeletePortalPublicationResult,
+  GetPortalPublicationInput,
+  GetPortalQuestionInput,
+  ListPortalPublicationsInput,
+  ListPortalQuestionsInput,
   ModelBinding,
   ModelCatalog,
   ModelConnection,
   ModelProviderCatalogCache,
   ModelSettingsSnapshot,
   ModelSlot,
+  PatchPortalPublicationInput,
+  PortalPublication,
+  PortalPublicationPage,
+  PortalQuestionDetail,
+  PortalSettings,
+  PortalQuestionPage,
   RemoveModelConnectionInput,
   RemoveModelConnectionResult,
   SetModelSlotInput,
   SyncModelCatalogInput,
   UpdateModelConnectionInput,
   UpdateModelConnectionModelsInput,
+  UpdatePortalSettingsInput,
   RenameStatusLabelInput,
   RenameTagInput,
   ReorderTagsInput,
@@ -107,6 +122,7 @@ export interface WailsBridge {
   restartForUpdate?(): Promise<void> | void;
   copyText?(text: string): Promise<void> | void;
   openExternalURL?(url: string): Promise<void> | void;
+  selectDirectory?(title: string): Promise<string | null> | string | null;
 }
 
 export interface WailsClientOptions {
@@ -146,6 +162,10 @@ export const defaultWailsBridge: WailsBridge = {
   },
   async openExternalURL(url: string) {
     BrowserOpenURL(url);
+  },
+  async selectDirectory(title: string) {
+    const selected = await SelectDirectory(title);
+    return selected || null;
   },
 };
 
@@ -685,6 +705,94 @@ export class WailsWorkbenchClient implements WorkbenchClient {
       ...(options ?? {}),
       retryable: true,
     });
+  }
+
+  portalSettings(options?: RequestOptions): Promise<PortalSettings> {
+    return this.invokeCapability<PortalSettings>("portal.settings.get", {}, {
+      ...(options ?? {}),
+      retryable: true,
+    });
+  }
+
+  updatePortalSettings(
+    input: UpdatePortalSettingsInput,
+    options?: RequestOptions,
+  ): Promise<PortalSettings> {
+    return this.mutation("portal.settings.patch", input, options);
+  }
+
+  listPortalPublications(
+    input: ListPortalPublicationsInput = {},
+    options?: RequestOptions,
+  ): Promise<PortalPublicationPage> {
+    return this.invokeCapability<PortalPublicationPage>("portal.publication.list", input, {
+      ...(options ?? {}),
+      retryable: true,
+    });
+  }
+
+  getPortalPublication(
+    input: GetPortalPublicationInput,
+    options?: RequestOptions,
+  ): Promise<PortalPublication> {
+    return this.invokeCapability<PortalPublication>("portal.publication.get", input, {
+      ...(options ?? {}),
+      retryable: true,
+    });
+  }
+
+  createPortalPublication(
+    input: CreatePortalPublicationInput,
+    options: IdempotentRequestOptions,
+  ): Promise<PortalPublication> {
+    return this.invokeCapability<PortalPublication>("portal.publication.create", input, {
+      ...(options ?? {}),
+      retryable: true,
+      requiredIdempotencyKey: true,
+    });
+  }
+
+  updatePortalPublication(
+    input: PatchPortalPublicationInput,
+    options?: RequestOptions,
+  ): Promise<PortalPublication> {
+    return this.mutation("portal.publication.patch", input, options);
+  }
+
+  deletePortalPublication(
+    input: DeletePortalPublicationInput,
+    options?: RequestOptions,
+  ): Promise<DeletePortalPublicationResult> {
+    return this.mutation("portal.publication.delete", input, options);
+  }
+
+  listPortalQuestions(
+    input: ListPortalQuestionsInput = {},
+    options?: RequestOptions,
+  ): Promise<PortalQuestionPage> {
+    return this.invokeCapability<PortalQuestionPage>("portal.question.list", input, {
+      ...(options ?? {}),
+      retryable: true,
+    });
+  }
+
+  getPortalQuestion(
+    input: GetPortalQuestionInput,
+    options?: RequestOptions,
+  ): Promise<PortalQuestionDetail> {
+    return this.invokeCapability<PortalQuestionDetail>("portal.question.get", input, {
+      ...(options ?? {}),
+      retryable: true,
+    });
+  }
+
+  async selectDirectory(title: string): Promise<string | null> {
+    if (!this.bridge.selectDirectory) {
+      return null;
+    }
+    const selected = await this.bridge.selectDirectory(title);
+    const trimmed = selected?.trim();
+    return trimmed ? trimmed : null;
   }
 
   async copyText(text: string): Promise<void> {

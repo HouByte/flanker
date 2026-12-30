@@ -22,6 +22,10 @@ export function RestartForUpdate() {
   return window['go']['desktop']['App']['RestartForUpdate']();
 }
 
+export function SelectDirectory(arg1) {
+  return window['go']['desktop']['App']['SelectDirectory'](arg1);
+}
+
 export function UpdateStatus() {
   return window['go']['desktop']['App']['UpdateStatus']();
 }

@@ -13,4 +13,6 @@ export function Invoke(arg1:string):Promise<string>;
 
 export function RestartForUpdate():Promise<void>;
 
+export function SelectDirectory(arg1:string):Promise<string>;
+
 export function UpdateStatus():Promise<updater.Snapshot>;

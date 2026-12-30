@@ -34,6 +34,9 @@ const (
 	pathAgentRun
 	pathPortalPublications
 	pathPortalPublication
+	pathPortalQuestions
+	pathPortalQuestion
+	pathPortalSettings
 )
 
 type apiPath struct {
@@ -43,6 +46,7 @@ type apiPath struct {
 	statusRaw            string
 	agentRunRaw          string
 	portalPublicationRaw string
+	portalQuestionRaw    string
 }
 
 type routeContext struct {
@@ -53,6 +57,7 @@ type routeContext struct {
 	statusLabelID       platform.ID
 	agentRunID          platform.ID
 	portalPublicationID platform.ID
+	portalQuestionID    platform.ID
 	req                 *http.Request
 	resp                http.ResponseWriter
 }
@@ -109,6 +114,12 @@ func parseAPIPath(path string) (apiPath, bool) {
 		return apiPath{kind: pathPortalPublications}, true
 	case len(parts) == 2 && parts[0] == "portal-publications":
 		return apiPath{kind: pathPortalPublication, portalPublicationRaw: parts[1]}, true
+	case len(parts) == 1 && parts[0] == "portal-questions":
+		return apiPath{kind: pathPortalQuestions}, true
+	case len(parts) == 2 && parts[0] == "portal-questions":
+		return apiPath{kind: pathPortalQuestion, portalQuestionRaw: parts[1]}, true
+	case len(parts) == 1 && parts[0] == "portal-settings":
+		return apiPath{kind: pathPortalSettings}, true
 	default:
 		return apiPath{}, false
 	}
@@ -156,6 +167,10 @@ func allowedMethods(kind apiPathKind) []string {
 		return []string{http.MethodGet, http.MethodPost}
 	case pathPortalPublication:
 		return []string{http.MethodDelete, http.MethodGet, http.MethodPatch}
+	case pathPortalQuestions, pathPortalQuestion:
+		return []string{http.MethodGet}
+	case pathPortalSettings:
+		return []string{http.MethodGet, http.MethodPatch}
 	default:
 		return nil
 	}
@@ -217,6 +232,13 @@ func routeRequiredScope(kind apiPathKind, method string) capability.Scope {
 		}
 		return capability.ScopePortalWrite
 	case pathPortalPublication:
+		if method == http.MethodGet {
+			return capability.ScopePortalRead
+		}
+		return capability.ScopePortalWrite
+	case pathPortalQuestions, pathPortalQuestion:
+		return capability.ScopePortalRead
+	case pathPortalSettings:
 		if method == http.MethodGet {
 			return capability.ScopePortalRead
 		}
@@ -293,6 +315,17 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 			return
 		}
 		route.portalPublicationID = parsed
+	}
+	if path.portalQuestionRaw != "" {
+		parsed, err := platform.ParseID(path.portalQuestionRaw)
+		if err != nil {
+			writeProblem(w, r, requestID, problemSpec{
+				status: http.StatusBadRequest, code: gateway.CodeInvalidRequest,
+				title: "Invalid request", detail: "question_id must be a canonical ULID", field: "question_id", fieldCode: "invalid_id",
+			})
+			return
+		}
+		route.portalQuestionID = parsed
 	}
 	if path.statusRaw != "" {
 		parsed, err := platform.ParseID(path.statusRaw)
@@ -401,6 +434,16 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, requestID stri
 			s.handlePatchPortalPublication(route)
 		case http.MethodDelete:
 			s.handleDeletePortalPublication(route)
+		}
+	case pathPortalQuestions:
+		s.handleListPortalQuestions(route)
+	case pathPortalQuestion:
+		s.handleGetPortalQuestion(route)
+	case pathPortalSettings:
+		if r.Method == http.MethodGet {
+			s.handleGetPortalSettings(route)
+		} else {
+			s.handlePatchPortalSettings(route)
 		}
 	}
 }

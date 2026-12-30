@@ -21,6 +21,7 @@ import {
   type SettingsCategory,
 } from "../app/navigation";
 import { ModelsSettingsView } from "../models/ModelsSettingsView";
+import { PortalSettingsView } from "../portal/PortalSettingsView";
 import { trapFocusInContainer } from "../app/focus";
 import { Icon } from "./Icons";
 import { UpdateSettings } from "./UpdateSettings";
@@ -789,11 +790,14 @@ export function SettingsContent({
   theme,
   onThemeChange,
 }: SettingsContentProps) {
-  if (category !== "general" && category !== "about" && category !== "models") {
-    return null;
-  }
   if (category === "models") {
     return <ModelsSettingsView client={client} notify={notify} />;
+  }
+  if (category === "portal") {
+    return <PortalSettingsView client={client} notify={notify} />;
+  }
+  if (category !== "general" && category !== "about") {
+    return null;
   }
   const meta = getSettingsCategory(category);
   return (

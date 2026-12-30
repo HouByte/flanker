@@ -866,8 +866,8 @@ func TestBaselineMigrationCreatesGatewayTablesAndIndexes(t *testing.T) {
 	if err := env.db.Reader().QueryRowContext(context.Background(), `SELECT max(version) FROM schema_migrations`).Scan(&latest); err != nil {
 		t.Fatalf("read latest migration version: %v", err)
 	}
-	if latest != 3 {
-		t.Fatalf("latest migration version = %d, want 3", latest)
+	if latest != 4 {
+		t.Fatalf("latest migration version = %d, want 4", latest)
 	}
 }
 

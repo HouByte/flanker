@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,6 +16,59 @@ import (
 	"github.com/HouByte/flanker/internal/portal"
 )
 
+func TestPortalNameIsEditableAndNotBrandBound(t *testing.T) {
+	h := newTestHarness(t)
+
+	status, headers, body := h.request(http.MethodGet, "/flanker/api/v1/portal-settings", fullToken, nil, nil)
+	if status != http.StatusOK || headers.Get("ETag") != `"rev-1"` {
+		t.Fatalf("get portal settings status=%d headers=%v body=%s", status, headers, body)
+	}
+	var initial portal.PortalSettingsDTO
+	decodeDataEnvelope(t, body, &initial)
+	if initial.PortalName != portal.DefaultPortalName || initial.Revision != 1 {
+		t.Fatalf("initial portal settings = %+v", initial)
+	}
+
+	status, headers, body = h.request(http.MethodPatch, "/flanker/api/v1/portal-settings", fullToken, map[string]string{
+		"Content-Type": "application/json", "If-Match": `"rev-1"`,
+	}, map[string]any{"portal_name": "  内部知识门户  "})
+	if status != http.StatusOK || headers.Get("ETag") != `"rev-2"` {
+		t.Fatalf("patch portal settings status=%d headers=%v body=%s", status, headers, body)
+	}
+	var updated portal.PortalSettingsDTO
+	decodeDataEnvelope(t, body, &updated)
+	if updated.PortalName != "内部知识门户" || updated.Revision != 2 {
+		t.Fatalf("updated portal settings = %+v", updated)
+	}
+
+	status, _, body = h.request(http.MethodGet, "/flanker/portal/api/v1/settings", "", nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("public portal settings status=%d body=%s", status, body)
+	}
+	if strings.Contains(string(body), "revision") {
+		t.Fatalf("public portal settings leaked management fields: %s", body)
+	}
+	var publicSettings portal.PublicPortalSettingsDTO
+	decodeDataEnvelope(t, body, &publicSettings)
+	if publicSettings.PortalName != "内部知识门户" {
+		t.Fatalf("public portal settings = %+v", publicSettings)
+	}
+
+	status, _, body = h.request(http.MethodPatch, "/flanker/api/v1/portal-settings", fullToken, map[string]string{
+		"Content-Type": "application/json", "If-Match": `"rev-1"`,
+	}, map[string]any{"portal_name": "Stale"})
+	if status != http.StatusPreconditionFailed || decodeProblem(t, body)["current_revision"] != float64(2) {
+		t.Fatalf("stale portal settings patch status=%d body=%s", status, body)
+	}
+
+	status, _, _ = h.request(http.MethodPatch, "/flanker/api/v1/portal-settings", limitedToken, map[string]string{
+		"Content-Type": "application/json", "If-Match": `"rev-2"`,
+	}, map[string]any{"portal_name": "Nope"})
+	if status != http.StatusForbidden {
+		t.Fatalf("limited portal settings patch status=%d, want 403", status)
+	}
+}
+
 func TestPortalPublicationAndVisitorFlow(t *testing.T) {
 	h := newTestHarness(t)
 	bindingID := newTestULID(t)
@@ -23,9 +77,17 @@ func TestPortalPublicationAndVisitorFlow(t *testing.T) {
 	if status != http.StatusOK || !strings.HasPrefix(headers.Get("Content-Type"), "text/html") || !strings.Contains(string(body), "/portal/assets/portal.js") {
 		t.Fatalf("portal index status=%d content-type=%q body=%s", status, headers.Get("Content-Type"), body)
 	}
+	if strings.Contains(string(body), "Flanker") {
+		t.Fatalf("portal index must not expose the product brand: %s", body)
+	}
 	status, _, body = h.request(http.MethodGet, "/portal/assets/portal.js", "", nil, nil)
-	if status != http.StatusOK || !strings.Contains(string(body), "EventSource") {
+	if status != http.StatusOK || !strings.Contains(string(body), "EventSource") ||
+		!strings.Contains(string(body), "/flanker/portal/api/v1/settings") ||
+		!strings.Contains(string(body), "state.portalName") {
 		t.Fatalf("portal script status=%d body=%s", status, body)
+	}
+	if strings.Contains(string(body), "Flanker 门户") || strings.Contains(string(body), `text: "Flanker"`) {
+		t.Fatalf("portal script must not bind the site name to the product brand: %s", body)
 	}
 	for _, fragment := range []string{"onCompositionstart", "onCompositionend", "compositionEndedAt", "keyCode === 229"} {
 		if !strings.Contains(string(body), fragment) {
@@ -192,8 +254,15 @@ func TestPortalPublicationAndVisitorFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse session ID: %v", err)
 	}
-	if run.SessionID == nil || *run.SessionID != sessionPlatformID || run.PromptDigest != publication.PromptSHA256 {
-		t.Fatalf("queued run session/digest = %v/%q", run.SessionID, run.PromptDigest)
+	var runSnapshot portal.RunSnapshot
+	if err := json.Unmarshal(run.Input, &runSnapshot); err != nil {
+		t.Fatalf("decode portal run snapshot: %v", err)
+	}
+	if run.SessionID == nil || *run.SessionID != sessionPlatformID ||
+		run.PromptDigest != runSnapshot.SystemPromptSHA256 ||
+		runSnapshot.SystemPromptSHA256 == publication.PromptSHA256 ||
+		runSnapshot.PromptTemplateVersion != 1 {
+		t.Fatalf("queued run snapshot = %v/%+v", run.SessionID, runSnapshot)
 	}
 	terminal := waitForPortalRunTerminal(t, h, platform.ID(first.RunID))
 	if terminal.ErrorCode == nil || *terminal.ErrorCode == agent.ErrorCodeUnknownAgent {
@@ -252,6 +321,123 @@ func TestPortalPublicationAndVisitorFlow(t *testing.T) {
 	decodeDataEnvelope(t, body, &history)
 	if status != http.StatusOK || len(history.Messages) == 0 {
 		t.Fatalf("historical session replay status=%d body=%s", status, body)
+	}
+}
+
+func TestPortalPublicationAllowsEmptyUserPrompt(t *testing.T) {
+	h := newTestHarness(t)
+	status, _, body := h.request(http.MethodPost, "/flanker/api/v1/portal-publications", fullToken, map[string]string{
+		"Content-Type": "application/json",
+	}, map[string]any{
+		"portal_name": "默认规则", "slug": "default-rules", "visibility": "open",
+		"model_binding_id": newTestULID(t), "reasoning_effort": "medium",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create empty-prompt publication status=%d body=%s", status, body)
+	}
+	var publication portal.PublicationDTO
+	decodeDataEnvelope(t, body, &publication)
+	emptySum := sha256.Sum256(nil)
+	if publication.Prompt != "" || publication.PromptSHA256 != hex.EncodeToString(emptySum[:]) {
+		t.Fatalf("empty prompt publication = %+v", publication)
+	}
+}
+
+func TestPortalAdminQuestionsListAndReplay(t *testing.T) {
+	h := newTestHarness(t)
+	bindingID := newTestULID(t)
+	status, _, body := h.request(http.MethodPost, "/flanker/api/v1/portal-publications", fullToken, map[string]string{
+		"Content-Type": "application/json",
+	}, map[string]any{
+		"portal_name": "产品答疑", "portal_desc": "回答产品问题", "slug": "admin-qa",
+		"prompt": "回答用中文", "visibility": "open", "model_binding_id": bindingID,
+		"reasoning_effort": "medium",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create publication status=%d body=%s", status, body)
+	}
+	var publication portal.PublicationDTO
+	decodeDataEnvelope(t, body, &publication)
+
+	status, headers, body := h.request(http.MethodPost, "/flanker/portal/api/v1/agents/admin-qa/sessions", "", nil, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("create session status=%d body=%s", status, body)
+	}
+	var session portal.SessionDTO
+	decodeDataEnvelope(t, body, &session)
+	cookie := visitorCookie(t, headers)
+
+	status, _, body = h.request(http.MethodPost, "/flanker/portal/api/v1/sessions/"+session.ID+"/messages", "", portalJSONHeaders(cookie), map[string]any{
+		"message": "第一个问题",
+	})
+	if status != http.StatusAccepted {
+		t.Fatalf("first ask status=%d body=%s", status, body)
+	}
+	var first portal.MessageResultDTO
+	decodeDataEnvelope(t, body, &first)
+	waitForPortalRunTerminal(t, h, platform.ID(first.RunID))
+
+	firstRunID := platform.ID(first.RunID)
+	if _, err := h.core.AgentService().AppendStep(context.Background(), agent.Step{
+		RunID: firstRunID, SequenceNo: 1, Kind: agent.StepKindToolCall,
+		Payload: []byte(`{"tool_calls":[{"id":"call-1","function":{"name":"todo.create"}}]}`),
+	}); err != nil {
+		t.Fatalf("append tool call step: %v", err)
+	}
+	if _, err := h.core.AgentService().AppendStep(context.Background(), agent.Step{
+		RunID: firstRunID, SequenceNo: 2, Kind: agent.StepKindToolResult,
+		Payload: []byte(`{"tool_call_id":"call-1","content":"{\"status\":\"error\",\"code\":\"permission_denied\",\"message\":\"capability denied\"}"}`),
+	}); err != nil {
+		t.Fatalf("append tool result step: %v", err)
+	}
+
+	status, _, body = h.request(http.MethodPost, "/flanker/portal/api/v1/sessions/"+session.ID+"/messages", "", portalJSONHeaders(cookie), map[string]any{
+		"message": "第二个问题",
+	})
+	if status != http.StatusAccepted {
+		t.Fatalf("second ask status=%d body=%s", status, body)
+	}
+	var second portal.MessageResultDTO
+	decodeDataEnvelope(t, body, &second)
+
+	status, _, body = h.request(http.MethodGet, "/flanker/api/v1/portal-questions?publication_id="+publication.ID, fullToken, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("list questions status=%d body=%s", status, body)
+	}
+	var page portal.QuestionPageDTO
+	decodeDataEnvelope(t, body, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != session.ID || page.Items[0].Question != "第二个问题" ||
+		page.Items[0].QuestionCount != 2 || page.Items[0].LatestRunID != second.RunID {
+		t.Fatalf("question page = %+v", page)
+	}
+	if page.Items[0].PublicationID == nil || *page.Items[0].PublicationID != publication.ID {
+		t.Fatalf("question publication = %+v", page.Items[0])
+	}
+
+	status, _, body = h.request(http.MethodGet, "/flanker/api/v1/portal-questions/"+session.ID, fullToken, nil, nil)
+	if status != http.StatusOK {
+		t.Fatalf("get question status=%d body=%s", status, body)
+	}
+	if strings.Contains(string(body), "visitor_key") || strings.Contains(string(body), "prompt_text") {
+		t.Fatalf("question detail leaked internal fields: %s", body)
+	}
+	var detail portal.QuestionDetailDTO
+	decodeDataEnvelope(t, body, &detail)
+	if len(detail.Messages) != 4 || len(detail.Steps) != 2 {
+		t.Fatalf("question detail = %+v", detail)
+	}
+	if detail.Steps[1].Label != "工具结果 · todo.create" || detail.Steps[1].ErrorCode == nil ||
+		*detail.Steps[1].ErrorCode != "permission_denied" || detail.Steps[1].Content != "capability denied" {
+		t.Fatalf("question replay step = %+v", detail.Steps[1])
+	}
+
+	status, _, _ = h.request(http.MethodGet, "/flanker/api/v1/portal-questions", limitedToken, nil, nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("limited question list status=%d, want 403", status)
+	}
+	status, _, _ = h.request(http.MethodGet, "/flanker/api/v1/portal-questions/not-a-ulid", fullToken, nil, nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid question ID status=%d, want 400", status)
 	}
 }
 

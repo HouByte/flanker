@@ -572,7 +572,7 @@ describe("App workbench shell", () => {
     );
   });
 
-  it("opens settings with General, Models and About visible", async () => {
+  it("opens settings with General, Models, Portal and About visible", async () => {
     render(<App client={createClient().client} />);
     await screen.findByRole("button", { name: "账户与设置：Lin Chen" });
 
@@ -584,7 +584,7 @@ describe("App workbench shell", () => {
     const visibleCategories = Array.from(
       settingsPane.querySelectorAll(".settings-nav-item"),
     ).map((item) => (item.textContent ?? "").trim());
-    expect(visibleCategories).toEqual(["常规", "模型", "关于"]);
+    expect(visibleCategories).toEqual(["常规", "模型", "Portal", "关于"]);
     expect(within(settingsPane).queryByText("开发者模式")).not.toBeInTheDocument();
 
     [
@@ -833,13 +833,14 @@ describe("App workbench shell", () => {
     const dialog = await screen.findByRole("dialog", { name: "命令面板" });
     const input = within(dialog).getByRole("combobox");
     expect(input).toHaveFocus();
-    expect(within(dialog).getAllByRole("option")).toHaveLength(7);
+    expect(within(dialog).getAllByRole("option")).toHaveLength(8);
     expect(within(dialog).getByRole("option", { name: /待办/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(within(dialog).getByRole("option", { name: /翻译/ })).toBeInTheDocument();
     expect(within(dialog).getByRole("option", { name: /设置：模型/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("option", { name: /设置：Portal/ })).toBeInTheDocument();
     expect(within(dialog).getByRole("option", { name: /设置：关于/ })).toBeInTheDocument();
     [
       "主控台",

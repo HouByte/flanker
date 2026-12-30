@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 const componentSources = import.meta.glob(
-  ["./App.tsx", "./components/*.tsx", "./todo/*.tsx"],
+  ["./App.tsx", "./components/*.tsx", "./todo/*.tsx", "./portal/*.tsx"],
   { query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 

@@ -2,25 +2,17 @@ package portal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/HouByte/flanker/internal/agent"
+	"github.com/HouByte/flanker/internal/agent/prompt"
 	"github.com/HouByte/flanker/internal/explore"
 )
-
-const portalOutputInstruction = "Always finish by calling the `submit_result` tool with a JSON object containing an `answer` string. Never answer with free text."
-
-const portalVisitorInstruction = "You are answering visitors on a public portal. A visitor is not the Flanker operator and cannot see the workbench, settings, admin console, local files, prompts, model configuration, or knowledge-base administration, and has nobody to contact about them. Never mention or suggest any of those. Answer only from this conversation and the tools available to you; when information is unavailable, say so plainly and keep any next step inside this chat."
-
-const portalConcisenessInstruction = "Keep answers concise by default: answer the visitor's question directly, include only the evidence and caveats needed, and omit filler, repeated disclaimers, and unnecessary headings. Expand only when the visitor asks for more detail."
-
-const portalExploreInstruction = "When the visitor's question depends on files in the attached project directories, call the `explore` tool first. Answer with evidence from its report, including `path:line` citations. If the tool cannot find an answer, say so plainly."
-
-var portalOutputSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"answer":{"type":"string"}},"required":["answer"]}`)
 
 // HistoryMessage is one prior turn included in a new portal run snapshot.
 type HistoryMessage struct {
@@ -30,32 +22,51 @@ type HistoryMessage struct {
 
 // RunSnapshot is the immutable execution input stored on one portal agent run.
 type RunSnapshot struct {
-	Message         string           `json:"message"`
-	History         []HistoryMessage `json:"history,omitempty"`
-	PromptText      string           `json:"prompt_text"`
-	PromptSHA256    string           `json:"prompt_sha256"`
-	ReasoningEffort string           `json:"reasoning_effort"`
-	KnowledgeDirs   []string         `json:"knowledge_dirs,omitempty"`
+	Message               string           `json:"message"`
+	History               []HistoryMessage `json:"history,omitempty"`
+	UserPrompt            string           `json:"user_prompt"`
+	UserPromptSHA256      string           `json:"user_prompt_sha256"`
+	SystemPrompt          string           `json:"system_prompt"`
+	SystemPromptSHA256    string           `json:"system_prompt_sha256"`
+	PromptTemplateVersion int              `json:"prompt_template_version"`
+	ReasoningEffort       string           `json:"reasoning_effort"`
+	KnowledgeDirs         []string         `json:"knowledge_dirs,omitempty"`
 }
 
 // RuntimeDefinition returns the registry placeholder for portal runs. The
 // worker replaces it with the publication snapshot stored on each run.
-func RuntimeDefinition() agent.Definition {
+func RuntimeDefinition(bundle prompt.Bundle) (agent.Definition, error) {
+	if bundle.AgentKey != RuntimeAgentKey {
+		return agent.Definition{}, fmt.Errorf("prompt bundle %s is not the portal agent", bundle.AgentKey)
+	}
+	if bundle.Version <= 0 {
+		return agent.Definition{}, errors.New("portal prompt bundle requires a positive version")
+	}
+	if strings.TrimSpace(bundle.SystemPrompt) == "" {
+		return agent.Definition{}, errors.New("portal prompt bundle requires a system prompt template")
+	}
+	if len(bundle.OutputSchema) == 0 {
+		return agent.Definition{}, errors.New("portal prompt bundle requires an output schema")
+	}
+	slot := strings.TrimSpace(bundle.Model.Slot)
+	if slot == "" {
+		slot = "assistant"
+	}
 	return agent.Definition{
 		Key:             RuntimeAgentKey,
-		Version:         1,
+		Version:         bundle.Version,
 		Kind:            agent.KindCustom,
-		Description:     "Portal question answering agent",
-		SystemPrompt:    "The publication snapshot supplies the effective system prompt.",
-		OutputSchema:    append(json.RawMessage(nil), portalOutputSchema...),
-		PromptDigest:    "portal-runtime",
-		ModelPolicy:     agent.ModelPolicy{Slot: "assistant"},
-		MaxIterations:   6,
-		Timeout:         2 * time.Minute,
+		Description:     bundle.Description,
+		SystemPrompt:    bundle.SystemPrompt,
+		OutputSchema:    append(json.RawMessage(nil), bundle.OutputSchema...),
+		PromptDigest:    bundle.Digest,
+		ModelPolicy:     agent.ModelPolicy{Slot: slot},
+		MaxIterations:   bundle.MaxIterations,
+		Timeout:         bundle.Timeout,
 		InputMapper:     mapRunInput,
 		FinalTextOutput: portalAnswerFromText,
 		Validators:      []agent.Validator{validatePortalOutput},
-	}
+	}, nil
 }
 
 // portalAnswerFromText adapts a free-text answer into the portal output schema.
@@ -69,34 +80,6 @@ func portalAnswerFromText(_ context.Context, text string) (json.RawMessage, erro
 	}{Answer: answer})
 }
 
-// portalRuntimeContext pins the date the model may rely on when answering.
-func portalRuntimeContext(now time.Time) string {
-	zone, _ := now.Zone()
-	return fmt.Sprintf(
-		"Runtime context: the current date and time is %s, %s (%s, UTC%s).",
-		now.Format("2006-01-02 15:04"),
-		now.Weekday().String(),
-		zone,
-		now.Format("-07:00"),
-	)
-}
-
-// portalSystemPrompt joins the publication prompt with runtime instructions
-// that stay outside the editable prompt budget.
-func portalSystemPrompt(prompt string, now time.Time, hasKnowledgeDirs bool) string {
-	parts := []string{
-		prompt,
-		portalVisitorInstruction,
-		portalConcisenessInstruction,
-		portalRuntimeContext(now),
-	}
-	if hasKnowledgeDirs {
-		parts = append(parts, portalExploreInstruction)
-	}
-	parts = append(parts, portalOutputInstruction)
-	return strings.Join(parts, "\n\n")
-}
-
 func decodeRunSnapshot(raw json.RawMessage) (RunSnapshot, error) {
 	var snapshot RunSnapshot
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
@@ -107,9 +90,20 @@ func decodeRunSnapshot(raw json.RawMessage) (RunSnapshot, error) {
 	if strings.TrimSpace(snapshot.Message) == "" {
 		return RunSnapshot{}, fmt.Errorf("portal run snapshot message is required")
 	}
-	if strings.TrimSpace(snapshot.PromptText) == "" || strings.TrimSpace(snapshot.PromptSHA256) == "" {
-		return RunSnapshot{}, fmt.Errorf("portal run snapshot prompt is required")
+	if snapshot.PromptTemplateVersion <= 0 {
+		return RunSnapshot{}, fmt.Errorf("portal run snapshot prompt template version is required")
 	}
+	if strings.TrimSpace(snapshot.SystemPrompt) == "" || strings.TrimSpace(snapshot.SystemPromptSHA256) == "" {
+		return RunSnapshot{}, fmt.Errorf("portal run snapshot system prompt is required")
+	}
+	userPrompt, userDigest, err := NormalizePrompt(snapshot.UserPrompt)
+	if err != nil {
+		return RunSnapshot{}, fmt.Errorf("validate portal run user prompt: %w", err)
+	}
+	if userDigest != snapshot.UserPromptSHA256 {
+		return RunSnapshot{}, fmt.Errorf("portal run user prompt digest does not match its snapshot")
+	}
+	snapshot.UserPrompt = userPrompt
 	if len(snapshot.KnowledgeDirs) > 0 {
 		knowledgeDirs, err := NormalizeKnowledgeDirs(snapshot.KnowledgeDirs)
 		if err != nil {
@@ -120,19 +114,22 @@ func decodeRunSnapshot(raw json.RawMessage) (RunSnapshot, error) {
 	return snapshot, nil
 }
 
-// DefinitionForRun rebuilds the exact executable definition captured by a run.
-// now is the server local time injected as runtime context for the model.
-func DefinitionForRun(run agent.Run, now time.Time) (agent.Definition, error) {
+// DefinitionForRun rebuilds a portal run definition from its immutable snapshot.
+func DefinitionForRun(run agent.Run, bundle prompt.Bundle) (agent.Definition, error) {
+	if bundle.AgentKey != RuntimeAgentKey {
+		return agent.Definition{}, fmt.Errorf("prompt bundle %s is not the portal agent", bundle.AgentKey)
+	}
 	snapshot, err := decodeRunSnapshot(run.Input)
 	if err != nil {
 		return agent.Definition{}, err
 	}
-	prompt, digest, err := NormalizePrompt(snapshot.PromptText)
-	if err != nil {
-		return agent.Definition{}, fmt.Errorf("validate portal run prompt: %w", err)
+	if snapshot.PromptTemplateVersion != bundle.Version || run.AgentVersion != bundle.Version {
+		return agent.Definition{}, fmt.Errorf("portal run prompt template version does not match its bundle")
 	}
-	if digest != snapshot.PromptSHA256 || digest != run.PromptDigest {
-		return agent.Definition{}, fmt.Errorf("portal run prompt digest does not match its snapshot")
+	sum := sha256.Sum256([]byte(snapshot.SystemPrompt))
+	systemDigest := hex.EncodeToString(sum[:])
+	if systemDigest != snapshot.SystemPromptSHA256 || systemDigest != run.PromptDigest {
+		return agent.Definition{}, fmt.Errorf("portal run system prompt digest does not match its snapshot")
 	}
 	effort, err := ValidateReasoningEffort(snapshot.ReasoningEffort)
 	if err != nil {
@@ -142,21 +139,17 @@ func DefinitionForRun(run agent.Run, now time.Time) (agent.Definition, error) {
 		return agent.Definition{}, fmt.Errorf("portal run model binding is required")
 	}
 	bindingID := *run.ModelBindingID
-	version := run.AgentVersion
-	if version <= 0 {
-		version = 1
-	}
 	definition := agent.Definition{
 		Key:             RuntimeAgentKey,
-		Version:         version,
+		Version:         bundle.Version,
 		Kind:            agent.KindCustom,
-		Description:     "Portal question answering agent",
-		SystemPrompt:    portalSystemPrompt(prompt, now, len(snapshot.KnowledgeDirs) > 0),
-		OutputSchema:    append(json.RawMessage(nil), portalOutputSchema...),
-		PromptDigest:    digest,
+		Description:     bundle.Description,
+		SystemPrompt:    snapshot.SystemPrompt,
+		OutputSchema:    append(json.RawMessage(nil), bundle.OutputSchema...),
+		PromptDigest:    systemDigest,
 		ModelPolicy:     agent.ModelPolicy{BindingID: &bindingID, ReasoningEffort: string(effort)},
-		MaxIterations:   6,
-		Timeout:         2 * time.Minute,
+		MaxIterations:   bundle.MaxIterations,
+		Timeout:         bundle.Timeout,
 		InputMapper:     mapRunInput,
 		FinalTextOutput: portalAnswerFromText,
 		Validators:      []agent.Validator{validatePortalOutput},

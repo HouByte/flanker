@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/HouByte/flanker/internal/agent"
+	agentprompt "github.com/HouByte/flanker/internal/agent/prompt"
 	"github.com/HouByte/flanker/internal/identity"
 	"github.com/HouByte/flanker/internal/platform"
 )
@@ -15,6 +16,7 @@ import (
 type Service struct {
 	repo    Repository
 	agents  *agent.Service
+	prompts *agentprompt.Registry
 	limiter *RateLimiter
 	ids     platform.Generator
 	clock   platform.Clock
@@ -27,6 +29,7 @@ func NewService(
 	limiter *RateLimiter,
 	ids platform.Generator,
 	clock platform.Clock,
+	prompts *agentprompt.Registry,
 ) *Service {
 	if ids == nil {
 		ids = platform.NewULIDGenerator()
@@ -37,7 +40,7 @@ func NewService(
 	if limiter == nil {
 		limiter = NewRateLimiter(clock)
 	}
-	return &Service{repo: repo, agents: agents, limiter: limiter, ids: ids, clock: clock}
+	return &Service{repo: repo, agents: agents, prompts: prompts, limiter: limiter, ids: ids, clock: clock}
 }
 
 // CreatePublicationInput creates one published portal agent.
@@ -89,6 +92,19 @@ type ListSessionsInput struct {
 	VisitorKey string
 	Limit      int
 	Cursor     string
+}
+
+// UpdatePortalSettingsInput changes the singleton site-level Portal configuration.
+type UpdatePortalSettingsInput struct {
+	PortalName       string
+	ExpectedRevision platform.Revision
+}
+
+// ListQuestionsInput selects management Portal conversations.
+type ListQuestionsInput struct {
+	PublicationID string
+	Limit         int
+	Cursor        string
 }
 
 // SubmitMessageInput queues one visitor question as an agent run.
@@ -372,6 +388,42 @@ func (s *Service) DeletePublication(
 	return s.repo.DeletePublication(ctx, publicationID, expectedRevision, platform.NormalizeTime(s.clock.Now()))
 }
 
+// GetPortalSettings returns the singleton site-level Portal configuration.
+func (s *Service) GetPortalSettings(ctx context.Context) (PortalSettings, error) {
+	if s == nil || s.repo == nil {
+		return PortalSettings{}, platform.NewValidation("portal", "unconfigured", "portal service is not configured")
+	}
+	return s.repo.GetPortalSettings(ctx)
+}
+
+// UpdatePortalSettings changes the Portal display name with optimistic locking.
+func (s *Service) UpdatePortalSettings(
+	ctx context.Context,
+	input UpdatePortalSettingsInput,
+) (PortalSettings, error) {
+	if s == nil || s.repo == nil {
+		return PortalSettings{}, platform.NewValidation("portal", "unconfigured", "portal service is not configured")
+	}
+	if !input.ExpectedRevision.Valid() {
+		return PortalSettings{}, platform.NewValidation("expected_revision", "invalid", "expected revision must be at least 1")
+	}
+	name, err := NormalizePublicationName(input.PortalName)
+	if err != nil {
+		return PortalSettings{}, err
+	}
+	existing, err := s.repo.GetPortalSettings(ctx)
+	if err != nil {
+		return PortalSettings{}, err
+	}
+	if existing.Revision != input.ExpectedRevision {
+		return PortalSettings{}, platform.NewRevisionConflict(input.ExpectedRevision, existing.Revision)
+	}
+	existing.PortalName = name
+	existing.Revision = existing.Revision.Next()
+	existing.UpdatedAt = platform.NormalizeTime(s.clock.Now())
+	return s.repo.UpdatePortalSettings(ctx, input.ExpectedRevision, existing)
+}
+
 // CreateSession creates one anonymous visitor session for a public publication.
 func (s *Service) CreateSession(ctx context.Context, input CreateSessionInput) (Session, error) {
 	if s == nil || s.repo == nil || s.ids == nil {
@@ -480,6 +532,248 @@ func (s *Service) GetSession(ctx context.Context, sessionID platform.ID, visitor
 	return sessionDetailFromRuns(session, runs), nil
 }
 
+// ListQuestions returns management summaries of Portal conversations.
+func (s *Service) ListQuestions(ctx context.Context, input ListQuestionsInput) (QuestionPageDTO, error) {
+	if s == nil || s.repo == nil || s.agents == nil {
+		return QuestionPageDTO{}, platform.NewValidation("portal", "unconfigured", "portal service is not configured")
+	}
+	limit, err := normalizeLimit(input.Limit)
+	if err != nil {
+		return QuestionPageDTO{}, err
+	}
+	publicationID, err := parseOptionalPublicationID(input.PublicationID)
+	if err != nil {
+		return QuestionPageDTO{}, err
+	}
+	filterKey := ""
+	if publicationID != nil {
+		filterKey = publicationID.String()
+	}
+	var cursor *questionCursor
+	if strings.TrimSpace(input.Cursor) != "" {
+		decoded, err := decodeQuestionCursor(input.Cursor, filterKey)
+		if err != nil {
+			return QuestionPageDTO{}, err
+		}
+		cursor = &decoded
+	}
+	sessions, err := s.repo.ListPortalSessions(ctx, publicationID)
+	if err != nil {
+		return QuestionPageDTO{}, err
+	}
+	items := make([]QuestionSummaryDTO, 0, limit)
+	var lastIncluded Session
+	hasMore := false
+	for _, session := range sessions {
+		if cursor != nil && !questionAfterCursor(session, *cursor) {
+			continue
+		}
+		runs, err := s.agents.ListBySession(ctx, session.ID)
+		if err != nil {
+			return QuestionPageDTO{}, err
+		}
+		if len(runs) == 0 {
+			continue
+		}
+		if len(items) == limit {
+			hasMore = true
+			break
+		}
+		items = append(items, questionSummaryFromRuns(session, runs))
+		lastIncluded = session
+	}
+	var next *string
+	if hasMore {
+		encoded, err := encodeQuestionCursor(lastIncluded, filterKey)
+		if err != nil {
+			return QuestionPageDTO{}, fmt.Errorf("encode question cursor: %w", err)
+		}
+		next = &encoded
+	}
+	return QuestionPageDTO{Items: items, NextCursor: next, HasMore: hasMore}, nil
+}
+
+// GetQuestion returns one Portal conversation with its messages and run steps.
+func (s *Service) GetQuestion(ctx context.Context, sessionID platform.ID) (QuestionDetailDTO, error) {
+	if s == nil || s.repo == nil || s.agents == nil {
+		return QuestionDetailDTO{}, platform.NewValidation("portal", "unconfigured", "portal service is not configured")
+	}
+	if !sessionID.Valid() {
+		return QuestionDetailDTO{}, platform.NewValidation("question_id", "invalid", "question ID must be a canonical ULID")
+	}
+	session, err := s.repo.GetSession(ctx, sessionID, false)
+	if err != nil {
+		return QuestionDetailDTO{}, err
+	}
+	if session.Channel != ChannelPortal {
+		return QuestionDetailDTO{}, platform.ErrNotFound
+	}
+	runs, err := s.agents.ListBySession(ctx, session.ID)
+	if err != nil {
+		return QuestionDetailDTO{}, err
+	}
+	if len(runs) == 0 {
+		return QuestionDetailDTO{}, platform.ErrNotFound
+	}
+	steps, err := s.questionSteps(ctx, runs)
+	if err != nil {
+		return QuestionDetailDTO{}, err
+	}
+	return QuestionDetailDTO{
+		QuestionSummaryDTO: questionSummaryFromRuns(session, runs),
+		Messages:           sessionDetailFromRuns(session, runs).Messages,
+		Steps:              steps,
+	}, nil
+}
+
+func (s *Service) questionSteps(ctx context.Context, runs []agent.Run) ([]QuestionStepDTO, error) {
+	result := make([]QuestionStepDTO, 0)
+	for _, run := range runs {
+		steps, err := s.agents.ListSteps(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		toolNames := make(map[string]string)
+		for _, step := range steps {
+			result = append(result, summarizeQuestionStep(step, toolNames))
+		}
+	}
+	return result, nil
+}
+
+func questionSummaryFromRuns(session Session, runs []agent.Run) QuestionSummaryDTO {
+	latest := runs[len(runs)-1]
+	question := strings.TrimSpace(runMessage(latest.Input))
+	if question == "" {
+		question = session.Title
+	}
+	var publicationID *string
+	if session.PublicationID != nil {
+		value := session.PublicationID.String()
+		publicationID = &value
+	}
+	var visitorIP *string
+	if session.VisitorIP != nil {
+		value := *session.VisitorIP
+		visitorIP = &value
+	}
+	return QuestionSummaryDTO{
+		ID:            session.ID.String(),
+		PublicationID: publicationID,
+		AgentSlug:     session.AgentSlug,
+		AgentName:     session.AgentName,
+		VisitorIP:     visitorIP,
+		Question:      question,
+		LatestRunID:   latest.ID.String(),
+		Status:        string(latest.Status),
+		QuestionCount: len(runs),
+		AskedAtMs:     platform.UnixMillis(latest.CreatedAt),
+		CreatedAtMs:   platform.UnixMillis(session.CreatedAt),
+		UpdatedAtMs:   platform.UnixMillis(session.UpdatedAt),
+	}
+}
+
+func questionAfterCursor(item Session, cursor questionCursor) bool {
+	updated := platform.UnixMillis(item.UpdatedAt)
+	if updated != cursor.UpdatedAtMs {
+		return updated < cursor.UpdatedAtMs
+	}
+	return item.ID.String() < cursor.ID
+}
+
+func parseOptionalPublicationID(raw string) (*platform.ID, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := platform.ParseID(value)
+	if err != nil {
+		return nil, platform.NewValidation("publication_id", "invalid", "publication_id must be a canonical ULID")
+	}
+	return &parsed, nil
+}
+
+func summarizeQuestionStep(step agent.Step, toolNames map[string]string) QuestionStepDTO {
+	dto := QuestionStepDTO{
+		RunID:       step.RunID.String(),
+		SequenceNo:  step.SequenceNo,
+		Kind:        string(step.Kind),
+		Label:       string(step.Kind),
+		CreatedAtMs: platform.UnixMillis(step.CreatedAt),
+	}
+	switch step.Kind {
+	case agent.StepKindToolCall:
+		var payload struct {
+			ToolCalls []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		}
+		if json.Unmarshal(step.Payload, &payload) == nil {
+			names := make([]string, 0, len(payload.ToolCalls))
+			for _, call := range payload.ToolCalls {
+				if call.ID != "" && call.Function.Name != "" {
+					toolNames[call.ID] = call.Function.Name
+				}
+				if call.Function.Name != "" {
+					names = append(names, call.Function.Name)
+				}
+			}
+			dto.Label = "工具调用"
+			dto.Content = strings.Join(names, "、")
+		}
+	case agent.StepKindToolResult:
+		var payload struct {
+			ToolCallID string `json:"tool_call_id"`
+			Content    string `json:"content"`
+		}
+		if json.Unmarshal(step.Payload, &payload) == nil {
+			toolName := toolNames[payload.ToolCallID]
+			dto.Label = "工具结果"
+			if toolName != "" {
+				dto.Label += " · " + toolName
+			}
+			var feedback struct {
+				Status  string `json:"status"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal([]byte(payload.Content), &feedback) == nil && feedback.Status == "error" {
+				if feedback.Code != "" {
+					code := feedback.Code
+					dto.ErrorCode = &code
+				}
+				dto.Content = truncateQuestionText(feedback.Message, 1200)
+			} else if toolName != "submit_result" {
+				dto.Content = truncateQuestionText(payload.Content, 1200)
+			}
+		}
+	case agent.StepKindMessage:
+		var payload struct {
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(step.Payload, &payload) == nil {
+			dto.Label = "助手消息"
+			dto.Content = truncateQuestionText(payload.Content, 1200)
+		}
+	}
+	return dto
+}
+
+func truncateQuestionText(raw string, limit int) string {
+	value := strings.TrimSpace(raw)
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit-1]) + "…"
+}
+
 func (s *Service) ownedSession(ctx context.Context, sessionID platform.ID, visitorKey string) (Session, error) {
 	if !sessionID.Valid() {
 		return Session{}, platform.NewValidation("session_id", "invalid", "session ID must be a canonical ULID")
@@ -503,7 +797,7 @@ func (s *Service) SubmitMessage(
 	principal identity.Principal,
 	input SubmitMessageInput,
 ) (MessageResultDTO, error) {
-	if s == nil || s.repo == nil || s.agents == nil || s.limiter == nil {
+	if s == nil || s.repo == nil || s.agents == nil || s.prompts == nil || s.limiter == nil {
 		return MessageResultDTO{}, platform.NewValidation("portal", "unconfigured", "portal service is not configured")
 	}
 	message, err := ValidateMessage(input.Message)
@@ -528,13 +822,31 @@ func (s *Service) SubmitMessage(
 	if err := s.limiter.Allow(input.VisitorKey); err != nil {
 		return MessageResultDTO{}, err
 	}
+	bundle, ok := s.prompts.ActiveBundle(RuntimeAgentKey)
+	if !ok {
+		return MessageResultDTO{}, fmt.Errorf("portal prompt bundle is unavailable")
+	}
+	now := s.clock.Now()
+	systemPrompt, systemDigest, err := composePortalSystemPrompt(bundle.SystemPrompt, portalPromptInput{
+		PortalName:        publication.PortalName,
+		PortalDescription: publication.PortalDesc,
+		UserPrompt:        publication.PromptText,
+		HasProjectDir:     len(publication.KnowledgeDirs) > 0,
+		Now:               now.Local(),
+	})
+	if err != nil {
+		return MessageResultDTO{}, fmt.Errorf("compose portal system prompt: %w", err)
+	}
 	snapshot, err := encodeRunSnapshot(RunSnapshot{
-		Message:         message,
-		History:         historyFromRuns(runs),
-		PromptText:      publication.PromptText,
-		PromptSHA256:    publication.PromptSHA256,
-		ReasoningEffort: string(publication.ReasoningEffort),
-		KnowledgeDirs:   append([]string(nil), publication.KnowledgeDirs...),
+		Message:               message,
+		History:               historyFromRuns(runs),
+		UserPrompt:            publication.PromptText,
+		UserPromptSHA256:      publication.PromptSHA256,
+		SystemPrompt:          systemPrompt,
+		SystemPromptSHA256:    systemDigest,
+		PromptTemplateVersion: bundle.Version,
+		ReasoningEffort:       string(publication.ReasoningEffort),
+		KnowledgeDirs:         append([]string(nil), publication.KnowledgeDirs...),
 	})
 	if err != nil {
 		return MessageResultDTO{}, fmt.Errorf("encode portal run snapshot: %w", err)
@@ -546,7 +858,7 @@ func (s *Service) SubmitMessage(
 		Input:          snapshot,
 		ModelBindingID: &modelBindingID,
 		SessionID:      &sessionID,
-		PromptDigest:   publication.PromptSHA256,
+		PromptDigest:   systemDigest,
 		Initiator:      principal.Actor,
 		RequestID:      input.RequestID,
 	})
@@ -557,7 +869,7 @@ func (s *Service) SubmitMessage(
 		ctx,
 		session.ID,
 		titleFromMessage(message),
-		platform.NormalizeTime(s.clock.Now()),
+		platform.NormalizeTime(now),
 	)
 	if err != nil {
 		return MessageResultDTO{}, err
@@ -574,7 +886,14 @@ func (s *Service) Resolve(_ context.Context, run agent.Run) (agent.Definition, e
 	if run.AgentKey != RuntimeAgentKey {
 		return agent.Definition{}, platform.ErrNotFound
 	}
-	return DefinitionForRun(run, s.clock.Now().Local())
+	if s == nil || s.prompts == nil {
+		return agent.Definition{}, platform.NewValidation("portal", "unconfigured", "portal service is not configured")
+	}
+	bundle, ok := s.prompts.Bundle(RuntimeAgentKey, run.AgentVersion)
+	if !ok {
+		return agent.Definition{}, fmt.Errorf("portal prompt bundle %d is unavailable", run.AgentVersion)
+	}
+	return DefinitionForRun(run, bundle)
 }
 
 func sessionDetailFromRuns(session Session, runs []agent.Run) SessionDetailDTO {

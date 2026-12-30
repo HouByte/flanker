@@ -21,6 +21,10 @@ const (
 	CapabilitySessionList       = "portal.session.list"
 	CapabilitySessionGet        = "portal.session.get"
 	CapabilityMessageCreate     = "portal.message.create"
+	CapabilityQuestionList      = "portal.question.list"
+	CapabilityQuestionGet       = "portal.question.get"
+	CapabilitySettingsGet       = "portal.settings.get"
+	CapabilitySettingsPatch     = "portal.settings.patch"
 )
 
 var portalActors = []identity.ActorType{identity.ActorUser, identity.ActorSystem}
@@ -40,6 +44,66 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 		"has_more":    capability.BooleanSchema(),
 	}, "items", "next_cursor", "has_more")
 	sessionDetailSchema := sessionOutputSchema(true)
+	messageSchema := capability.ObjectSchema(map[string]any{
+		"id":            capability.StringSchema(),
+		"run_id":        capability.StringSchema(),
+		"role":          capability.StringSchema(),
+		"content":       capability.StringSchema(),
+		"status":        capability.StringSchema(),
+		"error_code":    capability.NullableStringSchema(),
+		"created_at_ms": capability.IntegerSchema(),
+		"updated_at_ms": capability.IntegerSchema(),
+	}, "id", "run_id", "role", "content", "status", "error_code", "created_at_ms", "updated_at_ms")
+	stepSchema := capability.ObjectSchema(map[string]any{
+		"run_id":        capability.StringSchema(),
+		"sequence_no":   capability.IntegerSchema(),
+		"kind":          capability.StringSchema(),
+		"label":         capability.StringSchema(),
+		"content":       capability.StringSchema(),
+		"error_code":    capability.NullableStringSchema(),
+		"created_at_ms": capability.IntegerSchema(),
+	}, "run_id", "sequence_no", "kind", "label", "content", "error_code", "created_at_ms")
+	questionFields := map[string]any{
+		"id":             capability.StringSchema(),
+		"publication_id": capability.NullableStringSchema(),
+		"agent_slug":     capability.StringSchema(),
+		"agent_name":     capability.StringSchema(),
+		"visitor_ip":     capability.NullableStringSchema(),
+		"question":       capability.StringSchema(),
+		"latest_run_id":  capability.StringSchema(),
+		"status":         capability.StringSchema(),
+		"question_count": capability.IntegerSchema(),
+		"asked_at_ms":    capability.IntegerSchema(),
+		"created_at_ms":  capability.IntegerSchema(),
+		"updated_at_ms":  capability.IntegerSchema(),
+	}
+	questionRequired := []string{
+		"id", "publication_id", "agent_slug", "agent_name", "visitor_ip",
+		"question", "latest_run_id", "status", "question_count",
+		"asked_at_ms", "created_at_ms", "updated_at_ms",
+	}
+	questionSummarySchema := capability.ObjectSchema(questionFields, questionRequired...)
+	questionPageSchema := capability.ObjectSchema(map[string]any{
+		"items":       capability.ArraySchema(questionSummarySchema),
+		"next_cursor": capability.NullableStringSchema(),
+		"has_more":    capability.BooleanSchema(),
+	}, "items", "next_cursor", "has_more")
+	questionDetailFields := make(map[string]any, len(questionFields)+2)
+	for key, value := range questionFields {
+		questionDetailFields[key] = value
+	}
+	questionDetailFields["messages"] = capability.ArraySchema(messageSchema)
+	questionDetailFields["steps"] = capability.ArraySchema(stepSchema)
+	questionDetailSchema := capability.ObjectSchema(
+		questionDetailFields,
+		append(append([]string(nil), questionRequired...), "messages", "steps")...,
+	)
+	settingsSchema := capability.ObjectSchema(map[string]any{
+		"portal_name":   capability.StringSchema(),
+		"revision":      capability.IntegerSchema(),
+		"created_at_ms": capability.IntegerSchema(),
+		"updated_at_ms": capability.IntegerSchema(),
+	}, "portal_name", "revision", "created_at_ms", "updated_at_ms")
 	quickLinkSchema := capability.ObjectSchema(map[string]any{
 		"name": capability.StringSchema(),
 		"url":  capability.StringSchema(),
@@ -55,7 +119,7 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 		"reasoning_effort": capability.EnumSchema("low", "medium", "high"),
 		"knowledge_dirs":   capability.ArraySchema(capability.StringSchema()),
 		"quick_links":      capability.ArraySchema(quickLinkSchema),
-	}, "portal_name", "slug", "prompt", "visibility", "model_binding_id", "reasoning_effort")
+	}, "portal_name", "slug", "visibility", "model_binding_id", "reasoning_effort")
 	publicationPatchSchema := capability.ObjectSchema(map[string]any{
 		"publication_id":    capability.StringSchema(),
 		"expected_revision": capability.IntegerSchema(),
@@ -509,6 +573,124 @@ func CapabilityDefinitions(service *Service) []capability.Definition {
 					Message:    input.Message,
 					RequestID:  call.RequestID,
 				})
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name:        CapabilityQuestionList,
+				Title:       "List Portal questions",
+				Description: "List external Portal conversations with their latest question and run state.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"publication_id": capability.StringSchema(),
+					"limit":          capability.IntegerSchema(),
+					"cursor":         capability.StringSchema(),
+				}),
+				OutputSchema:  questionPageSchema,
+				RequiredScope: capability.ScopePortalRead,
+				Idempotency:   capability.IdempotencyNone,
+				EmittedEvents: []string{},
+				TargetType:    "portal_question",
+				AllowedActors: []identity.ActorType{identity.ActorUser},
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input struct {
+					PublicationID string `json:"publication_id"`
+					Limit         int    `json:"limit"`
+					Cursor        string `json:"cursor"`
+				}
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				return service.ListQuestions(ctx, ListQuestionsInput{
+					PublicationID: input.PublicationID,
+					Limit:         input.Limit,
+					Cursor:        input.Cursor,
+				})
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name:        CapabilityQuestionGet,
+				Title:       "Read Portal question",
+				Description: "Read one external Portal conversation, including messages and recorded run steps.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"question_id": capability.StringSchema(),
+				}, "question_id"),
+				OutputSchema:  questionDetailSchema,
+				RequiredScope: capability.ScopePortalRead,
+				Idempotency:   capability.IdempotencyNone,
+				EmittedEvents: []string{},
+				TargetType:    "portal_question",
+				AllowedActors: []identity.ActorType{identity.ActorUser},
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input struct {
+					QuestionID string `json:"question_id"`
+				}
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				questionID, err := platform.ParseID(input.QuestionID)
+				if err != nil {
+					return nil, platform.NewValidation("question_id", "invalid", "question_id must be a canonical ULID")
+				}
+				return service.GetQuestion(ctx, questionID)
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name:          CapabilitySettingsGet,
+				Title:         "Read Portal settings",
+				Description:   "Return the singleton site-level Portal name and revision.",
+				InputSchema:   capability.ObjectSchema(map[string]any{}),
+				OutputSchema:  settingsSchema,
+				RequiredScope: capability.ScopePortalRead,
+				Idempotency:   capability.IdempotencyNone,
+				EmittedEvents: []string{},
+				TargetType:    "portal_settings",
+				AllowedActors: []identity.ActorType{identity.ActorUser},
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				item, err := service.GetPortalSettings(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return ToPortalSettingsDTO(item), nil
+			},
+		},
+		{
+			Descriptor: capability.Descriptor{
+				Name:        CapabilitySettingsPatch,
+				Title:       "Update Portal settings",
+				Description: "Change the site-level Portal display name with optimistic revision locking.",
+				InputSchema: capability.ObjectSchema(map[string]any{
+					"portal_name":       capability.StringSchema(),
+					"expected_revision": capability.IntegerSchema(),
+				}, "portal_name", "expected_revision"),
+				OutputSchema:  settingsSchema,
+				RequiredScope: capability.ScopePortalWrite,
+				Idempotency:   capability.IdempotencyOptional,
+				EmittedEvents: []string{},
+				TargetType:    "portal_settings",
+				Mutating:      true,
+				AllowedActors: []identity.ActorType{identity.ActorUser},
+			},
+			Handler: func(ctx context.Context, call capability.Call) (any, error) {
+				var input struct {
+					PortalName       string            `json:"portal_name"`
+					ExpectedRevision platform.Revision `json:"expected_revision"`
+				}
+				if err := capability.DecodeObject(call.Input, &input); err != nil {
+					return nil, err
+				}
+				item, err := service.UpdatePortalSettings(ctx, UpdatePortalSettingsInput{
+					PortalName:       input.PortalName,
+					ExpectedRevision: input.ExpectedRevision,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return ToPortalSettingsDTO(item), nil
 			},
 		},
 	}

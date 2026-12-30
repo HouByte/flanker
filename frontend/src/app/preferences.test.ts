@@ -25,6 +25,7 @@ describe("workbench preferences", () => {
     expect(AVAILABLE_SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
       "general",
       "models",
+      "portal",
       "about",
     ]);
   });

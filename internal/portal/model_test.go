@@ -35,6 +35,10 @@ func TestSlugAndPromptValidation(t *testing.T) {
 	if _, again, _ := NormalizePrompt(strings.ReplaceAll(normalized, "\n", "\r\n")); again != digest {
 		t.Fatalf("CRLF normalization changed digest: %q != %q", again, digest)
 	}
+	empty, emptyDigest, err := NormalizePrompt("  \r\n  ")
+	if err != nil || empty != "" || emptyDigest != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+		t.Fatalf("empty prompt = %q / %q / %v", empty, emptyDigest, err)
+	}
 }
 
 func TestPublicationCollectionsAndVisibilityValidation(t *testing.T) {

@@ -141,6 +141,68 @@ export interface paths {
         patch: operations["updatePortalPublication"];
         trace?: never;
     };
+    "/portal-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List external Portal questions
+         * @description Lists external Portal conversations for the local administrator. Each item
+         *     summarizes the latest question, run state, and question count for one session.
+         */
+        get: operations["listPortalQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Portal conversation. */
+                question_id: components["parameters"]["PortalQuestionID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Replay a Portal conversation
+         * @description Returns the conversation messages and safe summaries of recorded agent steps.
+         */
+        get: operations["getPortalQuestion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read site-level Portal settings */
+        get: operations["getPortalSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update site-level Portal settings */
+        patch: operations["updatePortalSettings"];
+        trace?: never;
+    };
     "/session": {
         parameters: {
             query?: never;
@@ -242,6 +304,26 @@ export interface paths {
          * @description Queues one visitor question as an agent run. The caller must own the session cookie.
          */
         post: operations["createPortalMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read public Portal settings
+         * @description Returns only the visitor-visible site-level Portal name.
+         */
+        get: operations["getPublicPortalSettings"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -631,8 +713,8 @@ export interface components {
             model_binding_id: string;
             portal_desc?: string;
             portal_name: string;
-            /** @description Rule prompt with at most 21 lines. */
-            prompt: string;
+            /** @description Optional user rule prompt with at most 21 lines. */
+            prompt?: string;
             quick_links?: components["schemas"]["PortalQuickLink"][];
             /** @enum {string} */
             reasoning_effort: "low" | "medium" | "high";
@@ -709,6 +791,7 @@ export interface components {
             model_binding_id?: string;
             portal_desc?: string;
             portal_name?: string;
+            /** @description Optional user rule prompt with at most 21 lines. */
             prompt?: string;
             quick_links?: components["schemas"]["PortalQuickLink"][];
             /** @enum {string} */
@@ -716,6 +799,9 @@ export interface components {
             slug?: string;
             /** @enum {string} */
             visibility?: "open" | "local";
+        };
+        PatchPortalSettingsRequest: {
+            portal_name: string;
         };
         PortalMessage: {
             content: string;
@@ -743,7 +829,9 @@ export interface components {
             model_binding_id: string;
             portal_desc: string;
             portal_name: string;
+            /** @description Optional user rule prompt stored without the generated built-in rules. */
             prompt: string;
+            /** @description SHA-256 of the stored user prompt, including the empty string. */
             prompt_sha256: string;
             quick_links: components["schemas"]["PortalQuickLink"][];
             /** @enum {string} */
@@ -768,6 +856,61 @@ export interface components {
         PortalPublicationPageEnvelope: {
             data: components["schemas"]["PortalPublicationPage"];
             request_id: string;
+        };
+        PortalQuestionDetail: {
+            agent_name: string;
+            agent_slug: string;
+            asked_at_ms: number;
+            created_at_ms: number;
+            id: string;
+            latest_run_id: string;
+            messages: components["schemas"]["PortalMessage"][];
+            publication_id: string | null;
+            question: string;
+            question_count: number;
+            /** @enum {string} */
+            status: "queued" | "running" | "succeeded" | "failed" | "canceled";
+            steps: components["schemas"]["PortalQuestionStep"][];
+            updated_at_ms: number;
+            visitor_ip: string | null;
+        };
+        PortalQuestionDetailEnvelope: {
+            data: components["schemas"]["PortalQuestionDetail"];
+            request_id: string;
+        };
+        PortalQuestionPage: {
+            has_more: boolean;
+            items: components["schemas"]["PortalQuestionSummary"][];
+            next_cursor: string | null;
+        };
+        PortalQuestionPageEnvelope: {
+            data: components["schemas"]["PortalQuestionPage"];
+            request_id: string;
+        };
+        PortalQuestionStep: {
+            content: string;
+            created_at_ms: number;
+            error_code: string | null;
+            /** @enum {string} */
+            kind: "model_call" | "tool_call" | "tool_result" | "message";
+            label: string;
+            run_id: string;
+            sequence_no: number;
+        };
+        PortalQuestionSummary: {
+            agent_name: string;
+            agent_slug: string;
+            asked_at_ms: number;
+            created_at_ms: number;
+            id: string;
+            latest_run_id: string;
+            publication_id: string | null;
+            question: string;
+            question_count: number;
+            /** @enum {string} */
+            status: "queued" | "running" | "succeeded" | "failed" | "canceled";
+            updated_at_ms: number;
+            visitor_ip: string | null;
         };
         PortalQuickLink: {
             name: string;
@@ -812,6 +955,16 @@ export interface components {
             data: components["schemas"]["PortalSessionPage"];
             request_id: string;
         };
+        PortalSettings: {
+            created_at_ms: number;
+            portal_name: string;
+            revision: number;
+            updated_at_ms: number;
+        };
+        PortalSettingsEnvelope: {
+            data: components["schemas"]["PortalSettings"];
+            request_id: string;
+        };
         /** @enum {string} */
         Priority: "P0" | "P1" | "P2" | "P3";
         Problem: {
@@ -841,6 +994,13 @@ export interface components {
         };
         PublicPortalAgentListEnvelope: {
             data: components["schemas"]["PublicPortalAgentList"];
+            request_id: string;
+        };
+        PublicPortalSettings: {
+            portal_name: string;
+        };
+        PublicPortalSettingsEnvelope: {
+            data: components["schemas"]["PublicPortalSettings"];
             request_id: string;
         };
         RenameStatusLabelRequest: {
@@ -1171,6 +1331,8 @@ export interface components {
         OwnerUserID: string;
         /** @description Canonical ULID of a Portal publication. */
         PortalPublicationID: string;
+        /** @description Canonical ULID of a Portal conversation. */
+        PortalQuestionID: string;
         /** @description Canonical ULID of a Portal visitor session. */
         PortalSessionID: string;
         /** @description Immutable lowercase Portal URL segment. */
@@ -1486,6 +1648,132 @@ export interface operations {
             428: components["responses"]["PreconditionRequired"];
         };
     };
+    listPortalQuestions: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor bound to the filter set and sort. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Maximum number of items to return. */
+                limit?: components["parameters"]["Limit"];
+                /** @description Restrict results to one Portal publication. */
+                publication_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of Portal conversations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalQuestionPageEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnprocessableEntity"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPortalQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Canonical ULID of a Portal conversation. */
+                question_id: components["parameters"]["PortalQuestionID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One Portal conversation with ordered messages and run steps. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalQuestionDetailEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPortalSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current singleton Portal settings. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalSettingsEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updatePortalSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Opaque idempotency key scoped to principal, capability, and normalized input. Replaying the same key and input returns the stored result. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Strong revision precondition, for example "rev-7". */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPortalSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated Portal settings. */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortalSettingsEnvelope"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableEntity"];
+            428: components["responses"]["PreconditionRequired"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getSession: {
         parameters: {
             query?: never;
@@ -1633,6 +1921,29 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPublicPortalSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public Portal settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicPortalSettingsEnvelope"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

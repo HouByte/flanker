@@ -94,6 +94,14 @@ components:
       schema:
         type: string
         pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+    PortalQuestionID:
+      name: question_id
+      in: path
+      required: true
+      description: Canonical ULID of a Portal conversation.
+      schema:
+        type: string
+        pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -962,6 +970,41 @@ components:
         aggregate_id: {type: string}
         payload: {}
         occurred_at_ms: {type: integer}
+    PortalSettings:
+      type: object
+      additionalProperties: false
+      required: [portal_name, revision, created_at_ms, updated_at_ms]
+      properties:
+        portal_name: {type: string, minLength: 1, maxLength: 120}
+        revision: {type: integer, minimum: 1}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+    PatchPortalSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [portal_name]
+      properties:
+        portal_name: {type: string, minLength: 1, maxLength: 120}
+    PortalSettingsEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalSettings'}
+    PublicPortalSettings:
+      type: object
+      additionalProperties: false
+      required: [portal_name]
+      properties:
+        portal_name: {type: string, minLength: 1, maxLength: 120}
+    PublicPortalSettingsEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PublicPortalSettings'}
     PortalQuickLink:
       type: object
       additionalProperties: false
@@ -993,8 +1036,13 @@ components:
         slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 64}
         portal_name: {type: string, minLength: 1, maxLength: 120}
         portal_desc: {type: string, maxLength: 1000}
-        prompt: {type: string, minLength: 1}
-        prompt_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        prompt:
+          type: string
+          description: Optional user rule prompt stored without the generated built-in rules.
+        prompt_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: SHA-256 of the stored user prompt, including the empty string.
         knowledge_dirs:
           type: array
           maxItems: 50
@@ -1023,12 +1071,12 @@ components:
     CreatePortalPublicationRequest:
       type: object
       additionalProperties: false
-      required: [portal_name, slug, prompt, visibility, model_binding_id, reasoning_effort]
+      required: [portal_name, slug, visibility, model_binding_id, reasoning_effort]
       properties:
         portal_name: {type: string, minLength: 1, maxLength: 120}
         portal_desc: {type: string, maxLength: 1000}
         slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 64}
-        prompt: {type: string, minLength: 1, description: Rule prompt with at most 21 lines.}
+        prompt: {type: string, description: Optional user rule prompt with at most 21 lines.}
         visibility: {type: string, enum: [open, local]}
         model_binding_id: {type: string}
         reasoning_effort: {type: string, enum: [low, medium, high]}
@@ -1047,7 +1095,7 @@ components:
         portal_name: {type: string, minLength: 1, maxLength: 120}
         portal_desc: {type: string, maxLength: 1000}
         slug: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 64}
-        prompt: {type: string, minLength: 1}
+        prompt: {type: string, description: Optional user rule prompt with at most 21 lines.}
         visibility: {type: string, enum: [open, local]}
         model_binding_id: {type: string}
         reasoning_effort: {type: string, enum: [low, medium, high]}
@@ -1199,6 +1247,108 @@ components:
       properties:
         request_id: {type: string}
         data: {$ref: '#/components/schemas/PortalMessageResult'}
+    PortalQuestionSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - publication_id
+        - agent_slug
+        - agent_name
+        - visitor_ip
+        - question
+        - latest_run_id
+        - status
+        - question_count
+        - asked_at_ms
+        - created_at_ms
+        - updated_at_ms
+      properties:
+        id: {type: string}
+        publication_id: {type: [string, 'null']}
+        agent_slug: {type: string}
+        agent_name: {type: string}
+        visitor_ip: {type: [string, 'null']}
+        question: {type: string}
+        latest_run_id: {type: string}
+        status: {type: string, enum: [queued, running, succeeded, failed, canceled]}
+        question_count: {type: integer, minimum: 1}
+        asked_at_ms: {type: integer}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+    PortalQuestionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, has_more]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PortalQuestionSummary'}
+        next_cursor: {type: [string, 'null']}
+        has_more: {type: boolean}
+    PortalQuestionStep:
+      type: object
+      additionalProperties: false
+      required: [run_id, sequence_no, kind, label, content, error_code, created_at_ms]
+      properties:
+        run_id: {type: string}
+        sequence_no: {type: integer, minimum: 1}
+        kind: {type: string, enum: [model_call, tool_call, tool_result, message]}
+        label: {type: string}
+        content: {type: string}
+        error_code: {type: [string, 'null']}
+        created_at_ms: {type: integer}
+    PortalQuestionDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - publication_id
+        - agent_slug
+        - agent_name
+        - visitor_ip
+        - question
+        - latest_run_id
+        - status
+        - question_count
+        - asked_at_ms
+        - created_at_ms
+        - updated_at_ms
+        - messages
+        - steps
+      properties:
+        id: {type: string}
+        publication_id: {type: [string, 'null']}
+        agent_slug: {type: string}
+        agent_name: {type: string}
+        visitor_ip: {type: [string, 'null']}
+        question: {type: string}
+        latest_run_id: {type: string}
+        status: {type: string, enum: [queued, running, succeeded, failed, canceled]}
+        question_count: {type: integer, minimum: 1}
+        asked_at_ms: {type: integer}
+        created_at_ms: {type: integer}
+        updated_at_ms: {type: integer}
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/PortalMessage'}
+        steps:
+          type: array
+          items: {$ref: '#/components/schemas/PortalQuestionStep'}
+    PortalQuestionPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalQuestionPage'}
+    PortalQuestionDetailEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id: {type: string}
+        data: {$ref: '#/components/schemas/PortalQuestionDetail'}
 paths:
   /translations:
     post:
@@ -1947,6 +2097,111 @@ paths:
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/UnprocessableEntity'}
+  /portal-settings:
+    get:
+      tags: [Portal]
+      operationId: getPortalSettings
+      summary: Read site-level Portal settings
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: Current singleton Portal settings.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalSettingsEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    patch:
+      tags: [Portal]
+      operationId: updatePortalSettings
+      summary: Update site-level Portal settings
+      x-required-scopes: [portal.write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchPortalSettingsRequest'
+      responses:
+        '200':
+          description: Updated Portal settings.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalSettingsEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /portal-questions:
+    get:
+      tags: [Portal]
+      operationId: listPortalQuestions
+      summary: List external Portal questions
+      description: |
+        Lists external Portal conversations for the local administrator. Each item
+        summarizes the latest question, run state, and question count for one session.
+      x-required-scopes: [portal.read]
+      parameters:
+        - name: publication_id
+          in: query
+          required: false
+          description: Restrict results to one Portal publication.
+          schema:
+            type: string
+            pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of Portal conversations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalQuestionPageEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/UnprocessableEntity'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /portal-questions/{question_id}:
+    parameters:
+      - $ref: '#/components/parameters/PortalQuestionID'
+    get:
+      tags: [Portal]
+      operationId: getPortalQuestion
+      summary: Replay a Portal conversation
+      description: Returns the conversation messages and safe summaries of recorded agent steps.
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: One Portal conversation with ordered messages and run steps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortalQuestionDetailEnvelope'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /portal-publications:
     get:
       tags: [Portal]
@@ -2075,6 +2330,26 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /settings:
+    get:
+      tags: [Portal]
+      operationId: getPublicPortalSettings
+      summary: Read public Portal settings
+      description: Returns only the visitor-visible site-level Portal name.
+      servers:
+        - url: /flanker/portal/api/v1
+      security: []
+      x-required-scopes: [portal.read]
+      responses:
+        '200':
+          description: Public Portal settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicPortalSettingsEnvelope'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /agents:
     get:
       tags: [Portal]
