@@ -540,10 +540,11 @@ void (async () => {
     const incrementalVisibility =
       visibleNav.length === 0 &&
       !document.querySelector(".global-rail") &&
-      visibleSettings.length === 3 &&
+      visibleSettings.length === 4 &&
       visibleSettings[0] === "常规" &&
       visibleSettings[1] === "模型" &&
-      visibleSettings[2] === "关于" &&
+      visibleSettings[2] === "Portal" &&
+      visibleSettings[3] === "关于" &&
       localServiceSwitch.getAttribute("aria-checked") === "false" &&
       !document.querySelector('input[id="settings-endpoint-local_service"]') &&
       !document.querySelector('input[id="settings-api-key-local_service"]') &&
